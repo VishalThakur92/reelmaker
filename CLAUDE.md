@@ -40,6 +40,8 @@ Useful checks:
   needs `all_opacity = 1 - S`.
 - `blend` in screen mode must run in RGB (`format=gbrp`). In YUV it blends the
   chroma planes and the picture goes magenta.
+- `xfade=transition=dissolve` is a random per-pixel dither, not a crossfade: at its
+  midpoint every pixel is wholly one input or the other. Use `fade` to blend.
 - `xfade` refuses inputs with different timebases; `concat` emits its own. Pin
   every shot and join with `settb=1/fps`.
 - `crop` in ffmpeg 8 has no `eval` option — x/y expressions are per-frame already.

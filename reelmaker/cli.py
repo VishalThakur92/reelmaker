@@ -377,10 +377,27 @@ def main(argv: list[str] | None = None) -> int:
 
     out_base = Path(args.out)
     rc = 0
+    hook_clip = None
+    if args.hook_clip:
+        # Match the named clip against what was actually loaded. A bare
+        # filename is resolved against the working directory otherwise, and
+        # a miss used to be ignored without a word.
+        want = Path(args.hook_clip)
+        names = {a.path.resolve(): a for a in analyses}
+        hit = names.get(want.resolve()) if want.exists() else None
+        if hit is None:
+            by_name = [a for a in analyses
+                       if a.label.lower() == want.name.lower()
+                       or a.path.name.lower() == want.name.lower()]
+            hit = by_name[0] if len(by_name) == 1 else None
+        if hit is None:
+            raise SystemExit(f"--hook-clip {args.hook_clip!r} matches none of the "
+                             f"{len(analyses)} input files")
+        hook_clip = hit.path
     for v in range(args.variants):
         plan = build_plan(
             analyses, grid, style, duration=duration, seed=args.seed + v,
-            hook_clip=Path(args.hook_clip) if args.hook_clip else None,
+            hook_clip=hook_clip,
             order=args.order, xfade=not args.no_transitions,
             hook_at=args.hook_at,
         )

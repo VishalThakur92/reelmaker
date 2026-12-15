@@ -323,8 +323,17 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
         weights = [sum(a.info.duration for a in analyses
                        if (a.place or "") == q) or 1.0 for q in place_seq]
 
+        # A forced opening shot takes slot 0 for itself. Sharing out every slot
+        # and then letting the hook overwrite slot 0 silently removed the first
+        # stop's only shot - the start of the story - from short reels.
+        hook_pool = ([c for c in pool if c.clip.path.resolve() == hook_clip.resolve()]
+                     if hook_clip is not None else [])
+        if hook_pool and unit_pools:
+            slot_scope.append(hook_pool)
+            slot_chain.append([hook_pool] + unit_pools)
+            slot_place.append(hook_pool[0].clip.place or "")
         if unit_pools:
-            for i, cnt in enumerate(_allocate(len(slots), weights)):
+            for i, cnt in enumerate(_allocate(len(slots) - len(slot_scope), weights)):
                 pool_i = unit_pools[i]
                 later = unit_pools[i + 1:]
                 if cnt > 1 and pool_i:
@@ -527,12 +536,26 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
                              for sg in segments if sg.src in clip_of)
         chosen = _pick(tail_pool, need, used, last_src, taken, clip_budget,
                        after=tail_after)
+        fallback_tail, fallback_pool = tail_pool, pool
+        if order == "chronological":
+            # Nothing left further on. Stepping back to another clip is mild;
+            # replaying an earlier moment of a clip already on screen reads as
+            # a glitch (17.5 s, then 16.5 s of the same take), so never do that.
+            reached: dict[Path, float] = {}
+            for sg in segments:
+                reached[sg.src] = max(reached.get(sg.src, 0.0), sg.src_out)
+
+            def no_rewind(cands: list[Candidate], want: float) -> list[Candidate]:
+                return [c for c in cands
+                        if c.window(want)[0] >= reached.get(c.clip.path, -1.0) - 0.05]
+            fallback_tail = no_rewind(tail_pool, need)
+            fallback_pool = no_rewind(pool, MIN_SLOT)
         if chosen is None:
-            chosen = _pick(tail_pool, need, used, last_src, taken, clip_budget)
+            chosen = _pick(fallback_tail, need, used, last_src, taken, clip_budget)
         if chosen is None:
-            chosen = _pick(tail_pool, MIN_SLOT, used, last_src, taken, 1e9)
+            chosen = _pick(fallback_tail, MIN_SLOT, used, last_src, taken, 1e9)
         if chosen is None and tail_pool is not pool:
-            chosen = _pick(pool, MIN_SLOT, used, last_src, taken, 1e9)
+            chosen = _pick(fallback_pool, MIN_SLOT, used, last_src, taken, 1e9)
         if chosen is None:
             break
         src_in, src_out = chosen.window(need)
@@ -596,7 +619,7 @@ def add_loop_tail(plan: EditPlan, dur: float = 0.8) -> None:
         src_in=first.src_in, src_out=first.src_in + span,
         timeline_start=plan.duration, duration=dur,
         lead_in=0.0, tail_out=0.0,
-        transition="dissolve", trans_dur=dur,
+        transition="fade", trans_dur=dur,     # a crossfade; xfade's dissolve dithers
         is_hook=False, new_place=False, shake=0.0,
     )
     plan.segments.append(tail)
