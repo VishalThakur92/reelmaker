@@ -329,3 +329,14 @@ python -m pip install -r requirements.txt
   knowing if you add your own.
 - Stabilisation is not applied — shaky footage is scored down and avoided rather than
   fixed. Run `vidstab` beforehand if you need it.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+reelmaker itself is MIT, but it drives tools with their own terms. ffmpeg is
+LGPL or GPL depending on how your build was compiled, and a GPL build makes the
+combined distribution GPL. The optional decoders carry their own licences too:
+rawpy wraps LibRaw (LGPL/CDDL), and OpenCV is Apache 2.0. Any LUT or music you
+use is licensed separately by whoever made it, which is why `.cube` files are
+in `.gitignore`.
