@@ -1,0 +1,331 @@
+# reelmaker
+
+Turn a folder of clips and photos into an edited 1080×1920 Instagram reel: beat-matched
+cuts, composition-aware vertical reframing, horizon levelling, Ken Burns on stills,
+per-scene colour grading and burned-in captions.
+
+Built for travel and photography reels. No cloud services, no API keys, nothing leaves
+the machine — your GPS coordinates included.
+
+```powershell
+python -m reelmaker ./trip -m track.mp3 -o reel.mp4
+```
+
+```powershell
+python -m reelmaker ./trip -m track.mp3 --order chronological --style cinematic --hook "3 days in Japan"
+```
+
+## What it actually does
+
+**1. Analyses every clip and photo** in one streaming decode. ffmpeg writes small RGB
+frames to a pipe and only per-frame scalars are kept, so memory stays flat however long
+the footage is. From that single pass it derives:
+
+- *focus* (Laplacian energy) — soft or out-of-focus footage scores low
+- *exposure* — mean luma, blown highlights, crushed blacks, contrast
+- *motion* on a bell curve — dead-still is boring, violent movement is unusable
+- *stability* — penalises shaky handheld
+- *shot boundaries* — diff spikes against a local baseline, so a fast pan is not
+  mistaken for a cut
+- *subject position* — detail and movement energy collapsed to column/row profiles
+- *faces* — Haar cascades, used to anchor framing when someone is in shot
+- *horizon and camera roll* — the strongest horizontal edge, measured separately in the
+  left and right thirds to get the tilt angle
+- *scene light* — warm/cool balance, brightness and saturation, classified as golden
+  hour, blue hour, overcast, daylight or night
+
+**2. Analyses the music** — spectral-flux onset envelope, tempo by autocorrelation with
+harmonic reinforcement, then a phase-locked beat grid, bar downbeats and section changes.
+
+**3. Builds an edit decision list** — slots along the beat grid per the style's rhythm,
+the strongest window placed first as the hook, slow motion on the heaviest beats, and
+variety constraints so no two adjacent shots come from one file.
+
+**4. Renders** one ffmpeg filter graph: level the horizon → composition-aware 9:16 crop →
+supersample → `zoompan` punch-in → per-scene grade → transition → concat → style grade →
+captions → H.264/AAC, loudness-normalised toward −14 LUFS.
+
+## Travel features
+
+| Feature | How it works |
+|---|---|
+| Chronological story order | `--order chronological` orders the reel as a journey. Locations get slots in visit order, proportional to how much footage each has, and a slot may only ever fall *forward* to a later location — never back |
+| Location grouping | From your subfolder names (`01_tokyo/` → "Tokyo"), else GPS clusters from EXIF, else time gaps (`--place-gap-hours`). Override with `--places "Tokyo,Kyoto,Osaka"` |
+| Location title cards | A card that slides up as each new location starts. On by default when there is more than one location; `--no-place-cards` to suppress |
+| Whip-pan on location change | Directional blur on the first shot of a new location, hard cuts within a location — so the structure reads at a glance |
+| Per-scene colour grading | Each shot is graded for the light it was shot in — golden hour warmed, blue hour deepened, overcast given contrast and saturation — under the style's own grade. `--no-scene-grade` to disable |
+| Photos as first-class input | JPEG/PNG/WebP/TIFF **and HEIC/HEIF/AVIF and camera RAW** are edited alongside video with Ken Burns moves (zoom plus directional drift) timed to the beat, ordered by EXIF capture time |
+
+## HEIC and RAW
+
+iPhone HEIC and camera RAW are read directly — no converting your library first.
+
+ffmpeg cannot decode either, so they are decoded in Python (`pillow-heif` / `rawpy`,
+i.e. libraw) and written out as a high-quality JPEG intermediate that the rest of the
+pipeline treats as an ordinary photo. Conversions are cached on disk by path + size +
+mtime, so the first run pays the cost and later runs are instant.
+
+- 27 RAW extensions: `.dng .cr2 .cr3 .nef .arw .raf .orf .rw2 .pef .srw` and the rest
+- HEIF family: `.heic .heif .hif .avif`
+- **Metadata is always read from the original file**, never the converted copy, so EXIF
+  capture time and GPS survive — which is what `--order chronological` and GPS-based
+  location grouping run on
+- iPhone orientation tags are honoured
+- RAW is developed with the camera's own white balance and **the exposure as shot**
+  (`no_auto_bright`). That is deliberate: auto-brightening flattens every scene to the
+  same mid-grey and would make the golden/blue/night classifier meaningless.
+  `--raw-auto-bright` and `--raw-auto-wb` if you want libraw's automatic behaviour
+- `--raw-max-edge` (default 4096) caps the converted size; plenty for a 1080×1920 crop
+  and far faster than developing at full sensor resolution
+
+Both decoders are optional. Without them those files are skipped with a one-line install
+hint and everything else still works.
+
+## Draft previews
+
+Auditioning a style or a LUT shouldn't cost a full render.
+
+```powershell
+python -m reelmaker ./trip -m track.mp3 --style cinematic --lut mylook.cube --preview
+```
+
+Writes `reel_preview.mp4` at 540x960 — **never overwriting a finished render**. Use
+`--preview-height 640` for a faster, rougher pass.
+
+What a draft keeps, because it is what you are judging:
+
+- the grade, LUT, film look, light leaks and sky replacement — **measured within
+  0.4/255 of the full render**
+- every edit decision: shot choice, cut timing, transitions, zooms, captions
+- the exact running time
+
+What it gives up:
+
+- sharpness and encode quality (no supersampling, bilinear scaling, `ultrafast`, CRF 30)
+- **smooth slow motion** — optical-flow interpolation is off, so slow-motion shots judder
+  in a draft and not in the final
+
+Effects measured in pixels (blur radii, shake, channel shifts) are scaled by the output
+height, so a half-size draft shows the same *proportions* of blur and glow, not half of them.
+
+| | 10s reel, analysis cached |
+|---|---|
+| full 1080x1920 | 23.4s |
+| draft 540x960 | 9.2s (2.5x faster) |
+| draft 360x640 | 6.3s (3.7x faster) |
+
+The first run on a folder also pays for clip analysis, which a draft cannot speed up —
+it is the same work either way. That result is cached, so iterating on looks is as fast
+as the table above. `--dry-run` is still the quickest way to judge the *edit* alone.
+
+## Effects
+
+### Transitions
+
+54 blended transitions (ffmpeg `xfade`) plus 6 head effects. `--list-transitions` prints them.
+
+Each style draws from its own pool: `cinematic` dissolves and fades to black, `punchy`
+punches in with `zoomin`/`pixelize`, `hype` slices and glitches. A blend needs the two
+shots to overlap, so each lends half the transition's length from its own spare frames —
+**the cut itself stays exactly on its beat**, and shot selection now prefers shots with
+frames to spare. Where neither shot has any, the transition shortens, and falls back to a
+hard cut rather than drifting off the beat.
+
+- `cut` · `flash` (white) · `dip` (black) · `whip` (directional blur) · `glitch`
+  (RGB split + digital noise) · `shutter`
+- `--no-transitions` for hard cuts only
+
+### Motion
+
+- **Optical-flow slow motion** (`minterpolate`) — stretching timestamps alone shows each
+  frame several times, which judders on exactly the beat you most want to land. Measured:
+  **0 duplicate frames in 431**. It is slow to render; `--no-smooth-slowmo` to skip it.
+- **Motion blur** on sped-up shots (`tmix`), so a 1.5× shot blurs like it really moved
+  that fast. `--no-motion-blur` to disable.
+
+### Film look
+
+Per style, scaled by `--film-look` (0 = off):
+
+- **halation** — bloom around highlights, the glow real glass gives a bright sky
+- **bloom** — a wider, softer version, on `cinematic`
+- **grain** — temporal film grain
+- **chromatic fringing** — a whisper of lateral aberration
+
+### Colour LUTs
+
+```powershell
+python -m reelmaker ./trip -m track.mp3 --lut mylook.cube --lut-strength 0.7
+```
+
+Any `.cube` LUT, at any strength. If you already grade your photography, this is how the
+reel comes out matching your stills — no amount of auto-grading will guess your look.
+
+### Light leaks
+
+`--light-leaks 0.3` screens a drifting warm wash over the reel. The movement comes from
+panning a pre-rendered texture rather than a per-pixel expression, which would be far too
+slow at 1080×1920.
+
+### Sky replacement
+
+```powershell
+python -m reelmaker ./trip -m track.mp3 --sky sunset.jpg
+```
+
+Uses the horizon the tool already detects and levels, so a flat grey sky becomes a
+dramatic one with a feathered edge along the horizon. Only runs where horizon confidence
+clears `--sky-min-conf` and the horizon is actually in frame.
+
+**This is a straight-line mask.** It looks right on clean horizons — sea, desert, open
+plains — and will cut through mountains, treelines and skylines. It is not segmentation.
+
+### Motion-tracked text
+
+```powershell
+python -m reelmaker ./trip -m track.mp3 --track-text "Kinkaku-ji" --track-shot 2
+```
+
+Pins text to a feature in the shot, tracked with Lucas-Kanade optical flow and smoothed so
+it does not vibrate. Tracking runs on the *finished* reel, so the reel is rendered twice.
+
+### Seamless loop
+
+`--loop` dissolves the ending back into the opening frames. The appended shot is exactly
+as long as the transition that consumes it, so **the running time does not change**.
+
+## Composition
+
+A 16:9 frame cropped to 9:16 keeps its full height, so the horizon lands wherever the
+camera put it. Gaining vertical freedom costs resolution, so reelmaker takes a modest
+composition zoom (`--comp-zoom`, default 1.25) and moves the horizon *toward* the nearer
+third rather than snapping it there and throwing away a third of the frame.
+
+- `--compose thirds` (default) — level the horizon and place it on a third. For scenery.
+- `--compose auto` — a face anchors the frame when one is found, composition otherwise.
+- `--compose subject` — always centre the subject.
+
+Camera roll is corrected by rotating before the crop, and the crop window is inset to
+clear the empty corners rotation leaves behind. `--no-level` turns it off.
+
+## Styles
+
+```powershell
+python -m reelmaker --list-styles
+```
+
+**punchy** (default) fast beat-matched cuts, punch-ins, flash transitions ·
+**hype** cuts on every beat, hard zooms, speed ramps · **cinematic** long holds, slow
+pushes, dip transitions · **vlog** natural pacing, keeps your clip audio under the music ·
+**story** caption-led, calm visuals
+
+## Key flags
+
+| | |
+|---|---|
+| `-d/--duration` | target length (capped at 90s, Instagram's reel limit) |
+| `--order` | `score` (best-first) or `chronological` |
+| `--places` | comma-separated location names, in travel order |
+| `--hook "text"` | big opening text card |
+| `--captions script.txt` | one line per caption, placed on beats; or pass an `.srt` |
+| `--transcribe` | auto-captions from speech (needs `pip install faster-whisper`) |
+| `--variants 3` | three genuinely different cuts of the same footage, for picking |
+| `--preview` | fast draft at 540x960 for auditioning looks; `--preview-height` to change |
+| `--dry-run` | print the edit decision list without rendering |
+| `--no-stills`, `--no-faces`, `--no-level`, `--no-scene-grade` | turn features off |
+| `--fps`, `--crf`, `--preset` | encode controls |
+
+`--dry-run` prints the full EDL, so you can see every decision before spending render time:
+
+```
+edit plan: 8 shots over 20.6s (avg 2.58s/shot)
+   1.   0.00s +4.81s  photo.jpg    @ 5.09s photo cut   z1.00>1.19 golden   [Tokyo] HOOK
+   2.   4.81s +3.21s  clip1.mp4    @ 2.69s video dip   z1.00>1.05 golden   [Tokyo]
+   3.   8.01s +2.00s  clip2.mp4    @ 3.10s video dip   z1.00>1.05 golden   [Tokyo]
+ * 4.  10.02s +4.01s  clip1.mp4    @ 0.25s video whip  z1.00>1.05 overcast [Kyoto]
+   5.  14.02s +2.00s  photo.jpg    @ 7.25s photo dip   z1.00>1.19 overcast [Kyoto]
+ * 6.  16.02s +2.00s  clip1.mp4    @ 4.70s video whip  z1.00>1.07 blue 0.60x [Bali]
+```
+
+`*` marks a location change.
+
+## Verified behaviour
+
+Measured against generated footage with known geometry, lighting and metadata:
+
+| Check | Result |
+|---|---|
+| Tempo on a 120 BPM reference | 119.82 BPM (0.15% error); beat phase within ~1 frame at 30 fps |
+| Rendered cuts vs detected beats | every cut within 0–11 ms |
+| Horizon detection | within 0.01 of true position (0.42 / 0.55 / 0.62) |
+| Horizon placed on thirds **in the output** | 0.329 / 0.660 / 0.674 against targets of 0.333 / 0.667 / 0.667 |
+| Roll correction | 0.00° residual on a clip tilted 2.4° |
+| Scene classification | golden / overcast / blue / night / daylight all correct |
+| Face detection | located within 0.003 of true position; 0 false positives across 8 scenery clips |
+| Face framing | `--compose subject` centres an off-centre face at 0.491 |
+| EXIF | capture time and GPS read; folder names resolved to location labels |
+| HEIC | 4032×3024 decoded, EXIF time + GPS read, horizon 0.419 vs 0.42 true, scene correct |
+| RAW (DNG) | decoded via libraw; EXIF time + GPS read; horizon 0.549 vs 0.55 true; scene correct; colour round-trip within 10/255 in midtones |
+| Conversion cache | 0.78s first convert, 0.000s cached |
+| Missing decoders | files skipped with an install hint; no other feature affected |
+| Transitions vs beats | all 13 cuts within one frame of the true beat grid, with blends active |
+| xfade timeline math | output duration exactly 14.000s against a 14.0s plan |
+| Optical-flow slowmo | 0 duplicate frames in 431 (PTS-stretching would repeat many) |
+| Effect strengths | no-look / film look / LUT 25% / LUT 100% / light leaks all measurably distinct and proportionate |
+| Seamless loop | running time unchanged (9.73s with and without); first-to-last frame difference 0.058 vs 0.302 without |
+| Draft preview | colour within 0.4/255 of the full render at 540x960, 1.3/255 at 360x640; 2.5x / 3.7x faster |
+| Sky replacement | applied to 3/3 shots; ground untouched, horizon edge feathered |
+| Motion tracking | text followed a pan across 142 frames |
+| Output | 1080×1920, 30 fps, H.264 high, audio −14.5 to −14.8 LUFS |
+
+## Requirements
+
+- ffmpeg and ffprobe on `PATH`
+- Python 3.10+, `numpy`, `scipy`, `Pillow`
+- `opencv-python-headless<5` for face detection (OpenCV 5 dropped Haar cascades).
+  Without it, framing falls back to saliency and composition.
+- `pillow-heif` for HEIC/HEIF/AVIF, `rawpy` + `exifread` for camera RAW
+- optional: `faster-whisper` for `--transcribe`
+
+All of these are optional — missing ones only disable their own feature.
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+## Known limits
+
+- **Face detection is validated on a synthetic face, not on photographs of real people.**
+  Haar cascades are also scale-sensitive and frontal-biased. Since this build is tuned for
+  scenery, faces only act as a framing anchor — but if you start appearing in shot, test
+  `--compose auto` on your own footage before trusting it.
+- Tempo detection assumes a steady beat. Rubato, live recordings and tempo changes will
+  drift; `--music-start` with a shorter `-d` is the workaround.
+- Loudness lands within about 1 dB of −14 LUFS, not exactly on it: `loudnorm` runs
+  single-pass here. Instagram re-normalises anyway.
+- Horizon detection keys on the strongest horizontal edge. Dense forest, interiors and
+  close-ups have no horizon; confidence drops and framing falls back to saliency, which
+  is the intended behaviour but means `--compose thirds` does nothing useful there.
+- **RAW is validated against a synthetic DNG, not a file from a real camera.** The decode,
+  metadata, caching and render paths are all exercised, and colour round-trips within
+  10/255 in midtones — but a synthetic file has an identity colour matrix and no black-level
+  calibration, so tonal fidelity can only really be judged on your own files. Try one
+  `--dry-run` with a real RAW before committing to it.
+- Compressed RAW variants depend on your libraw build. If a file fails it is skipped with
+  the error, not silently dropped.
+- A reel made mostly of photos holds each one longer (a still needs time to read), so a
+  short photo-only reel will have few cuts however fast the style.
+- Captions are rendered by libass and need the style's font installed (`Arial Black` on
+  Windows). Swap the font names in `reelmaker/captions.py` to restyle.
+- Sky replacement masks on a straight horizon line, so it suits sea and open plains and
+  not mountains, treelines or city skylines. Proper sky segmentation needs an ML model.
+- `--track-text` and `--transcribe` each render the reel twice, because both need the
+  finished picture to work from.
+- Optical-flow slow motion is expensive — expect renders several times longer. It is on by
+  default because the judder it fixes is worse than the wait; `--no-smooth-slowmo` while
+  you iterate, then leave it on for the final render.
+- Effects that composite (halation, bloom, light leaks, LUT blending) run in RGB. Left in
+  YUV, ffmpeg's `blend` screens the *chroma* planes and throws the picture magenta — worth
+  knowing if you add your own.
+- Stabilisation is not applied — shaky footage is scored down and avoided rather than
+  fixed. Run `vidstab` beforehand if you need it.

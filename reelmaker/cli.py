@@ -1,0 +1,458 @@
+"""Command-line entry point."""
+from __future__ import annotations
+
+import argparse
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from . import __version__, cache, captions, decode, faces, meta as meta_mod, styles, vfx
+from .analyze import analyze_media
+from .beats import BeatGrid, analyze_music
+from .edit import add_loop_tail, build_plan
+from .ffutil import (AUDIO_EXTS, IMAGE_EXTS, MEDIA_EXTS, VIDEO_EXTS, FFError,
+                     check_tools, collect_media)
+from .render import RenderOptions, _crop, music_offset, render
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="reelmaker",
+        description="Turn raw clips and photos into an edited 1080x1920 Instagram reel.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  reelmaker ./trip -m track.mp3 -o reel.mp4\n"
+            "  reelmaker ./trip -m track.mp3 --order chronological --place-cards\n"
+            "  reelmaker ./trip -m track.mp3 --style cinematic --places \"Tokyo,Kyoto\"\n"
+            "  reelmaker ./trip -m track.mp3 --variants 3 --dry-run\n"
+        ),
+    )
+    g = p.add_argument_group("input / output")
+    g.add_argument("inputs", nargs="*", help="clips, photos, folders or globs")
+    g.add_argument("-o", "--out", default="reel.mp4", help="output file (default: reel.mp4)")
+    g.add_argument("-m", "--music", help="music track to cut to")
+    g.add_argument("-s", "--style", default="punchy", help="edit style (see --list-styles)")
+    g.add_argument("-d", "--duration", type=float, help="target length in seconds")
+    g.add_argument("--no-stills", action="store_true", help="ignore photos, use video only")
+    g.add_argument("--raw-auto-bright", action="store_true",
+                   help="auto-brighten RAW files instead of keeping the exposure as shot")
+    g.add_argument("--raw-auto-wb", action="store_true",
+                   help="use automatic white balance for RAW instead of the camera's")
+    g.add_argument("--raw-max-edge", type=int, default=decode.MAX_EDGE,
+                   help=f"longest edge of converted RAW/HEIC (default {decode.MAX_EDGE})")
+
+    g = p.add_argument_group("story")
+    g.add_argument("--order", choices=["score", "chronological"], default="score",
+                   help="shot order: best-first (default) or in capture order")
+    g.add_argument("--places", help="comma-separated location names, in order of travel")
+    g.add_argument("--place-cards", dest="place_cards", action="store_true", default=None,
+                   help="show a title card when the location changes")
+    g.add_argument("--no-place-cards", dest="place_cards", action="store_false")
+    g.add_argument("--place-gap-hours", type=float, default=8.0,
+                   help="time gap that starts a new location when there is no GPS (default 8)")
+
+    g = p.add_argument_group("framing")
+    g.add_argument("--compose", choices=["thirds", "subject", "auto"], default="thirds",
+                   help="thirds: level the horizon and place it on a third (default). "
+                        "subject: centre the subject. auto: subject when a face is found")
+    g.add_argument("--comp-zoom", type=float, default=1.25,
+                   help="crop-in used to gain vertical room for composition (default 1.25)")
+    g.add_argument("--no-level", action="store_true", help="do not correct camera roll")
+    g.add_argument("--no-faces", action="store_true", help="skip face detection")
+    g.add_argument("--cut-sensitivity", type=float, default=6.0,
+                   help="shot-detection threshold; raise it (e.g. 10) for footage "
+                        "with fast whip pans that read as false cuts")
+    g.add_argument("--no-scene-grade", action="store_true",
+                   help="one grade for the whole reel instead of per-shot light matching")
+
+    g = p.add_argument_group("effects")
+    g.add_argument("--no-transitions", action="store_true",
+                   help="hard cuts only; no blended transitions")
+    g.add_argument("--no-smooth-slowmo", action="store_true",
+                   help="skip optical-flow interpolation on slow motion (much faster, judders)")
+    g.add_argument("--no-motion-blur", action="store_true",
+                   help="no frame blending on sped-up shots")
+    g.add_argument("--film-look", type=float, default=1.0,
+                   help="scale the style's halation/bloom/grain/fringe (0 = off, default 1)")
+    g.add_argument("--lut", help="colour LUT to apply (.cube)")
+    g.add_argument("--lut-strength", type=float, default=1.0, help="0..1 (default 1)")
+    g.add_argument("--light-leaks", type=float, default=0.0,
+                   help="drifting warm light leaks, 0..1 (default 0 = off)")
+    g.add_argument("--sky", help="replace the sky above the detected horizon with this image")
+    g.add_argument("--sky-min-conf", type=float, default=0.35,
+                   help="only replace the sky when horizon confidence is at least this")
+    g.add_argument("--loop", action="store_true",
+                   help="dissolve the ending back into the opening so the reel loops")
+    g.add_argument("--track-text",
+                   help="text pinned to a moving point in the opening shot (needs OpenCV)")
+    g.add_argument("--track-shot", type=int, default=1,
+                   help="which shot --track-text attaches to (1-based, default 1)")
+    g.add_argument("--list-transitions", action="store_true")
+
+    g = p.add_argument_group("text")
+    g.add_argument("--hook", help="big opening text card")
+    g.add_argument("--hook-clip", help="force this clip as the opening shot")
+    g.add_argument("--hook-at", type=float,
+                   help="open at this timestamp in --hook-clip (seconds)")
+    g.add_argument("--captions", help="SRT file, or a text file / quoted string of script lines")
+    g.add_argument("--transcribe", action="store_true",
+                   help="auto-caption from clip speech (needs faster-whisper)")
+
+    g = p.add_argument_group("audio")
+    g.add_argument("--music-start", type=float, help="start the music here (default: auto)")
+    g.add_argument("--music-gain", type=float, default=0.0, help="music gain in dB")
+    g.add_argument("--keep-audio", dest="keep_audio", action="store_true", default=None)
+    g.add_argument("--no-keep-audio", dest="keep_audio", action="store_false")
+    g.add_argument("--no-duck", action="store_true", help="do not duck music under clip audio")
+
+    g = p.add_argument_group("encode / run")
+    g.add_argument("--fps", type=int, default=30, choices=[24, 25, 30, 50, 60])
+    g.add_argument("--crf", type=int, default=19, help="quality, lower is better")
+    g.add_argument("--preset", default="medium", help="x264 preset")
+    g.add_argument("--seed", type=int, default=0)
+    g.add_argument("--variants", type=int, default=1, help="render N different cuts")
+    g.add_argument("--preview", action="store_true",
+                   help="fast low-resolution draft for auditioning styles and LUTs; "
+                        "writes <name>_preview.mp4")
+    g.add_argument("--preview-height", type=int, default=960,
+                   help="draft frame height (default 960 = half size; try 640)")
+    g.add_argument("--dry-run", action="store_true", help="print the edit decision list only")
+    g.add_argument("--list-styles", action="store_true")
+    g.add_argument("--no-cache", action="store_true")
+    g.add_argument("--clear-cache", action="store_true")
+    g.add_argument("-q", "--quiet", action="store_true")
+    g.add_argument("-V", "--version", action="version", version=f"reelmaker {__version__}")
+    return p
+
+
+def _input_root(inputs: list[str]) -> Path | None:
+    dirs = [Path(i) for i in inputs if Path(i).is_dir()]
+    if len(dirs) == 1:
+        return dirs[0]
+    if dirs:
+        try:
+            import os
+            return Path(os.path.commonpath([str(d.resolve()) for d in dirs]))
+        except ValueError:
+            return None
+    files = [Path(i).resolve().parent for i in inputs if Path(i).is_file()]
+    if files:
+        try:
+            import os
+            return Path(os.path.commonpath([str(f) for f in files]))
+        except ValueError:
+            return None
+    return None
+
+
+def _build_cues(args, plan, grid, workdir: Path,
+                extra: list | None = None) -> Path | None:
+    cues: list[captions.Cue] = list(extra or [])
+    hook_end = min(2.6, plan.duration * 0.22)
+    if args.hook:
+        cues.append(captions.Cue(0.12, hook_end, args.hook, style="hook"))
+
+    want_cards = args.place_cards
+    if want_cards is None:
+        want_cards = len(plan.places) > 1
+    if want_cards:
+        for c in captions.place_cards(plan):
+            if args.hook and c.start < hook_end:
+                c.start = hook_end + 0.05
+                c.end = max(c.end, c.start + 0.8)
+            cues.append(c)
+
+    if args.captions:
+        src = Path(args.captions)
+        if src.exists() and src.suffix.lower() == ".srt":
+            cues += captions.parse_srt(src)
+        else:
+            text = src.read_text(encoding="utf-8") if src.exists() else args.captions
+            lines = [l.strip() for l in text.splitlines() if l.strip()]
+            start = hook_end if args.hook else 0.2
+            if len(lines) > 1:
+                cues += [c for c in captions.beat_cues(
+                    lines, grid.beats if grid else None, plan.duration, style="pop")
+                    if c.start >= start - 0.01]
+            else:
+                cues += captions.chunk_script(" ".join(lines), plan.duration, start=start)
+    elif args.transcribe:
+        if not captions.whisper_available():
+            print("  note: --transcribe needs faster-whisper "
+                  "(pip install faster-whisper)", file=sys.stderr)
+        else:
+            print("  transcribing (first run downloads a model)...")
+            tmp = workdir / "_speech.wav"
+            from .ffutil import FFMPEG, run
+            run([FFMPEG, "-v", "error", "-y", "-i", str(Path(args.out).resolve()),
+                 "-vn", "-ac", "1", "-ar", "16000", str(tmp)])
+            cues += captions.transcribe(tmp)
+            tmp.unlink(missing_ok=True)
+
+    if not cues:
+        return None
+    return captions.write_ass(sorted(cues, key=lambda c: c.start), workdir / "captions.ass")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    log = (lambda *a: None) if args.quiet else print
+
+    if args.list_transitions:
+        print("blended (xfade) transitions:")
+        names = sorted(vfx.XFADE)
+        for i in range(0, len(names), 6):
+            print("   " + "  ".join(f"{n:14s}" for n in names[i:i + 6]))
+        print("\nhead effects (applied after a hard cut):")
+        print("   " + "  ".join(sorted(vfx.HEAD_EFFECTS)))
+        return 0
+
+    if args.list_styles:
+        for name, st in styles.STYLES.items():
+            print(f"{name:11s} {st.description}")
+            print(f"{'':11s} cuts every {st.beats_per_cut} beats, {st.transition} "
+                  f"transitions, ~{st.default_duration:.0f}s default")
+        return 0
+
+    if args.clear_cache:
+        log(f"cleared {cache.clear()} cached analyses, "
+            f"{decode.clear_converted()} converted photos")
+        if not args.inputs:
+            return 0
+    if not args.inputs:
+        _parser().print_help()
+        return 2
+
+    try:
+        check_tools()
+    except FFError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+
+    style = styles.get(args.style)
+    keep_audio = args.keep_audio
+    if keep_audio is None:
+        keep_audio = bool(style.extras.get("keep_audio", False))
+
+    exts = VIDEO_EXTS if args.no_stills else MEDIA_EXTS
+    clips = collect_media(args.inputs, exts)
+    if not clips:
+        print("error: no video or photo files found in the given inputs", file=sys.stderr)
+        return 1
+
+    # Drop RAW/HEIC we have no decoder for, and say exactly what to install.
+    skipped: dict[str, int] = {}
+    usable = []
+    for c in clips:
+        if decode.needs_conversion(c) and not decode.available_for(c):
+            hint = decode.install_hint(c)
+            skipped[hint] = skipped.get(hint, 0) + 1
+        else:
+            usable.append(c)
+    for hint, n in skipped.items():
+        print(f"  skipping {n} file(s): {hint}", file=sys.stderr)
+    clips = usable
+    if not clips:
+        print("error: no inputs left after skipping undecodable files", file=sys.stderr)
+        return 1
+
+    raw_opts = decode.RawOptions(
+        auto_bright=args.raw_auto_bright,
+        camera_wb=not args.raw_auto_wb,
+        max_edge=args.raw_max_edge,
+    )
+
+    metas = [meta_mod.read_meta(c) for c in clips]
+    names = [n for n in (args.places or "").split(",") if n.strip()] or None
+    places = meta_mod.group_places(metas, _input_root(args.inputs), names=names,
+                                   gap_hours=args.place_gap_hours)
+    by_path = {m.path: m for m in metas}
+
+    n_photos = sum(1 for c in clips if c.suffix.lower() in IMAGE_EXTS)
+    n_convert = sum(1 for c in clips if decode.needs_conversion(c))
+    log(f"found {len(clips)} file(s) ({len(clips) - n_photos} video, {n_photos} photo"
+        + (f", {n_convert} RAW/HEIC" if n_convert else "") + ")")
+    if args.no_faces or not faces.available():
+        log("  faces: off" if args.no_faces else "  faces: unavailable (pip install opencv-python-headless)")
+
+    t0 = time.time()
+    analyses = []
+    for c in clips:
+        a = None if args.no_cache else cache.load(c)
+        if a is not None and not args.quiet:
+            print(f"  {c.name}: cached")
+        if a is None:
+            try:
+                a = analyze_media(c, verbose=not args.quiet,
+                                  detect_faces=not args.no_faces, raw_opts=raw_opts,
+                                  cut_sensitivity=args.cut_sensitivity)
+            except FFError as e:
+                print(f"  skip {c.name}: {e.args[0].splitlines()[-1]}", file=sys.stderr)
+                continue
+            except decode.DecodeError as e:
+                print(f"  skip {c.name}: {e}", file=sys.stderr)
+                continue
+            if a is None:
+                print(f"  skip {c.name}: too short or unreadable", file=sys.stderr)
+                continue
+            if not args.no_cache:
+                cache.save(c, a)
+        m = by_path.get(c)
+        a.capture_time = m.capture_time if m else 0.0
+        a.place = places.get(c, "")
+        analyses.append(a)
+    if not analyses:
+        print("error: none of the inputs could be analysed", file=sys.stderr)
+        return 1
+    log(f"analysed in {time.time() - t0:.1f}s")
+
+    distinct = [p for p in dict.fromkeys(a.place for a in analyses) if p]
+    if distinct:
+        log(f"  locations: {', '.join(distinct)}")
+
+    grid: BeatGrid | None = None
+    music_path: Path | None = None
+    if args.music:
+        found = collect_media([args.music], AUDIO_EXTS | VIDEO_EXTS)
+        if not found:
+            print(f"error: music file not found: {args.music}", file=sys.stderr)
+            return 1
+        music_path = found[0]
+        grid = analyze_music(music_path, verbose=not args.quiet)
+    else:
+        log("  no music track: pacing from the style's own tempo")
+
+    duration = args.duration or style.default_duration
+    if grid is not None and grid.duration:
+        duration = min(duration, grid.duration - 0.2)
+    footage = sum(a.info.duration for a in analyses)
+    duration = min(duration, max(4.0, footage * 0.9), 90.0)
+
+    out_base = Path(args.out)
+    rc = 0
+    for v in range(args.variants):
+        plan = build_plan(
+            analyses, grid, style, duration=duration, seed=args.seed + v,
+            hook_clip=Path(args.hook_clip) if args.hook_clip else None,
+            order=args.order, xfade=not args.no_transitions,
+            hook_at=args.hook_at,
+        )
+        if args.loop:
+            add_loop_tail(plan)
+        label = "" if args.variants == 1 else f" [variant {v + 1}/{args.variants}]"
+        if args.dry_run or not args.quiet:
+            print(f"\nedit plan{label}: {plan.summary()}")
+        if args.dry_run:
+            continue
+
+        out_path = out_base if args.variants == 1 else out_base.with_name(
+            f"{out_base.stem}_v{v + 1}{out_base.suffix}")
+        if args.preview:
+            # Never overwrite a finished render with a draft.
+            out_path = out_path.with_name(f"{out_path.stem}_preview{out_path.suffix}")
+        start = args.music_start
+        if start is None and music_path is not None:
+            start = music_offset(music_path, plan.duration, grid)
+
+        # A draft trades sharpness and encode quality for speed, but keeps the
+        # grade, LUT, transitions and timing intact - those are what you audition.
+        if args.preview:
+            out_h = max(256, (args.preview_height // 2) * 2)
+            out_w = max(2, int(round(out_h * 9 / 16 / 2)) * 2)
+            geom = dict(out_w=out_w, out_h=out_h, supersample=1.0,
+                        scale_flags="bilinear", audio_bitrate="96k")
+            enc = dict(crf=max(args.crf, 30), preset="ultrafast")
+            smooth = False
+        else:
+            geom, enc, smooth = {}, {}, not args.no_smooth_slowmo
+
+        opts = RenderOptions(
+            fps=args.fps, crf=enc.get("crf", args.crf),
+            preset=enc.get("preset", args.preset),
+            music=music_path, music_start=start or 0.0, music_gain_db=args.music_gain,
+            keep_audio=keep_audio, duck=not args.no_duck,
+            compose_mode=args.compose, comp_zoom=args.comp_zoom,
+            level=not args.no_level, scene_grade=not args.no_scene_grade,
+            smooth_slowmo=smooth,
+            motion_blur=not args.no_motion_blur,
+            **geom,
+            film_look=max(0.0, args.film_look),
+            lut=Path(args.lut) if args.lut else None,
+            lut_strength=max(0.0, min(1.0, args.lut_strength)),
+            light_leaks=max(0.0, min(1.0, args.light_leaks)),
+        )
+
+        workdir = Path(tempfile.mkdtemp(prefix="reelmaker_"))
+        try:
+            args.out = str(out_path)
+            if args.sky:
+                sky_src = Path(args.sky)
+                if not sky_src.exists():
+                    print(f"error: sky image not found: {args.sky}", file=sys.stderr)
+                    return 1
+                masks = {}
+                for i, seg in enumerate(plan.segments):
+                    if seg.horizon_conf < args.sky_min_conf or seg.face_conf > 0.3:
+                        continue
+                    win = _crop(seg, opts)
+                    hy = vfx.horizon_in_output(seg, win)
+                    if not (0.08 < hy < 0.92):
+                        continue      # horizon off-frame: nothing sensible to mask
+                    m = workdir / f"_skymask{i}.png"
+                    vfx.sky_mask_png(m, 540, 960, hy)
+                    masks[i] = m
+                if masks:
+                    opts.sky = decode.ensure_renderable(sky_src)
+                    opts.sky_masks = masks
+                    log(f"  sky replacement on {len(masks)}/{len(plan.segments)} shots")
+                else:
+                    log("  sky replacement: no shot had a confident, in-frame horizon")
+            opts.ass_path = _build_cues(args, plan, grid, workdir)
+            if args.preview:
+                log(f"rendering DRAFT {opts.out_w}x{opts.out_h} -> {out_path} "
+                    f"(look and timing are final; sharpness is not)")
+            else:
+                log(f"rendering {out_path} ...")
+            t1 = time.time()
+            render(plan, out_path, opts, verbose=not args.quiet)
+            if args.track_text:
+                idx = max(0, min(len(plan.segments) - 1, args.track_shot - 1))
+                seg = plan.segments[idx]
+                tr_a = seg.timeline_start + 0.05
+                tr_b = min(plan.duration, seg.timeline_start + seg.duration - 0.05)
+                track = vfx.smooth_track(vfx.track_point(
+                    out_path, tr_a, tr_b, fps=args.fps,
+                    seed_xy=(seg.subject_x, seg.subject_y)))
+                if track:
+                    extra = captions.tracked_cues(args.track_text, track)
+                    opts.ass_path = _build_cues(args, plan, grid, workdir, extra=extra)
+                    log(f"  tracked '{args.track_text}' over {len(track)} frames")
+                    render(plan, out_path, opts, verbose=not args.quiet)
+                else:
+                    print("  note: nothing trackable found for --track-text",
+                          file=sys.stderr)
+            if args.transcribe and captions.whisper_available():
+                opts.ass_path = _build_cues(args, plan, grid, workdir)
+                if opts.ass_path:
+                    render(plan, out_path, opts, verbose=not args.quiet)
+            log(f"done in {time.time() - t1:.1f}s -> {out_path.resolve()}")
+        except RuntimeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            rc = 1
+        finally:
+            for f in workdir.glob("*"):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+            try:
+                workdir.rmdir()
+            except OSError:
+                pass
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

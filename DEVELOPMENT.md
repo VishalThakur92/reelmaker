@@ -1,0 +1,53 @@
+# Development record
+
+A running account of what was built, what broke, and why decisions were made the
+way they were. The git history starts from the first working version; this file
+records how that version came about, since it predates the repo.
+
+## Build order
+
+1. **Core editor** — clip analysis, beat detection, edit decisions, ffmpeg render
+2. **Travel features** — faces, horizon/composition, EXIF and GPS, locations, scene grading, stills
+3. **HEIC and camera RAW** — Python-side decode with an on-disk conversion cache
+4. **Effects** — xfade transitions, optical-flow slow motion, LUTs, film look, sky replacement, motion tracking
+5. **Draft previews** — fast low-resolution renders for auditioning looks
+6. **First real footage** — a three-clip Himalayan trek set, which exposed most of the bugs below
+
+## Bugs found and fixed
+
+Recorded because several were silent — the output looked plausible and was wrong.
+
+| Bug | Why it mattered |
+|---|---|
+| Tempo read 80 BPM on a 120 BPM track | The onset baseline window was longer than a beat, so the median filter treated the beat itself as baseline and erased it |
+| `blend` opacity weights the **first** input | Backwards from the assumption; halation, bloom and light leaks all ran at near-full strength while reporting a gentle setting |
+| `blend` in screen mode ran on YUV | It screen-blended the chroma planes and threw the picture magenta. Compositing effects must run in RGB |
+| `xfade` rejects mismatched timebases | `concat` emits its own; every shot and join now pins to the output frame rate |
+| Beat grid quantised to integer lags | ~5 BPM per step at reel tempos; parabolic interpolation added, plus harmonic reinforcement to separate beat from bar |
+| Phase locked onto the loudest onsets | A grid landing on half the offbeats scored well on a sum; scoring the median pulse strength fixed it |
+| `--variants` produced identical files | The seed only perturbed shake, not shot selection |
+| Composition zoom cropped 36% off vertical footage | The zoom buys vertical freedom when converting landscape; on native 9:16 it is pure loss |
+| Chronological order ignored within a clip | With one location it silently degraded to best-first, so a long reveal played its ending first |
+| Top-up pass ignored chronological scope | The extra shot was picked by score from the clip's start and appended to the end |
+| Highlight effects blew out real footage | Tuned on synthetic clips with 12.9% of frame above threshold; real outdoor footage runs 31–67%. Fixed by scaling glow, contrast and a highlight shoulder to each shot's own brightness |
+| Tonal grade applied after concat | One setting cannot serve a dark forest and a bright summit in one reel. Contrast and the shoulder are now per shot |
+
+## Things tried that did not work
+
+Kept here so they are not attempted again.
+
+- **Luma-histogram cut verification.** Intended to tell a whip pan from a real cut.
+  Measured: real cuts scored *higher* histogram overlap (0.94) than the false
+  positive (0.89). No separation; reverted.
+- **Phase-correlation residual cut verification.** Shift-compensate the previous
+  frame and measure what is left. It missed a real control cut and added a new
+  false positive; reverted. `--cut-sensitivity` exposes the threshold instead.
+
+Distinguishing a fast pan from a cut remains unsolved here.
+
+## Verification approach
+
+Claims in the README are measured, not asserted — against generated footage with
+known tempo, horizon position, camera roll, scene lighting and EXIF, and against
+real footage by comparing output statistics to the source at matched timestamps.
+When a heuristic cannot be shown to beat what it replaces, it does not ship.

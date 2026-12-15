@@ -1,0 +1,12 @@
+numpy>=1.24
+scipy>=1.10
+Pillow>=10.0
+# face detection: OpenCV 5 removed the bundled Haar cascades
+opencv-python-headless<5
+# HEIC / HEIF / AVIF
+pillow-heif>=0.15
+# camera RAW (libraw) and its metadata
+rawpy>=0.19
+exifread>=3.0
+# optional, only for --transcribe
+# faster-whisper>=1.0

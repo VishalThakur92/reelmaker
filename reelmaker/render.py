@@ -1,0 +1,458 @@
+"""Build and run the ffmpeg filter graph for an EditPlan."""
+from __future__ import annotations
+
+import math
+import subprocess
+import tempfile
+import shutil
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from . import compose, vfx
+from .edit import EditPlan, Segment
+from .ffutil import FFMPEG, is_image, probe, probe_audio_duration, run
+from .styles import Style
+
+OUT_W, OUT_H = 1080, 1920        # full-quality Instagram reel frame
+SUPERSAMPLE = 1.45               # extra pixels fed to zoompan so punch-ins stay sharp
+
+# Gentle per-shot corrections for the light the shot was taken in. These sit under
+# the style's own grade, which is applied once to the whole reel.
+SCENE_GRADE: dict[str, dict[str, float]] = {
+    "golden":   {"sat": 1.06, "con": 1.03, "warm": 0.055, "gamma": 1.02},
+    "blue":     {"sat": 1.12, "con": 1.08, "warm": -0.045, "gamma": 1.04},
+    "overcast": {"sat": 1.18, "con": 1.12, "warm": 0.030, "gamma": 1.00},
+    "daylight": {"sat": 1.02, "con": 1.01, "warm": 0.000, "gamma": 1.00},
+    "night":    {"sat": 1.06, "con": 1.06, "warm": -0.020, "gamma": 1.07},
+}
+
+
+@dataclass
+class RenderOptions:
+    """Render settings. `out_h` drives everything resolution-dependent: blur
+    radii, shake amplitude and channel shifts are all scaled by out_h/1920 so a
+    draft at half size looks like the final, only softer."""
+    fps: int = 30
+    crf: int = 19
+    preset: str = "medium"
+    music: Path | None = None
+    music_start: float = 0.0
+    music_gain_db: float = 0.0
+    keep_audio: bool = False
+    source_gain_db: float = -1.0
+    duck: bool = True
+    ass_path: Path | None = None
+    loudness: float = -14.0
+    audio_bitrate: str = "192k"
+    threads: int = 0
+    compose_mode: str = "thirds"
+    comp_zoom: float = 1.25
+    level: bool = True
+    scene_grade: bool = True
+    # vfx
+    # output geometry; a draft render lowers these and scales effects to match
+    out_w: int = OUT_W
+    out_h: int = OUT_H
+    supersample: float = SUPERSAMPLE
+    scale_flags: str = "lanczos"
+    smooth_slowmo: bool = True
+    motion_blur: bool = True
+    film_look: float = 1.0        # scales the style's halation/bloom/grain/fringe
+    lut: Path | None = None
+    lut_strength: float = 1.0
+    light_leaks: float = 0.0      # 0 = off
+    leak_texture: Path | None = None
+    sky: Path | None = None
+    sky_masks: dict = field(default_factory=dict)   # segment index -> mask png
+
+
+def _even(x: float) -> int:
+    return max(2, int(round(x / 2.0)) * 2)
+
+
+def _look_scale(opts: RenderOptions) -> float:
+    """How much to shrink pixel-measured effects for this output size."""
+    return max(0.15, opts.out_h / OUT_H)
+
+
+def _crop(seg: Segment, opts: RenderOptions) -> compose.CropWindow:
+    return compose.crop_window(
+        seg.width, seg.height,
+        subject_x=seg.subject_x, subject_y=seg.subject_y,
+        horizon_y=seg.horizon_y, horizon_conf=seg.horizon_conf, roll=seg.roll,
+        face_conf=seg.face_conf, face_x=seg.face_x, face_y=seg.face_y,
+        mode=opts.compose_mode,
+        comp_zoom=opts.comp_zoom, level=opts.level,
+    )
+
+
+def _scene_filters(seg: Segment, opts: RenderOptions,
+                   style: Style | None = None) -> list[str]:
+    """Per-shot grading.
+
+    Contrast and the highlight shoulder live here rather than after the concat,
+    because one setting cannot serve a dark forest and a bright overcast summit
+    in the same reel - the average just splits the difference and clips the
+    brighter shot. Each frame passes through either way, so this costs nothing.
+    """
+    out: list[str] = []
+    if style is not None:
+        contrast = 1.0 + (style.contrast - 1.0) * vfx.contrast_damping(seg.highlight_share)
+        if abs(contrast - 1.0) > 0.005:
+            out.append(f"eq=contrast={contrast:.3f}")
+        out += vfx.highlight_rolloff(vfx.rolloff_amount(seg.highlight_share))
+    if not opts.scene_grade:
+        return out
+    g = SCENE_GRADE.get(seg.scene)
+    if not g:
+        return out
+    if abs(g["sat"] - 1) > 0.005 or abs(g["con"] - 1) > 0.005 or abs(g["gamma"] - 1) > 0.005:
+        out.append(f"eq=saturation={g['sat']:.3f}:contrast={g['con']:.3f}:gamma={g['gamma']:.3f}")
+    if abs(g["warm"]) > 0.005:
+        w = g["warm"]
+        out.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rm={w * 0.6:.3f}:bm={-w * 0.6:.3f}")
+    return out
+
+
+def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
+                 input_idx: int, extra: dict) -> tuple[str, str, float]:
+    """One shot's filter chain. Returns (chain, label, rendered length in seconds).
+
+    The rendered length includes any overlap lent to neighbouring transitions,
+    so it can exceed the shot's own timeline duration.
+    """
+    win = _crop(seg, opts)
+    ss_w = _even(opts.out_w * opts.supersample)
+    ss_h = _even(opts.out_h * opts.supersample)
+    length = seg.lead_in + seg.duration + seg.tail_out
+    nframes = max(2, int(round(length * opts.fps)))
+    label = f"v{idx}"
+
+    zf, zt = seg.zoom_from, seg.zoom_to
+    if seg.shake > 0:
+        zf, zt = max(zf, 1.03), max(zt, 1.03)
+    zoom_expr = f"{zf:.4f}+({zt - zf:.4f})*min(on/{nframes - 1},1)"
+
+    shake_px = seg.shake * opts.supersample * _look_scale(opts)
+    sx = f"+{shake_px:.2f}*sin(on*1.9)" if shake_px else ""
+    sy = f"+{shake_px:.2f}*cos(on*2.7)" if shake_px else ""
+    if abs(seg.pan_to - seg.pan_from) > 1e-3 or abs(seg.pan_from) > 1e-3:
+        pan = f"({seg.pan_from:.3f}+({seg.pan_to - seg.pan_from:.3f})*min(on/{nframes - 1},1))"
+        x_expr = f"(iw/2-(iw/zoom/2))*(1+{pan}){sx}"
+    else:
+        x_expr = f"iw/2-(iw/zoom/2){sx}"
+    y_expr = f"ih/2-(ih/zoom/2){sy}"
+
+    parts: list[str] = []
+    if seg.is_still:
+        pass
+    else:
+        src_a = max(0.0, seg.src_in - seg.lead_in * seg.speed)
+        src_b = min(seg.src_duration or 1e9, seg.src_out + seg.tail_out * seg.speed)
+        parts.append(f"trim=start={src_a:.4f}:end={src_b:.4f}")
+        parts.append(f"setpts=(PTS-STARTPTS)/{seg.speed:.6f}")
+
+    if abs(win.roll) > 0.05:
+        parts.append(f"rotate={math.radians(win.roll):.6f}:ow=iw:oh=ih:c=black")
+    parts.append(f"crop={win.cw}:{win.ch}:{win.cx}:{win.cy}")
+
+    # Retime after cropping: optical flow on a smaller frame is far cheaper.
+    parts += vfx.retime(seg.speed if not seg.is_still else 1.0, opts.fps,
+                        smooth=opts.smooth_slowmo, motion_blur=opts.motion_blur)
+
+    parts.append(f"scale={ss_w}:{ss_h}:flags={opts.scale_flags}")
+    parts.append("setsar=1")
+    parts.append(f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}'"
+                 f":d=1:s={opts.out_w}x{opts.out_h}:fps={opts.fps}")
+    parts += _scene_filters(seg, opts, style)
+
+    head = f"[{input_idx}:v]"
+    chain = head + ",".join(parts)
+
+    # Sky replacement needs its own inputs, so it is spliced in as its own step.
+    sky = extra.get("sky_inputs", {}).get(idx)
+    if sky is not None:
+        sky_idx, mask_idx = sky
+        chain += f"[s{idx}_base];"
+        chain += (f"[{sky_idx}:v]scale={opts.out_w}:{opts.out_h}:"
+                  f"force_original_aspect_ratio=increase,"
+                  f"crop={opts.out_w}:{opts.out_h},setsar=1[s{idx}_sky];")
+        chain += (f"[{mask_idx}:v]scale={opts.out_w}:{opts.out_h},format=gray[s{idx}_m];")
+        chain += (f"[s{idx}_base][s{idx}_sky][s{idx}_m]maskedmerge[s{idx}_out];")
+    else:
+        chain += ","
+
+    post: list[str] = []
+    if not vfx.is_xfade(seg.transition):
+        post += vfx.head_filters(seg.transition, fps=opts.fps,
+                                 scale=_look_scale(opts))
+    post.append(f"trim=duration={length:.4f}")
+    post.append("setpts=PTS-STARTPTS")
+    # xfade refuses to join links whose timebases differ, and concat emits its
+    # own; pin every shot and every join to the output frame rate.
+    post.append(f"settb=1/{opts.fps}")
+
+    if sky is not None:
+        chain += f"[s{idx}_out]" + ",".join(post) + f"[{label}]"
+    else:
+        chain += ",".join(post) + f"[{label}]"
+    return chain, label, length
+
+
+def _audio_chain(idx: int, seg: Segment, opts: RenderOptions,
+                 silent_input: int | None) -> tuple[str, str]:
+    label = f"a{idx}"
+    if silent_input is not None:
+        return (f"[{silent_input}:a]atrim=duration={seg.duration:.4f},"
+                f"asetpts=N/SR/TB[{label}]"), label
+    tempo = seg.speed
+    steps: list[str] = []
+    while tempo < 0.5 - 1e-6:
+        steps.append("atempo=0.5")
+        tempo /= 0.5
+    while tempo > 2.0 + 1e-6:
+        steps.append("atempo=2.0")
+        tempo /= 2.0
+    steps.append(f"atempo={tempo:.6f}")
+    chain = ",".join([
+        f"[{idx}:a]atrim=start={seg.src_in:.4f}:end={seg.src_out:.4f}",
+        "asetpts=N/SR/TB", *steps, "aresample=48000",
+        f"atrim=duration={seg.duration:.4f}", "asetpts=N/SR/TB",
+    ]) + f"[{label}]"
+    return chain, label
+
+
+def _grade(style: Style) -> list[str]:
+    """Reel-wide look. Contrast is deliberately absent: it is applied per shot,
+    scaled to that shot's own brightness."""
+    f: list[str] = []
+    if abs(style.saturation - 1.0) > 0.01:
+        f.append(f"eq=saturation={style.saturation:.3f}")
+    if abs(style.warmth) > 0.005:
+        w = style.warmth
+        f.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rs={w * 0.5:.3f}:bs={-w * 0.5:.3f}")
+    if style.vignette > 0.01:
+        f.append(f"vignette=angle={math.pi / 5 * style.vignette:.4f}:mode=forward")
+    if style.sharpen > 0.01:
+        f.append(f"unsharp=5:5:{style.sharpen:.2f}:5:5:0.0")
+    return f
+
+
+def build_graph(plan: EditPlan, opts: RenderOptions) -> tuple[list[str], str, bool]:
+    segs = plan.segments
+    inputs: list[str] = []
+    seg_input: list[int] = []
+    for seg in segs:
+        seg_input.append(len(seg_input))
+        if seg.is_still:
+            need = seg.lead_in + seg.duration + seg.tail_out + 0.5
+            inputs += ["-loop", "1", "-framerate", str(opts.fps),
+                       "-t", f"{need:.4f}", "-i", str(seg.src.resolve())]
+        else:
+            inputs += ["-i", str(seg.src.resolve())]
+    nxt = len(segs)
+
+    music_idx: int | None = None
+    if opts.music is not None:
+        music_idx = nxt; nxt += 1
+        inputs += ["-ss", f"{opts.music_start:.3f}", "-i", str(opts.music.resolve())]
+
+    has_src_audio = [False if seg.is_still else probe(seg.src).has_audio for seg in segs]
+    silent_idx: int | None = None
+    if opts.keep_audio and not all(has_src_audio):
+        silent_idx = nxt; nxt += 1
+        inputs += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+
+    leak_idx: int | None = None
+    if opts.light_leaks > 0 and opts.leak_texture is not None:
+        leak_idx = nxt; nxt += 1
+        inputs += ["-loop", "1", "-framerate", str(opts.fps),
+                   "-t", f"{plan.duration + 1:.3f}", "-i", str(opts.leak_texture.resolve())]
+
+    sky_inputs: dict[int, tuple[int, int]] = {}
+    if opts.sky is not None and opts.sky_masks:
+        sky_idx = nxt; nxt += 1
+        inputs += ["-loop", "1", "-framerate", str(opts.fps),
+                   "-t", f"{plan.duration + 1:.3f}", "-i", str(Path(opts.sky).resolve())]
+        for i, mask in sorted(opts.sky_masks.items()):
+            m_idx = nxt; nxt += 1
+            inputs += ["-loop", "1", "-framerate", str(opts.fps),
+                       "-t", f"{plan.duration + 1:.3f}", "-i", str(Path(mask).resolve())]
+            sky_inputs[i] = (sky_idx, m_idx)
+
+    extra = {"sky_inputs": sky_inputs}
+    chains: list[str] = []
+    labels: list[str] = []
+    lengths: list[float] = []
+    for i, seg in enumerate(segs):
+        chain, label, length = _video_chain(i, seg, opts, plan.style, seg_input[i], extra)
+        chains.append(chain)
+        labels.append(label)
+        lengths.append(length)
+
+    # Fold the shots together. A hard cut is a plain concat; a blended transition
+    # overlaps the two shots, which is why each lent the other half its length.
+    acc = labels[0]
+    acc_dur = lengths[0]
+    for i in range(1, len(segs)):
+        seg = segs[i]
+        out = f"x{i}"
+        if vfx.is_xfade(seg.transition) and seg.trans_dur > 0.01:
+            off = max(0.0, acc_dur - seg.trans_dur)
+            chains.append(f"[{acc}][{labels[i]}]xfade="
+                          f"transition={vfx.XFADE[seg.transition]}:"
+                          f"duration={seg.trans_dur:.4f}:offset={off:.4f},"
+                          f"settb=1/{opts.fps}[{out}]")
+            acc_dur = acc_dur + lengths[i] - seg.trans_dur
+        else:
+            chains.append(f"[{acc}][{labels[i]}]concat=n=2:v=1:a=0,"
+                          f"settb=1/{opts.fps}[{out}]")
+            acc_dur += lengths[i]
+        acc = out
+
+    # ---- look ------------------------------------------------------------
+    # Everything tonal scales with how high-key the footage actually is.
+    total = sum(s.duration for s in segs) or 1.0
+    share = sum(s.duration * s.highlight_share for s in segs) / total
+    damp = vfx.look_damping(share)
+    post: list[str] = list(_grade(plan.style))
+    look = max(0.0, opts.film_look)
+    px = _look_scale(opts)
+    post += vfx.halation(plan.style.halation * look * damp, scale=px)
+    post += vfx.bloom(plan.style.bloom * look * damp, scale=px)
+    post += vfx.chroma_fringe(plan.style.fringe * look, scale=px)
+    post += vfx.highlight_rolloff(0.25 * look)   # small global safety shoulder
+    if opts.lut is not None:
+        post += vfx.lut_filters(Path(opts.lut), opts.lut_strength)
+
+    body = f"[{acc}]" + ",".join(post) + "[vlook]" if post else f"[{acc}]null[vlook]"
+    chains.append(body)
+    cur = "vlook"
+
+    if leak_idx is not None:
+        chains.append(f"[{leak_idx}:v]" + vfx.LightLeak(opts.light_leaks)
+                      .filters(opts.out_w, opts.out_h, plan.duration) + "[leak]")
+        chains.append(f"[{cur}]format=gbrp[leak_base];"
+                      f"[leak_base][leak]blend=all_mode=screen:"
+                      f"all_opacity={1.0 - opts.light_leaks:.3f}[leaked]")
+        cur = "leaked"
+
+    tail: list[str] = []
+    if opts.ass_path is not None:
+        tail.append(f"subtitles={opts.ass_path.name}:fontsdir=.")
+    tail.append("format=yuv420p")
+    tail += vfx.grain(plan.style.grain * look)
+    chains.append(f"[{cur}]" + ",".join(tail) + "[vout]")
+
+    # ---- audio -----------------------------------------------------------
+    audio_out = False
+    src_mix: str | None = None
+    if opts.keep_audio:
+        alabels: list[str] = []
+        for i, seg in enumerate(segs):
+            chain, label = _audio_chain(seg_input[i], seg, opts,
+                                        None if has_src_audio[i] else silent_idx)
+            chains.append(chain)
+            alabels.append(label)
+        chains.append("".join(f"[{l}]" for l in alabels)
+                      + f"concat=n={len(alabels)}:v=0:a=1,"
+                        "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
+                        f"volume={opts.source_gain_db:.2f}dB[asrc]")
+        src_mix = "[asrc]"
+        audio_out = True
+
+    if music_idx is not None:
+        fade_out = max(0.4, min(1.2, plan.duration * 0.08))
+        chains.append(",".join([
+            f"[{music_idx}:a]atrim=duration={plan.duration:.4f}",
+            "asetpts=N/SR/TB",
+            "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo",
+            f"afade=t=out:st={max(0.0, plan.duration - fade_out):.3f}:d={fade_out:.3f}",
+            f"volume={opts.music_gain_db:.2f}dB",
+        ]) + "[amus]")
+        audio_out = True
+        if src_mix:
+            if opts.duck:
+                chains.append("[asrc]asplit=2[asrc1][askey]")
+                chains.append("[amus][askey]sidechaincompress=threshold=0.05:ratio=8:"
+                              "attack=20:release=400:makeup=1[aducked]")
+                chains.append("[asrc1][aducked]amix=inputs=2:duration=first:normalize=0[amixed]")
+            else:
+                chains.append("[asrc][amus]amix=inputs=2:duration=first:normalize=0[amixed]")
+            final_in = "[amixed]"
+        else:
+            final_in = "[amus]"
+    else:
+        final_in = src_mix
+
+    if final_in:
+        chains.append(f"{final_in}loudnorm=I={opts.loudness}:TP=-1.5:LRA=11,"
+                      f"atrim=duration={plan.duration:.4f},asetpts=N/SR/TB[aout]")
+
+    return inputs, ";".join(chains), audio_out
+
+
+def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
+           verbose: bool = False, overwrite: bool = True) -> Path:
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    workdir = opts.ass_path.parent if opts.ass_path is not None else out_path.parent
+
+    # lut3d is referenced by bare filename because ffmpeg runs with cwd=workdir;
+    # a Windows absolute path would be mangled by the filtergraph parser.
+    if opts.lut is not None:
+        dst = Path(workdir) / Path(opts.lut).name
+        if not dst.exists():
+            shutil.copy(str(opts.lut), str(dst))
+        opts = replace(opts, lut=dst)
+    if opts.light_leaks > 0 and opts.leak_texture is None:
+        tex = Path(workdir) / "_leak.png"
+        vfx.LightLeak(opts.light_leaks).texture(tex, opts.out_w, opts.out_h)
+        opts = replace(opts, leak_texture=tex)
+
+    inputs, graph, has_audio = build_graph(plan, opts)
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
+                                     dir=str(workdir), encoding="utf-8") as fh:
+        fh.write(graph)
+        graph_file = Path(fh.name)
+
+    args = [FFMPEG, "-hide_banner", "-v", "error", "-stats" if verbose else "-nostats", "-y"]
+    args += inputs
+    args += ["-filter_complex_script", graph_file.name, "-map", "[vout]"]
+    if has_audio:
+        args += ["-map", "[aout]", "-c:a", "aac", "-b:a", opts.audio_bitrate,
+                 "-ar", "48000", "-ac", "2"]
+    else:
+        args += ["-an"]
+    args += [
+        "-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf),
+        "-profile:v", "high", "-level", "4.2", "-pix_fmt", "yuv420p",
+        "-r", str(opts.fps), "-g", str(opts.fps * 2), "-keyint_min", str(opts.fps),
+        "-movflags", "+faststart", "-t", f"{plan.duration:.4f}",
+    ]
+    if opts.threads:
+        args += ["-threads", str(opts.threads)]
+    args.append(str(out_path.resolve()))
+
+    proc = subprocess.run(args, cwd=str(workdir), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, check=False)
+    try:
+        graph_file.unlink()
+    except OSError:
+        pass
+    if proc.returncode != 0:
+        tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-30:]
+        raise RuntimeError("ffmpeg render failed:\n" + "\n".join(tail))
+    return out_path
+
+
+def music_offset(music: Path, needed: float, grid) -> float:
+    total = probe_audio_duration(music)
+    if total <= needed + 0.5:
+        return 0.0
+    if grid is not None and getattr(grid, "sections", None) is not None and grid.sections.size:
+        for t in grid.sections:
+            if 0.5 < t < total - needed:
+                return float(grid.snap(t))
+    return 0.0

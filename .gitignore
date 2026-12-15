@@ -1,0 +1,41 @@
+# Rendered output — regenerate, never commit
+out/
+*.mp4
+*.mov
+*.MOV
+*.mkv
+*.webm
+
+# Working images (contact sheets, frame grabs)
+*.png
+*.jpg
+*.jpeg
+!docs/*.png
+
+# Audio
+*.mp3
+*.wav
+*.m4a
+*.aac
+*.flac
+
+# LUTs are usually licensed; keep yours out of version control
+*.cube
+*.3dl
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# reelmaker's own caches (analysis pickles, converted RAW/HEIC)
+.cache/
+converted/
+
+# OS
+Thumbs.db
+desktop.ini
+.DS_Store
