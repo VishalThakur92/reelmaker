@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage
 
-from . import compose, decode as decode_mod, faces as faces_mod
+from . import compose, decode as decode_mod, faces as faces_mod, vfx
 from .ffutil import FFMPEG, MediaInfo, pcm_mono, probe
 
 ANALYSIS_FPS = 8.0
@@ -134,13 +134,18 @@ def _audio_envelope(path: Path, times: np.ndarray, duration: float) -> np.ndarra
 
 
 def _stream_frames(path: Path, *, fps: float | None, width: int, height: int,
-                   max_seconds: float | None = None):
+                   max_seconds: float | None = None,
+                   tonemap: list[str] | None = None):
     """Yield (index, rgb_uint8 HxWx3) straight off an ffmpeg pipe."""
     args = [FFMPEG, "-v", "error", "-i", str(path), "-an", "-sn", "-dn"]
     if max_seconds:
         args += ["-t", f"{max_seconds:.3f}"]
     # fps=None for a single image: the fps filter resamples a lone frame away.
     chain = (f"fps={fps}," if fps else "") + f"scale={width}:{height}:flags=bilinear"
+    if tonemap:
+        # After the downscale: the conversion is per-pixel, and tone mapping a
+        # 4K frame 8 times a second is far more work than the statistics need.
+        chain += "," + ",".join(tonemap)
     args += ["-vf", chain, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             bufsize=width * height * 3 * 4)
@@ -163,11 +168,16 @@ def _stream_frames(path: Path, *, fps: float | None, width: int, height: int,
 
 def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool = True,
                  max_seconds: float = 600.0,
-                 cut_sensitivity: float = 6.0) -> ClipAnalysis | None:
+                 cut_sensitivity: float = 6.0,
+                 tonemap: str = "hable") -> ClipAnalysis | None:
     path = Path(path)
     info = probe(path)
     if info.duration <= 0.35 or info.width == 0:
         return None
+
+    # HDR has to be converted before anything measures the frame, or exposure,
+    # scene classification and highlight share are all read off the wrong curve.
+    tm = vfx.tonemap_filters(tonemap) if (info.is_hdr and tonemap != "none") else []
 
     sharp_l: list[float] = []
     lum_l: list[float] = []
@@ -185,7 +195,8 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
 
     prev_gray: np.ndarray | None = None
     for i, rgb in _stream_frames(path, fps=ANALYSIS_FPS, width=ANALYSIS_W,
-                                 height=ANALYSIS_H, max_seconds=max_seconds):
+                                 height=ANALYSIS_H, max_seconds=max_seconds,
+                                 tonemap=tm):
         f = rgb.astype(np.float32)
         gray = (f @ LUMA) / 255.0
 
@@ -319,6 +330,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
         hz = float(horizon.conf.mean()) if horizon.conf.size else 0.0
         print(f"  {path.name}: {info.duration:.1f}s {info.width}x{info.height}, "
               f"{len(shots)} shot(s), q={quality.mean():.2f}, {colour.label}"
+              + (" HDR>SDR" if tm else "")
               + (f", faces {fc*100:.0f}%" if fc > 0.05 else "")
               + (f", horizon {hz:.2f}" if hz > 0.2 else ""))
 
@@ -484,8 +496,9 @@ def analyze_still(path: str | Path, *, verbose: bool = False,
 
 
 def analyze_media(path: str | Path, *, raw_opts=None, cut_sensitivity: float = 6.0,
-                  **kw) -> ClipAnalysis | None:
+                  tonemap: str = "hable", **kw) -> ClipAnalysis | None:
     from .ffutil import is_image
     if is_image(path):
         return analyze_still(path, raw_opts=raw_opts, **kw)
-    return analyze_clip(path, cut_sensitivity=cut_sensitivity, **kw)
+    return analyze_clip(path, cut_sensitivity=cut_sensitivity,
+                        tonemap=tonemap, **kw)

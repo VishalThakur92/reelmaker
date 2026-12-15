@@ -56,6 +56,26 @@ captions → H.264/AAC, loudness-normalised toward −14 LUFS.
 | Per-scene colour grading | Each shot is graded for the light it was shot in — golden hour warmed, blue hour deepened, overcast given contrast and saturation — under the style's own grade. `--no-scene-grade` to disable |
 | Photos as first-class input | JPEG/PNG/WebP/TIFF **and HEIC/HEIF/AVIF and camera RAW** are edited alongside video with Ken Burns moves (zoom plus directional drift) timed to the beat, ordered by EXIF capture time |
 
+## HDR footage
+
+Phones shoot HLG by default, and a lot of recent footage is 10-bit BT.2020.
+
+Left unconverted, the HDR transfer curve is read as if it were SDR gamma and the
+BT.2020 primaries as if they were BT.709. The result is pale and badly
+desaturated — on real footage here, measured saturation was **0.19 against a
+correct 0.31**, and a blue sky rendered as flat white.
+
+PQ and HLG inputs are now detected from their stream metadata and tone mapped to
+BT.709 SDR before anything measures or grades them, so the analyser and the
+renderer agree on what the picture looks like. Output is tagged `bt709` properly
+(the `-color_*` flags alone do not reach the H.264 VUI, so x264 is told directly).
+
+- `--tonemap hable` (default) — filmic, keeps the most highlight headroom
+- `--tonemap mobius` / `reinhard` — brighter midtones
+- `--tonemap none` — disable
+
+SDR footage is left completely alone.
+
 ## HEIC and RAW
 
 iPhone HEIC and camera RAW are read directly — no converting your library first.

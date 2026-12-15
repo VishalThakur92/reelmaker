@@ -57,6 +57,16 @@ class MediaInfo:
     fps: float
     has_audio: bool
     rotation: int = 0
+    color_transfer: str = ""
+    color_primaries: str = ""
+    pix_fmt: str = ""
+
+    @property
+    def is_hdr(self) -> bool:
+        """True for PQ or HLG footage, which must be tone mapped before anything
+        else looks at it. Phones shoot HLG by default, so this is common."""
+        return (self.color_transfer in ("smpte2084", "arib-std-b67")
+                or self.color_primaries == "bt2020")
 
     @property
     def aspect(self) -> float:
@@ -153,7 +163,10 @@ def probe(path: str | Path) -> MediaInfo:
         except ValueError:
             duration = 0.0
 
-    info = MediaInfo(path, duration, width, height, fps, has_audio, rotation)
+    info = MediaInfo(path, duration, width, height, fps, has_audio, rotation,
+                     str(video.get("color_transfer") or ""),
+                     str(video.get("color_primaries") or ""),
+                     str(video.get("pix_fmt") or ""))
     _PROBE_CACHE[key] = info
     return info
 

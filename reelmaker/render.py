@@ -49,6 +49,7 @@ class RenderOptions:
     comp_zoom: float = 1.25
     level: bool = True
     scene_grade: bool = True
+    tonemap: str = "hable"
     # vfx
     # output geometry; a draft render lowers these and scales effects to match
     out_w: int = OUT_W
@@ -155,6 +156,11 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     if abs(win.roll) > 0.05:
         parts.append(f"rotate={math.radians(win.roll):.6f}:ow=iw:oh=ih:c=black")
     parts.append(f"crop={win.cw}:{win.ch}:{win.cx}:{win.cy}")
+
+    # Tone map after the crop (a pure window, so nothing is resampled yet) and
+    # before everything that grades or measures the picture.
+    if seg.is_hdr and opts.tonemap != "none":
+        parts += vfx.tonemap_filters(opts.tonemap)
 
     # Retime after cropping: optical flow on a smaller frame is far cheaper.
     parts += vfx.retime(seg.speed if not seg.is_still else 1.0, opts.fps,
@@ -430,6 +436,11 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
         "-profile:v", "high", "-level", "4.2", "-pix_fmt", "yuv420p",
         "-r", str(opts.fps), "-g", str(opts.fps * 2), "-keyint_min", str(opts.fps),
         "-movflags", "+faststart", "-t", f"{plan.duration:.4f}",
+        # Tag the output properly; untagged files are guessed at by players.
+        # The -color_* flags alone do not reach the H.264 VUI with this build,
+        # so x264 is told directly as well.
+        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+        "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709",
     ]
     if opts.threads:
         args += ["-threads", str(opts.threads)]

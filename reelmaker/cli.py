@@ -64,6 +64,10 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--cut-sensitivity", type=float, default=6.0,
                    help="shot-detection threshold; raise it (e.g. 10) for footage "
                         "with fast whip pans that read as false cuts")
+    g.add_argument("--tonemap", default="hable",
+                   choices=["hable", "mobius", "reinhard", "clip", "linear", "none"],
+                   help="HDR to SDR conversion for PQ/HLG footage (default hable). "
+                        "mobius and reinhard are brighter; none disables it")
     g.add_argument("--no-scene-grade", action="store_true",
                    help="one grade for the whole reel instead of per-shot light matching")
 
@@ -287,7 +291,8 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 a = analyze_media(c, verbose=not args.quiet,
                                   detect_faces=not args.no_faces, raw_opts=raw_opts,
-                                  cut_sensitivity=args.cut_sensitivity)
+                                  cut_sensitivity=args.cut_sensitivity,
+                                  tonemap=args.tonemap)
             except FFError as e:
                 print(f"  skip {c.name}: {e.args[0].splitlines()[-1]}", file=sys.stderr)
                 continue
@@ -375,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
             keep_audio=keep_audio, duck=not args.no_duck,
             compose_mode=args.compose, comp_zoom=args.comp_zoom,
             level=not args.no_level, scene_grade=not args.no_scene_grade,
+            tonemap=args.tonemap,
             smooth_slowmo=smooth,
             motion_blur=not args.no_motion_blur,
             **geom,

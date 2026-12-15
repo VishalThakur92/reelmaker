@@ -51,6 +51,7 @@ class Segment:
     new_place: bool = False
     scene: str = "daylight"
     highlight_share: float = 0.0
+    is_hdr: bool = False
     pan_from: float = 0.0    # Ken Burns drift, -1..1 of available headroom
     pan_to: float = 0.0
 
@@ -147,6 +148,7 @@ def _make_segment(chosen: Candidate, src_in: float, src_out: float, *,
         face_x=f_x, face_y=f_y,
         is_still=clip.is_still, place=clip.place, new_place=new_place,
         scene=clip.colour.label, highlight_share=clip.colour.highlight_share,
+        is_hdr=clip.info.is_hdr,
         pan_from=pan[0], pan_to=pan[1],
     )
 

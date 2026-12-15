@@ -78,6 +78,33 @@ def head_filters(name: str, *, fps: int = 30, scale: float = 1.0) -> list[str]:
 
 
 # --------------------------------------------------------------------------
+# HDR
+# --------------------------------------------------------------------------
+
+TONEMAP_ALGORITHMS = ("hable", "mobius", "reinhard", "clip", "linear", "none")
+
+
+def tonemap_filters(method: str = "hable", *, npl: int = 100) -> list[str]:
+    """Convert PQ/HLG BT.2020 footage to BT.709 SDR.
+
+    Without this the HDR transfer curve is read as if it were SDR gamma and the
+    BT.2020 primaries as if they were BT.709: the picture comes out pale and
+    badly desaturated. It has to happen before anything else measures or grades
+    the frame, so both the analyser and the renderer apply it first.
+    """
+    if method in ("", "none"):
+        return []
+    return [
+        f"zscale=t=linear:npl={npl}",
+        "format=gbrpf32le",
+        "zscale=p=bt709",
+        f"tonemap=tonemap={method}:desat=0",
+        "zscale=t=bt709:m=bt709:r=tv",
+        "format=yuv420p",
+    ]
+
+
+# --------------------------------------------------------------------------
 # Film looks
 # --------------------------------------------------------------------------
 

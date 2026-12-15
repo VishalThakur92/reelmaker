@@ -30,6 +30,8 @@ Recorded because several were silent — the output looked plausible and was wro
 | Chronological order ignored within a clip | With one location it silently degraded to best-first, so a long reveal played its ending first |
 | Top-up pass ignored chronological scope | The extra shot was picked by score from the clip's start and appended to the end |
 | Highlight effects blew out real footage | Tuned on synthetic clips with 12.9% of frame above threshold; real outdoor footage runs 31–67%. Fixed by scaling glow, contrast and a highlight shoulder to each shot's own brightness |
+| HDR footage silently mangled | 10-bit HLG/BT.2020 was processed as if SDR BT.709: pale, desaturated (0.19 vs a correct 0.31), blue sky rendered flat white. Found only by checking stream metadata after a user said the output looked washed out |
+| Output colour untagged | `-color_primaries`/`-color_trc` do not reach the H.264 VUI with this build; x264 needs `-x264-params` |
 | Tonal grade applied after concat | One setting cannot serve a dark forest and a bright summit in one reel. Contrast and the shoulder are now per shot |
 
 ## Things tried that did not work
@@ -44,6 +46,15 @@ Kept here so they are not attempted again.
   false positive; reverted. `--cut-sensitivity` exposes the threshold instead.
 
 Distinguishing a fast pan from a cut remains unsolved here.
+
+## A note on the overbright report
+
+A user reported the output looked overbright with unreadable detail. The first
+diagnosis — highlight glow tuned on synthetic footage — was correct but
+incomplete, and fixing it improved matters without fully explaining them. The
+rest was an unhandled HDR conversion that nothing had checked, because the
+pipeline never looked at stream colour metadata at all. Worth remembering: a
+plausible cause that measurably improves things can still be only part of it.
 
 ## Verification approach
 
