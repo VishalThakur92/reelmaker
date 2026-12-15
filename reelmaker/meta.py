@@ -36,11 +36,15 @@ class Meta:
         return self.lat is not None and self.lon is not None
 
 
-def _from_name(path: Path) -> float:
+def _from_name(path: Path, *, need_time: bool = False) -> float:
+    """Timestamp embedded in a filename (camera apps, WhatsApp, screen
+    recorders). With need_time, only a full date *and* time of day counts."""
     m = _TIME_IN_NAME.search(path.stem)
     if not m:
         return 0.0
     y, mo, d, h, mi, s = m.groups()
+    if need_time and not (h and mi and s):
+        return 0.0
     try:
         return dt.datetime(int(y), int(mo), int(d), int(h or 0), int(mi or 0),
                            int(s or 0)).timestamp()
@@ -85,23 +89,52 @@ def _exif(path: Path) -> tuple[float, float | None, float | None]:
         return 0.0, None, None
 
 
-def _container_time(path: Path) -> float:
+_ISO6709 = re.compile(r"([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)")
+
+# Order matters. Apple's own tag is written once, at capture, with the local
+# UTC offset. creation_time is rewritten whenever the file is re-exported
+# (shared, AirDropped "most compatible", downloaded from iCloud), so on those
+# copies it records the export date, not when the clip was shot.
+_TIME_TAGS = ("com.apple.quicktime.creationdate", "creation_time", "date")
+_GPS_TAGS = ("com.apple.quicktime.location.iso6709", "location", "location-eng")
+
+
+def _parse_time(raw: str) -> float:
+    txt = str(raw).strip().replace("Z", "+00:00")
+    # fromisoformat wants +05:30; Apple writes +0530.
+    txt = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", txt)
+    try:
+        return dt.datetime.fromisoformat(txt).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _container_meta(path: Path) -> tuple[float, float | None, float | None, str]:
+    """Capture time, GPS and the tag the time came from, from a video
+    container's metadata."""
     try:
         out = run([FFPROBE, "-v", "error", "-print_format", "json",
                    "-show_entries", "format_tags", str(path)]).stdout
         tags = (json.loads(out).get("format") or {}).get("tags") or {}
-        for key in ("creation_time", "com.apple.quicktime.creationdate", "date"):
-            raw = tags.get(key)
-            if not raw:
-                continue
-            txt = str(raw).replace("Z", "+00:00")
-            try:
-                return dt.datetime.fromisoformat(txt).timestamp()
-            except ValueError:
-                continue
     except Exception:
-        return 0.0
-    return 0.0
+        return 0.0, None, None, ""
+    tags = {str(k).lower(): v for k, v in tags.items()}
+    when, used = 0.0, ""
+    for key in _TIME_TAGS:
+        if tags.get(key):
+            when = _parse_time(tags[key])
+            if when:
+                used = key
+                break
+    lat = lon = None
+    for key in _GPS_TAGS:
+        m = _ISO6709.match(str(tags.get(key) or "").strip())
+        if m:
+            lat, lon = float(m.group(1)), float(m.group(2))
+            if abs(lat) <= 90 and abs(lon) <= 180 and (lat, lon) != (0.0, 0.0):
+                break
+            lat = lon = None
+    return when, lat, lon, used
 
 
 def read_meta(path: str | Path) -> Meta:
@@ -116,8 +149,17 @@ def read_meta(path: str | Path) -> Meta:
         when, lat, lon = 0.0, None, None
     source = "exif" if when else ""
     if not when and not is_image:
-        when = _container_time(path)
+        when, clat, clon, tag = _container_meta(path)
+        if lat is None:
+            lat, lon = clat, clon
         source = "container" if when else ""
+        if tag == "creation_time":
+            # A generic creation_time is the export date on re-shared files.
+            # A full timestamp in the name was written at capture; when the
+            # two disagree by more than a day, the name is the one to trust.
+            named = _from_name(path, need_time=True)
+            if named and abs(named - when) > 86400:
+                when, source = named, "name"
     if not when:
         when = _from_name(path)
         source = "name" if when else ""

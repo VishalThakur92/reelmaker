@@ -33,6 +33,7 @@ Recorded because several were silent — the output looked plausible and was wro
 | HDR footage silently mangled | 10-bit HLG/BT.2020 was processed as if SDR BT.709: pale, desaturated (0.19 vs a correct 0.31), blue sky rendered flat white. Found only by checking stream metadata after a user said the output looked washed out |
 | Output colour untagged | `-color_primaries`/`-color_trc` do not reach the H.264 VUI with this build; x264 needs `-x264-params` |
 | Tonal grade applied after concat | One setting cannot serve a dark forest and a bright summit in one reel. Contrast and the shoulder are now per shot |
+| Re-exported iPhone clips dated by export, not capture | Sharing or downloading a clip rewrites `creation_time` to the export date (64 of 125 clips on one trip read as 15 Dec). Apple's `com.apple.quicktime.creationdate` and ISO 6709 location survive, but were read second and not at all. Both are now preferred; a full timestamp in the filename overrides a generic `creation_time` that disagrees by more than a day. Video GPS went from 0 to 80 clips; 0 mismatches against an independent ffprobe extraction |
 
 ## Things tried that did not work
 
