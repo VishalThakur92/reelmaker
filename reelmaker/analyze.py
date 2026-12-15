@@ -169,7 +169,8 @@ def _stream_frames(path: Path, *, fps: float | None, width: int, height: int,
 def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool = True,
                  max_seconds: float = 600.0,
                  cut_sensitivity: float = 6.0,
-                 tonemap: str = "hable") -> ClipAnalysis | None:
+                 tonemap: str = "hable",
+                 source_path: "Path | None" = None) -> ClipAnalysis | None:
     path = Path(path)
     info = probe(path)
     if info.duration <= 0.35 or info.width == 0:
@@ -328,7 +329,9 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
     if verbose:
         fc = face.coverage
         hz = float(horizon.conf.mean()) if horizon.conf.size else 0.0
-        print(f"  {path.name}: {info.duration:.1f}s {info.width}x{info.height}, "
+        shown = Path(source_path).name if source_path else path.name
+        print(f"  {shown}{' (stabilised)' if source_path else ''}: "
+              f"{info.duration:.1f}s {info.width}x{info.height}, "
               f"{len(shots)} shot(s), q={quality.mean():.2f}, {colour.label}"
               + (" HDR>SDR" if tm else "")
               + (f", faces {fc*100:.0f}%" if fc > 0.05 else "")
@@ -339,6 +342,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
         stability=stability, audio_energy=audio_energy, quality=quality, cuts=cuts_arr,
         subject_x=subject_x, subject_y=subject_y, face=face, horizon=horizon,
         colour=colour, shots=shots,
+        source_path=Path(source_path) if source_path else None,
     )
 
 
@@ -496,9 +500,9 @@ def analyze_still(path: str | Path, *, verbose: bool = False,
 
 
 def analyze_media(path: str | Path, *, raw_opts=None, cut_sensitivity: float = 6.0,
-                  tonemap: str = "hable", **kw) -> ClipAnalysis | None:
+                  tonemap: str = "hable", source_path=None, **kw) -> ClipAnalysis | None:
     from .ffutil import is_image
     if is_image(path):
         return analyze_still(path, raw_opts=raw_opts, **kw)
     return analyze_clip(path, cut_sensitivity=cut_sensitivity,
-                        tonemap=tonemap, **kw)
+                        tonemap=tonemap, source_path=source_path, **kw)

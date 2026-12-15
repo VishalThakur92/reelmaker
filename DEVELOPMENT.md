@@ -56,6 +56,20 @@ rest was an unhandled HDR conversion that nothing had checked, because the
 pipeline never looked at stream colour metadata at all. Worth remembering: a
 plausible cause that measurably improves things can still be only part of it.
 
+## Stabilisation tuning
+
+Added opt-in per-clip stabilisation. The first implementation embellished the
+documented vidstab recipe with `interpol=bicubic` and a sharpening pass. Measured
+against synthetic shake of known amplitude, the plain recipe removed 52% of it,
+bicubic dropped that to 39% and the sharpening to 46%. Both additions were
+removed.
+
+Worth noting how this was caught: the first measurement attempt used a real
+handheld pan as the test subject and produced incoherent results (20%, -43%,
+24% across settings), because phase correlation on fast-panning foliage is too
+noisy to measure against. Switching to a locked-off clip with synthetic shake of
+known amplitude gave a clean signal immediately.
+
 ## Verification approach
 
 Claims in the README are measured, not asserted — against generated footage with

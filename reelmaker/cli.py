@@ -7,7 +7,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import __version__, cache, captions, decode, faces, meta as meta_mod, styles, vfx
+from . import (__version__, cache, captions, decode, faces, meta as meta_mod,
+               stabilise as stab, styles, vfx)
 from .analyze import analyze_media
 from .beats import BeatGrid, analyze_music
 from .edit import add_loop_tail, build_plan
@@ -61,6 +62,16 @@ def _parser() -> argparse.ArgumentParser:
                    help="crop-in used to gain vertical room for composition (default 1.25)")
     g.add_argument("--no-level", action="store_true", help="do not correct camera roll")
     g.add_argument("--no-faces", action="store_true", help="skip face detection")
+    g.add_argument("--stabilise", "--stabilize", dest="stabilise", metavar="CLIPS",
+                   help="stabilise only these clips: comma-separated name "
+                        "substrings or globs, or 'all'. Off by default - it crops "
+                        "in to hide the edges, and a deliberate pan is worse for it")
+    g.add_argument("--stabilise-shakiness", type=int, default=8, choices=range(1, 11),
+                   metavar="1-10", help="how shaky the footage is (default 8)")
+    g.add_argument("--stabilise-smoothing", type=int, default=30,
+                   help="lowpass window in frames*2+1; past ~30 it stops helping (default 30)")
+    g.add_argument("--stabilise-zoom", type=float, default=0.0,
+                   help="extra zoom %% if edges still show (default 0)")
     g.add_argument("--cut-sensitivity", type=float, default=6.0,
                    help="shot-detection threshold; raise it (e.g. 10) for footage "
                         "with fast whip pans that read as false cuts")
@@ -222,7 +233,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.clear_cache:
         log(f"cleared {cache.clear()} cached analyses, "
-            f"{decode.clear_converted()} converted photos")
+            f"{decode.clear_converted()} converted photos, "
+            f"{stab.clear_cache()} stabilised clips")
         if not args.inputs:
             return 0
     if not args.inputs:
@@ -262,6 +274,32 @@ def main(argv: list[str] | None = None) -> int:
         print("error: no inputs left after skipping undecodable files", file=sys.stderr)
         return 1
 
+    # Stabilisation runs before analysis: it changes framing and motion, so the
+    # analyser must see the same picture the renderer will.
+    stab_patterns = stab.parse_selection(args.stabilise)
+    stab_map: dict[Path, Path] = {}
+    if stab_patterns:
+        if not stab.available():
+            print("  warning: this ffmpeg has no libvidstab; --stabilise ignored",
+                  file=sys.stderr)
+        else:
+            sopts = stab.StabiliseOptions(shakiness=args.stabilise_shakiness,
+                                          smoothing=args.stabilise_smoothing,
+                                          zoom=args.stabilise_zoom)
+            chosen = [c for c in clips
+                      if stab.selected(c, stab_patterns) and c.suffix.lower() in VIDEO_EXTS]
+            if not chosen:
+                print(f"  warning: --stabilise {args.stabilise} matched no clips",
+                      file=sys.stderr)
+            for c in chosen:
+                try:
+                    stab_map[c] = stab.stabilise(c, sopts, verbose=not args.quiet)
+                except FFError as e:
+                    print(f"  stabilise failed for {c.name}: "
+                          f"{e.args[0].splitlines()[-1]}", file=sys.stderr)
+            if stab_map:
+                log(f"  stabilised: {', '.join(p.name for p in stab_map)}")
+
     raw_opts = decode.RawOptions(
         auto_bright=args.raw_auto_bright,
         camera_wb=not args.raw_auto_wb,
@@ -289,10 +327,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {c.name}: cached")
         if a is None:
             try:
-                a = analyze_media(c, verbose=not args.quiet,
+                src = stab_map.get(c, c)
+                a = analyze_media(src, verbose=not args.quiet,
                                   detect_faces=not args.no_faces, raw_opts=raw_opts,
                                   cut_sensitivity=args.cut_sensitivity,
-                                  tonemap=args.tonemap)
+                                  tonemap=args.tonemap,
+                                  source_path=c if src != c else None)
             except FFError as e:
                 print(f"  skip {c.name}: {e.args[0].splitlines()[-1]}", file=sys.stderr)
                 continue

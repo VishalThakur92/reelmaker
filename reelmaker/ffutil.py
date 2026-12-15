@@ -29,11 +29,13 @@ class FFError(RuntimeError):
     pass
 
 
-def run(args: list[str], *, capture: bool = True) -> subprocess.CompletedProcess:
+def run(args: list[str], *, capture: bool = True,
+        cwd: str | None = None) -> subprocess.CompletedProcess:
     proc = subprocess.run(
         args,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE,
+        cwd=cwd,
         check=False,
     )
     if proc.returncode != 0:

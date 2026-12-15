@@ -56,6 +56,37 @@ captions → H.264/AAC, loudness-normalised toward −14 LUFS.
 | Per-scene colour grading | Each shot is graded for the light it was shot in — golden hour warmed, blue hour deepened, overcast given contrast and saturation — under the style's own grade. `--no-scene-grade` to disable |
 | Photos as first-class input | JPEG/PNG/WebP/TIFF **and HEIC/HEIF/AVIF and camera RAW** are edited alongside video with Ken Burns moves (zoom plus directional drift) timed to the beat, ordered by EXIF capture time |
 
+## Stabilisation
+
+Off by default, and chosen per clip — stabilising crops in to hide the edges it
+shifts away, so it always costs some frame, and a deliberate pan or a locked-off
+shot is only made worse by it.
+
+```powershell
+python -m reelmaker ./clips -m track.mp3 --stabilise IMG_4508
+python -m reelmaker ./clips -m track.mp3 --stabilise "IMG_45*.MOV,DJI_*"
+python -m reelmaker ./clips -m track.mp3 --stabilise all
+```
+
+Patterns match the file name, as a glob if they look like one, otherwise as a
+case-insensitive substring. A pattern that matches nothing warns rather than
+failing silently.
+
+Uses libvidstab's two passes — `vidstabdetect` measures the camera path,
+`vidstabtransform` applies a smoothed one — writing a stabilised intermediate
+that is cached by path and settings. Stabilisation runs *before* analysis, so
+the analyser sees the same picture the renderer will. Bit depth and colour tags
+are preserved, so HDR still reaches the tone mapper.
+
+Measured on footage with synthetic shake of known amplitude: **52% of the added
+motion removed**. Tuning knobs: `--stabilise-shakiness` (1–10, default 8),
+`--stabilise-smoothing` (default 30; past ~30 it stopped helping in testing) and
+`--stabilise-zoom` if edges still show.
+
+Two things it is not: it has no idea which of your clips need it — that is your
+call — and it is not a gimbal. It smooths a hand-held path, it does not invent
+one.
+
 ## HDR footage
 
 Phones shoot HLG by default, and a lot of recent footage is 10-bit BT.2020.
@@ -347,8 +378,9 @@ python -m pip install -r requirements.txt
 - Effects that composite (halation, bloom, light leaks, LUT blending) run in RGB. Left in
   YUV, ffmpeg's `blend` screens the *chroma* planes and throws the picture magenta — worth
   knowing if you add your own.
-- Stabilisation is not applied — shaky footage is scored down and avoided rather than
-  fixed. Run `vidstab` beforehand if you need it.
+- Stabilisation is opt-in per clip and removed 52% of known synthetic shake in
+  testing — useful, not transformative. There is no automatic detection of which
+  clips need it.
 
 ## License
 
