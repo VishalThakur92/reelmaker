@@ -87,17 +87,18 @@ class EditPlan:
 def _pick(pool: list[Candidate], need_src: float, used: dict[Path, float],
           last_src: Path | None, taken: list[tuple[Path, float, float]],
           clip_budget: float, margin: float = 0.0,
-          after: float | None = None) -> Candidate | None:
+          after: tuple | None = None) -> Candidate | None:
     """margin: spare source a blended transition will need either side, so shots
     with room to lend are preferred over shots that would be consumed whole.
 
-    after: in chronological mode, the point in this clip we have already reached.
-    A long handheld take is often its own reveal, so playing its moments out of
-    order undoes the very thing chronological ordering is for.
+    after: in chronological mode, the point on the journey already reached, as a
+    _moment() key. A long handheld take is often its own reveal, so playing its
+    moments out of order undoes the very thing chronological ordering is for.
     """
     best, best_val = None, -1e9
     for c in pool:
-        if after is not None and c.window(need_src)[0] < after - 0.25:
+        if after is not None and \
+                _moment(c.clip, c.window(need_src)[0]) < _moment_back(after, 0.25):
             continue
         span = c.shot_end - c.shot_start
         if span < need_src * 0.85:
@@ -124,6 +125,16 @@ def _pick(pool: list[Candidate], need_src: float, used: dict[Path, float],
 
 def _chronological_sequence(analyses: list[ClipAnalysis]) -> list[ClipAnalysis]:
     return sorted(analyses, key=lambda a: (a.capture_time, a.path.name))
+
+
+def _moment(clip: ClipAnalysis, t: float) -> tuple[float, str, float]:
+    """Where a point in a clip falls on the journey. Offsets inside a clip are
+    only comparable within that clip; across clips the capture time decides."""
+    return (clip.capture_time, clip.path.name, t)
+
+
+def _moment_back(m: tuple[float, str, float], dt_: float) -> tuple[float, str, float]:
+    return (m[0], m[1], m[2] - dt_)
 
 
 def _make_segment(chosen: Candidate, src_in: float, src_out: float, *,
@@ -169,7 +180,15 @@ def _allocate(n_slots: int, weights: list[float]) -> list[int]:
     if k == 0:
         return []
     if n_slots <= k:
-        return [1] * n_slots + [0] * (k - n_slots)
+        # Fewer shots than stops: spread them over the whole journey, first and
+        # last stop included. Giving them to the first n stops ends the story
+        # partway through and never reaches the destination.
+        counts = [0] * k
+        if n_slots == 1:
+            counts[0] = 1
+        for i in range(n_slots if n_slots > 1 else 0):
+            counts[round(i * (k - 1) / (n_slots - 1))] = 1
+        return counts
     total = sum(weights) or 1.0
     exact = [w / total * (n_slots - k) for w in weights]
     counts = [1 + int(e) for e in exact]
@@ -291,41 +310,34 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
 
     if order == "chronological":
         place_seq = [q for q in _place_sequence(analyses) if by_place.get(q)]
-        multi = len(place_seq) > 1
-        if multi:
-            unit_pools = [by_place.get(q, []) for q in place_seq]
-            unit_place = list(place_seq)
-            weights = [sum(a.info.duration for a in analyses
-                           if (a.place or "") == q) or 1.0 for q in place_seq]
-        else:
-            # A single location still has an order: its own clips, by capture
-            # time. Scoping by place here constrains nothing, which quietly
-            # turns chronological mode back into best-first.
-            seq = [a for a in _chronological_sequence(analyses) if by_clip.get(a.path)]
-            unit_pools = [by_clip[a.path] for a in seq]
-            unit_place = [(a.place or "") for a in seq]
-            weights = [a.info.duration or 1.0 for a in seq]
+        # Each place is one unit; with a single place, that unit is the whole
+        # shoot. Its candidates are put in journey order - capture time first,
+        # then position inside the clip - and its slots take consecutive runs of
+        # that order. Banding on in-clip offsets instead would interleave clips:
+        # 1 s into a 12:27 take landed before 5 s into a 10:00 one.
+        def journey(c: Candidate) -> tuple[float, str, float]:
+            return _moment(c.clip, c.start)
+
+        unit_pools = [sorted(by_place[q], key=journey) for q in place_seq]
+        unit_place = list(place_seq)
+        weights = [sum(a.info.duration for a in analyses
+                       if (a.place or "") == q) or 1.0 for q in place_seq]
 
         if unit_pools:
             for i, cnt in enumerate(_allocate(len(slots), weights)):
                 pool_i = unit_pools[i]
-                # Split this unit's own timeline into one band per slot. A long
-                # handheld take is frequently its own reveal - picking by score
-                # alone would play its ending first and throw the story away.
+                later = unit_pools[i + 1:]
                 if cnt > 1 and pool_i:
-                    lo = min(c.shot_start for c in pool_i)
-                    hi = max(c.shot_end for c in pool_i)
-                    span = max(hi - lo, 1e-6)
+                    n = len(pool_i)
                     for j in range(cnt):
-                        a0 = lo + span * j / cnt
-                        a1 = lo + span * (j + 1) / cnt
-                        band = [c for c in pool_i if a0 - 0.25 <= c.start < a1 + 0.25]
-                        slot_scope.append(band or pool_i)
-                        slot_chain.append([band or pool_i] +
-                                          [unit_pools[k] for k in range(i + 1, len(unit_pools))])
+                        lo, hi = j * n // cnt, (j + 1) * n // cnt
+                        band = pool_i[lo:hi] or pool_i
+                        rest = pool_i[hi:]
+                        slot_scope.append(band)
+                        slot_chain.append([band] + ([rest] if rest else []) + later)
                 else:
                     slot_scope += [pool_i] * cnt
-                    slot_chain += [unit_pools[i:]] * cnt
+                    slot_chain += [[pool_i] + later] * cnt
                 slot_place += [unit_place[i]] * cnt
             while len(slot_scope) < len(slots):
                 slot_scope.append(slot_scope[-1] if slot_scope else unit_pools[-1])
@@ -351,7 +363,7 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
     trans_margin = (style.xfade_dur / 2 if (xfade and style.xfade_pool
                                             and style.xfade_every > 0) else 0.0)
 
-    time_cursor: dict[int, float] = {}
+    time_cursor: dict[int, tuple[float, str, float]] = {}
     segments: list[Segment] = []
     used: dict[Path, float] = {}
     taken: list[tuple[Path, float, float]] = []
@@ -478,7 +490,7 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
         used[chosen.clip.path] = used.get(chosen.clip.path, 0.0) + segments[-1].duration
         taken.append((chosen.clip.path, src_in, src_out))
         if slot_scope:
-            time_cursor[id(slot_scope[idx])] = src_out
+            time_cursor[id(slot_scope[idx])] = _moment(chosen.clip, src_out)
         last_src = chosen.clip.path
         place_run = place_run + 1 if place == last_place else 1
         last_place = place or last_place
@@ -510,9 +522,9 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
         # back to a moment the viewer has already passed.
         tail_after = None
         if order == "chronological" and tail_pool and segments:
-            tail_path = tail_pool[0].clip.path
-            seen = [sg.src_out for sg in segments if sg.src == tail_path]
-            tail_after = max(seen) if seen else None
+            clip_of = {a.path: a for a in analyses}
+            tail_after = max(_moment(clip_of[sg.src], sg.src_out)
+                             for sg in segments if sg.src in clip_of)
         chosen = _pick(tail_pool, need, used, last_src, taken, clip_budget,
                        after=tail_after)
         if chosen is None:

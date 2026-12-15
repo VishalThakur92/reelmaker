@@ -34,6 +34,8 @@ Recorded because several were silent — the output looked plausible and was wro
 | Output colour untagged | `-color_primaries`/`-color_trc` do not reach the H.264 VUI with this build; x264 needs `-x264-params` |
 | Tonal grade applied after concat | One setting cannot serve a dark forest and a bright summit in one reel. Contrast and the shoulder are now per shot |
 | Re-exported iPhone clips dated by export, not capture | Sharing or downloading a clip rewrites `creation_time` to the export date (64 of 125 clips on one trip read as 15 Dec). Apple's `com.apple.quicktime.creationdate` and ISO 6709 location survive, but were read second and not at all. Both are now preferred; a full timestamp in the filename overrides a generic `creation_time` that disagrees by more than a day. Video GPS went from 0 to 80 clips; 0 mismatches against an independent ffprobe extraction |
+| Chronological order scrambled within a location | A location's slots were banded by each shot's offset *inside its own clip*, so clips interleaved: 1 s into a 12:27 take played before 5 s into a 10:00 one. Shots are now ordered on the journey (capture time, then in-clip offset). Measured on 376 real files, punchy style: inversions 39/150 → 0 (videos), 43/130 → 0 (one trip), 10/105 → 0 (one location); the one-clip control stayed at 0 |
+| Journey cut short when shots < stops | With fewer slots than locations the allocator gave one each to the first stops and none to the rest. A 30 s reel of an 11-stop trip ended at stop 5 and never reached the destination. Slots are now spread across the whole route, first and last stop included |
 
 ## Things tried that did not work
 
