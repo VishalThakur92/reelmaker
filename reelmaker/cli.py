@@ -11,7 +11,7 @@ from . import (__version__, cache, captions, decode, faces, meta as meta_mod,
                stabilise as stab, styles, vfx)
 from .analyze import analyze_media
 from .beats import BeatGrid, analyze_music
-from .edit import add_loop_tail, build_plan
+from .edit import add_loop_tail, build_plan, build_shot_plan, parse_shots
 from .ffutil import (AUDIO_EXTS, IMAGE_EXTS, MEDIA_EXTS, VIDEO_EXTS, FFError,
                      check_tools, collect_media)
 from .render import RenderOptions, _crop, music_offset, render
@@ -45,6 +45,8 @@ def _parser() -> argparse.ArgumentParser:
                    help=f"longest edge of converted RAW/HEIC (default {decode.MAX_EDGE})")
 
     g = p.add_argument_group("story")
+    g.add_argument("--shots", help="play exactly these shots: a text file, one per line, "
+                   "`file in duration [speed= x= zoom=on|off trans=]`; overrides shot selection")
     g.add_argument("--order", choices=["score", "chronological"], default="score",
                    help="shot order: best-first (default) or in capture order")
     g.add_argument("--places", help="comma-separated location names, in order of travel")
@@ -111,6 +113,8 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--hook-clip", help="force this clip as the opening shot")
     g.add_argument("--hook-at", type=float,
                    help="open at this timestamp in --hook-clip (seconds)")
+    g.add_argument("--hook-dur", type=float,
+                   help="how long the --hook card stays up (default: 2.6 s or 22%% of the reel)")
     g.add_argument("--captions", help="SRT file, or a text file / quoted string of script lines")
     g.add_argument("--transcribe", action="store_true",
                    help="auto-caption from clip speech (needs faster-whisper)")
@@ -121,6 +125,15 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--keep-audio", dest="keep_audio", action="store_true", default=None)
     g.add_argument("--no-keep-audio", dest="keep_audio", action="store_false")
     g.add_argument("--no-duck", action="store_true", help="do not duck music under clip audio")
+    g.add_argument("--source-gain", type=float, default=-1.0,
+                   help="gain on kept clip audio in dB (default -1)")
+    g.add_argument("--music-fade-out", type=float,
+                   help="seconds of music fade at the end; 0 = stop dead (default: automatic)")
+    g.add_argument("--music-delay", type=float, default=0.0,
+                   help="seconds of silence before the music comes in")
+    g.add_argument("--loudness", default="-14",
+                   help="integrated loudness target in LUFS, or 'off' to keep the gains "
+                        "as set (use 'off' for renders that will be joined)")
 
     g = p.add_argument_group("encode / run")
     g.add_argument("--fps", type=int, default=30, choices=[24, 25, 30, 50, 60])
@@ -166,6 +179,8 @@ def _build_cues(args, plan, grid, workdir: Path,
                 extra: list | None = None) -> Path | None:
     cues: list[captions.Cue] = list(extra or [])
     hook_end = min(2.6, plan.duration * 0.22)
+    if args.hook_dur:
+        hook_end = min(args.hook_dur, plan.duration)
     if args.hook:
         cues.append(captions.Cue(0.12, hook_end, args.hook, style="hook"))
 
@@ -394,13 +409,25 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"--hook-clip {args.hook_clip!r} matches none of the "
                              f"{len(analyses)} input files")
         hook_clip = hit.path
+    if str(args.loudness).lower() in ("off", "none"):
+        loudness = None
+    else:
+        try:
+            loudness = float(args.loudness)
+        except ValueError:
+            raise SystemExit(f"--loudness wants LUFS or 'off', got {args.loudness!r}")
+    shot_specs = parse_shots(Path(args.shots)) if args.shots else None
     for v in range(args.variants):
-        plan = build_plan(
-            analyses, grid, style, duration=duration, seed=args.seed + v,
-            hook_clip=hook_clip,
-            order=args.order, xfade=not args.no_transitions,
-            hook_at=args.hook_at,
-        )
+        if shot_specs is not None:
+            plan = build_shot_plan(analyses, shot_specs, style, grid=grid,
+                                   xfade=not args.no_transitions)
+        else:
+            plan = build_plan(
+                analyses, grid, style, duration=duration, seed=args.seed + v,
+                hook_clip=hook_clip,
+                order=args.order, xfade=not args.no_transitions,
+                hook_at=args.hook_at,
+            )
         if args.loop:
             add_loop_tail(plan)
         label = "" if args.variants == 1 else f" [variant {v + 1}/{args.variants}]"
@@ -434,7 +461,9 @@ def main(argv: list[str] | None = None) -> int:
             fps=args.fps, crf=enc.get("crf", args.crf),
             preset=enc.get("preset", args.preset),
             music=music_path, music_start=start or 0.0, music_gain_db=args.music_gain,
+            music_fade_out=args.music_fade_out, music_delay=max(0.0, args.music_delay),
             keep_audio=keep_audio, duck=not args.no_duck,
+            source_gain_db=args.source_gain, loudness=loudness,
             compose_mode=args.compose, comp_zoom=args.comp_zoom,
             level=not args.no_level, scene_grade=not args.no_scene_grade,
             tonemap=args.tonemap,

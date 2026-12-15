@@ -623,3 +623,134 @@ def add_loop_tail(plan: EditPlan, dur: float = 0.8) -> None:
         is_hook=False, new_place=False, shake=0.0,
     )
     plan.segments.append(tail)
+
+
+# ---- hand-written shot lists ------------------------------------------------
+
+@dataclass
+class ShotSpec:
+    """One line of a --shots file."""
+    name: str
+    src_in: float
+    duration: float              # seconds on the timeline
+    speed: float = 1.0
+    x: float | None = None       # horizontal crop centre, 0..1 of the source
+    zoom: bool = True            # the style's slow push; off holds the frame still
+    transition: str = "cut"      # into this shot
+    line: int = 0
+
+
+def parse_shots(path: Path) -> list[ShotSpec]:
+    """Read a shot list: one shot per line, `file  in  duration  [key=value ...]`.
+
+    Keys: speed, x (crop centre 0..1), zoom (on/off), trans (transition into
+    the shot). Blank lines and anything after # are ignored.
+    """
+    specs: list[ShotSpec] = []
+    for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
+        text = raw.split("#", 1)[0].strip()
+        if not text:
+            continue
+        parts = text.split()
+        if len(parts) < 3:
+            raise SystemExit(f"{path}:{n}: need `file in duration`, got {raw.strip()!r}")
+        try:
+            spec = ShotSpec(parts[0], float(parts[1]), float(parts[2]), line=n)
+        except ValueError:
+            raise SystemExit(f"{path}:{n}: in and duration must be numbers: {raw.strip()!r}")
+        for kv in parts[3:]:
+            key, _, val = kv.partition("=")
+            key = key.lower()
+            try:
+                if key == "speed":
+                    spec.speed = float(val)
+                elif key == "x":
+                    spec.x = min(1.0, max(0.0, float(val)))
+                elif key == "zoom":
+                    spec.zoom = val.lower() not in ("off", "0", "no", "false")
+                elif key in ("trans", "transition"):
+                    spec.transition = val
+                else:
+                    raise SystemExit(f"{path}:{n}: unknown key {key!r} "
+                                     "(speed, x, zoom, trans)")
+            except ValueError:
+                raise SystemExit(f"{path}:{n}: bad value in {kv!r}")
+        if spec.duration <= 0 or spec.speed <= 0 or spec.src_in < 0:
+            raise SystemExit(f"{path}:{n}: in must be >= 0, duration and speed > 0")
+        specs.append(spec)
+    if not specs:
+        raise SystemExit(f"{path}: no shots")
+    return specs
+
+
+def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: Style,
+                    *, grid: BeatGrid | None = None, xfade: bool = True) -> EditPlan:
+    """An edit that plays exactly the listed shots, in order.
+
+    The planner picks shots well but cannot be told "this splash, from 5.0 s,
+    for two seconds, then the gate with the sign in frame". Everything after
+    selection - crop, levelling, grade, Ken Burns on stills, transitions and
+    render - is the same machinery the planner uses.
+    """
+    by_name: dict[str, list[ClipAnalysis]] = {}
+    for a in analyses:
+        for key in {a.label.lower(), a.path.name.lower()}:
+            by_name.setdefault(key, []).append(a)
+
+    segments: list[Segment] = []
+    z0, z1 = style.zoom_range
+    for idx, spec in enumerate(specs):
+        hits = by_name.get(Path(spec.name).name.lower(), [])
+        if len(hits) != 1:
+            why = "matches none" if not hits else "matches several"
+            raise SystemExit(f"shot {idx + 1} (line {spec.line}): {spec.name!r} {why} "
+                             f"of the {len(analyses)} input files")
+        clip = hits[0]
+        need = spec.duration * spec.speed
+        end = spec.src_in + need
+        if end > clip.info.duration + 0.05:
+            raise SystemExit(f"shot {idx + 1} (line {spec.line}): {spec.name} is "
+                             f"{clip.info.duration:.2f}s long; {spec.src_in:.2f}+{need:.2f}s "
+                             "runs past its end")
+        end = min(end, clip.info.duration)
+        sx, sy = clip.subject_at(spec.src_in, end)
+        if spec.x is not None:
+            sx = spec.x
+        cand = Candidate(clip, spec.src_in, end, 0.0, 0.0, 0.0, sx, sy,
+                         0.0, clip.info.duration)
+        pan = (0.0, 0.0)
+        if not spec.zoom:
+            zf = zt = 1.0
+        elif clip.is_still:
+            span = (z1 - 1.0) * 1.8 + 0.10
+            zf, zt = 1.0, 1.0 + span
+            drift = 0.55 if idx % 2 == 0 else -0.55
+            pan = (-drift * 0.5, drift * 0.5)
+        elif style.zoom_mode == "none":
+            zf = zt = 1.0
+        elif style.zoom_mode == "out":
+            zf, zt = z1, z0
+        elif style.zoom_mode == "in":
+            zf, zt = z0, z1
+        else:
+            zf, zt = (z0, z1) if idx % 2 == 0 else (z1, z0)
+        segments.append(_make_segment(
+            cand, spec.src_in, end, timeline_start=0.0, speed=spec.speed,
+            zoom=(zf, zt), transition="cut" if idx == 0 else spec.transition,
+            shake=0.0, style=style, is_hook=(idx == 0), pan=pan,
+        ))
+        # The duration asked for is the duration played, not src span / speed
+        # rounded through a float trip.
+        segments[-1].duration = spec.duration
+
+    _assign_transitions(segments, style, enabled=xfade)
+    t = 0.0
+    for seg in segments:
+        seg.timeline_start = t
+        t += seg.duration
+    places: list[str] = []
+    for seg in segments:
+        if seg.place and (not places or places[-1] != seg.place):
+            places.append(seg.place)
+    return EditPlan(segments=segments, duration=t, grid=grid, style=style, places=places)
+

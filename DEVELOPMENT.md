@@ -40,6 +40,7 @@ Recorded because several were silent — the output looked plausible and was wro
 | `--hook-clip` silently ignored | The name was resolved against the working directory; a miss fell through to normal selection with no message. It is now matched against the loaded files by path or filename, and a miss is an error |
 | Top-up rewound a clip already on screen | When nothing lay further on, the fill-in pass picked any window of the last stop - 17.5 s then 16.5 s of the same take, which reads as a glitch. It may still step back to a different clip, never to an earlier moment of one already shown. 0 same-clip rewinds in 462 shots across all styles |
 | "Dissolve" transitions were a pixel dither | `xfade=dissolve` is not a crossfade: at its midpoint each pixel is wholly one input (2 distinct values on a flat-colour control; `fade` gives 1). The `--loop` tail and the cinematic, vlog and story pools now use `fade`. Found as speckle across the loop tail of a real reel, 15x the fine-detail energy of its other frames |
+| Joined renders played their loudness backwards | A two-part reel cut from loud road to quiet lake, but each part was normalised to -14 LUFS on its own and the music always faded out: the calm half measured -13.8 dB against the road's -16.0, and the "hard stop" was a 0.8 s fade. `--loudness off`, `--music-fade-out 0` and `--music-delay` fix it; measured after: road -14.4 dB, silent second -42.9 dB, lake music -22.2 dB |
 
 ## Things tried that did not work
 

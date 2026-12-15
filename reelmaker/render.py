@@ -38,11 +38,13 @@ class RenderOptions:
     music: Path | None = None
     music_start: float = 0.0
     music_gain_db: float = 0.0
+    music_fade_out: float | None = None   # seconds; None = automatic, 0 = none
+    music_delay: float = 0.0              # silence before the music enters
     keep_audio: bool = False
     source_gain_db: float = -1.0
     duck: bool = True
     ass_path: Path | None = None
-    loudness: float = -14.0
+    loudness: float | None = -14.0       # LUFS target; None = fixed gains + limiter
     audio_bitrate: str = "192k"
     threads: int = 0
     compose_mode: str = "thirds"
@@ -220,10 +222,15 @@ def _audio_chain(idx: int, seg: Segment, opts: RenderOptions,
         steps.append("atempo=2.0")
         tempo /= 2.0
     steps.append(f"atempo={tempo:.6f}")
+    # Hard-trimmed sound clicks at every cut where the waveform is not at zero.
+    # A 15 ms ramp at each edge is inaudible as a fade and removes the click.
+    edge = min(0.015, seg.duration / 4)
     chain = ",".join([
         f"[{idx}:a]atrim=start={seg.src_in:.4f}:end={seg.src_out:.4f}",
         "asetpts=N/SR/TB", *steps, "aresample=48000",
         f"atrim=duration={seg.duration:.4f}", "asetpts=N/SR/TB",
+        f"afade=t=in:d={edge:.4f}",
+        f"afade=t=out:st={max(0.0, seg.duration - edge):.4f}:d={edge:.4f}",
     ]) + f"[{label}]"
     return chain, label
 
@@ -368,14 +375,24 @@ def build_graph(plan: EditPlan, opts: RenderOptions) -> tuple[list[str], str, bo
         audio_out = True
 
     if music_idx is not None:
-        fade_out = max(0.4, min(1.2, plan.duration * 0.08))
-        chains.append(",".join([
-            f"[{music_idx}:a]atrim=duration={plan.duration:.4f}",
+        delay = max(0.0, min(opts.music_delay, plan.duration))
+        heard = max(0.0, plan.duration - delay)
+        if opts.music_fade_out is None:
+            fade_out = max(0.4, min(1.2, plan.duration * 0.08))
+        else:
+            fade_out = max(0.0, min(opts.music_fade_out, heard))
+        steps = [
+            f"[{music_idx}:a]atrim=duration={heard:.4f}",
             "asetpts=N/SR/TB",
             "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo",
-            f"afade=t=out:st={max(0.0, plan.duration - fade_out):.3f}:d={fade_out:.3f}",
-            f"volume={opts.music_gain_db:.2f}dB",
-        ]) + "[amus]")
+        ]
+        if fade_out > 0:
+            steps.append(f"afade=t=out:st={max(0.0, heard - fade_out):.3f}:d={fade_out:.3f}")
+        if delay > 0:
+            ms = int(round(delay * 1000))
+            steps += [f"adelay={ms}|{ms}", "apad", f"atrim=duration={plan.duration:.4f}"]
+        steps.append(f"volume={opts.music_gain_db:.2f}dB")
+        chains.append(",".join(steps) + "[amus]")
         audio_out = True
         if src_mix:
             if opts.duck:
@@ -392,7 +409,14 @@ def build_graph(plan: EditPlan, opts: RenderOptions) -> tuple[list[str], str, bo
         final_in = src_mix
 
     if final_in:
-        chains.append(f"{final_in}loudnorm=I={opts.loudness}:TP=-1.5:LRA=11,"
+        if opts.loudness is None:
+            # Keep the gains as set. Normalising each render on its own flattens
+            # any difference between two renders meant to be joined - a quiet
+            # half came out louder than the loud one. Only stop it clipping.
+            level = "alimiter=limit=0.891:level=0"
+        else:
+            level = f"loudnorm=I={opts.loudness}:TP=-1.5:LRA=11"
+        chains.append(f"{final_in}{level},"
                       f"atrim=duration={plan.duration:.4f},asetpts=N/SR/TB[aout]")
 
     return inputs, ";".join(chains), audio_out

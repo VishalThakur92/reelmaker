@@ -245,6 +245,42 @@ it does not vibrate. Tracking runs on the *finished* reel, so the reel is render
 `--loop` dissolves the ending back into the opening frames. The appended shot is exactly
 as long as the transition that consumes it, so **the running time does not change**.
 
+## Exact shot lists
+
+The planner chooses shots well, but sometimes you know exactly what you want:
+this splash from 5.0 s for two seconds, then the gate with the sign in frame.
+`--shots` plays a hand-written list instead of choosing:
+
+```
+# file          in     dur   options
+IMG_9543.MOV    5.0    2.0             # river crossing
+VNTN2886.MP4    11.5   1.0   x=0.55    # crop centred on the rider
+IMG_9261.MOV    1.3    1.0   zoom=off  # hold still so the sign stays in frame
+IMG_9285.heic   1.0    2.0             # photos get Ken Burns as usual
+```
+
+`in` and `dur` are seconds (source and timeline). Options: `speed=`, `x=` (crop
+centre, 0-1 across the source), `zoom=on|off`, `trans=` (transition into the
+shot). Levelling, grade, captions and render are unchanged. A name that matches
+no input file, or a shot that runs past the end of its clip, is an error.
+
+### Two halves, one hard stop
+
+A reel that cuts from loud to quiet is best built as two renders joined with
+ffmpeg. By default each render is normalised to -14 LUFS on its own, which
+erases the difference you are cutting on - a quiet half comes out as loud as
+the loud one. For renders that will be joined:
+
+| Flag | Effect |
+|---|---|
+| `--loudness off` | keep the gains as set; only a limiter at -1 dBFS |
+| `--music-fade-out 0` | music runs to the last sample instead of fading |
+| `--music-delay S` | silence for S seconds before the music comes in |
+| `--source-gain DB` | level of kept clip sound (`--keep-audio`), default -1 |
+| `--hook-dur S` | how long the opening text card stays up |
+
+Kept clip sound now ramps over 15 ms at every cut, so hard cuts do not click.
+
 ## Composition
 
 A 16:9 frame cropped to 9:16 keeps its full height, so the horizon lands wherever the
