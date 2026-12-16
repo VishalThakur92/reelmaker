@@ -323,7 +323,13 @@ takes its saved state from the master unless it has unsaved edits.
 speed, push-in, transition and ramp per shot, plus the music start - writes a
 `--shots` file, hard-links the clips it names into `inputs/studio_<name>`, and runs
 the normal renderer. The server answers byte-range requests, so video and audio
-in the consoles seek exactly. The consoles themselves are project pages; the
+in the consoles seek exactly. Other routes: `/api/clips` lists the clips picked
+in the picker (Love or Maybe); `/proxy/<clip>.mp4` makes a light browser copy of a
+clip the first time it is asked for; `POST /api/render` renders the master in the
+background (a second press restarts it from the latest save), `/api/render` reports
+progress and `/render/latest.mp4` serves the result. Saving picks keeps the reel in
+step: a shot whose clip is no longer picked takes a picked clip the reel does not
+use yet, keeping its timing. Saving never renders by itself. The consoles themselves are project pages; the
 server and the build step are generic.
 
 ## Composition
