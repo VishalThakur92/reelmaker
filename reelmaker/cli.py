@@ -88,6 +88,12 @@ def _parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("effects")
     g.add_argument("--no-transitions", action="store_true",
                    help="hard cuts only; no blended transitions")
+    g.add_argument("--no-parallel", action="store_true",
+                   help="render the whole reel as one ffmpeg graph (no per-shot parallelism or shot cache)")
+    g.add_argument("--workers", type=int, default=0,
+                   help="shots rendered at once (default: about a quarter of the CPU threads, 2-8)")
+    g.add_argument("--shot-cache", default=None,
+                   help="folder for rendered shots (default: %%LOCALAPPDATA%%/reelmaker/shots)")
     g.add_argument("--no-smooth-slowmo", action="store_true",
                    help="skip optical-flow interpolation on slow motion (much faster, judders)")
     g.add_argument("--no-motion-blur", action="store_true",
@@ -497,6 +503,8 @@ def main(argv: list[str] | None = None) -> int:
             lut_strength=max(0.0, min(1.0, args.lut_strength)),
             light_leaks=max(0.0, min(1.0, args.light_leaks)),
             punches=punches,
+            parallel=not args.no_parallel, workers=max(0, args.workers),
+            cache_dir=Path(args.shot_cache) if args.shot_cache else None,
         )
 
         workdir = Path(tempfile.mkdtemp(prefix="reelmaker_"))

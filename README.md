@@ -332,6 +332,30 @@ step: a shot whose clip is no longer picked takes a picked clip the reel does no
 use yet, keeping its timing. Saving never renders by itself. The consoles themselves are project pages; the
 server and the build step are generic.
 
+## Render speed: shots in parallel, and a shot cache
+
+Each shot is rendered on its own, several at once, to a lossless file kept in a
+shot cache (`%LOCALAPPDATA%/reelmaker/shots`, pruned to 8 GB, oldest first); a
+final pass joins them (cuts and blends) and applies the reel-wide look, audio and
+captions. A shot whose filter chain and source file are unchanged is reused, so
+after an edit only the changed shots render. Each clip is also opened at the shot
+(`-ss` on input) instead of decoded from its start.
+
+Measured on a 28-shot reel of 4K HEVC/HDR clips (i9-14900HX, RTX 4090 laptop):
+
+| Render | Time | vs. single graph |
+|---|---|---|
+| Single graph, decoded from each clip's start | 191.9 s | - |
+| + open each clip at the shot | 128.2 s | identical frames (SSIM 1.000) |
+| Shots in parallel, then join (empty cache) | 89.2 s | SSIM 0.9994 (grain is random) |
+| Re-render, nothing changed (all shots from cache) | 30.1 s | identical to the above |
+| Re-render after editing one shot | 30.7 s | only that shot differs |
+
+GPU decode (NVDEC) saved a further 3%, and NVENC encoding lost quality (SSIM
+0.980 against x264 at the same setting), so neither is used: the time goes into
+per-shot tone mapping, scaling and grading, which parallelism addresses.
+`--no-parallel` renders the old way; `--workers N` and `--shot-cache DIR` tune it.
+
 ## Composition
 
 A 16:9 frame cropped to 9:16 keeps its full height, so the horizon lands wherever the

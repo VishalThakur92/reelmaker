@@ -168,6 +168,16 @@ def reconcile_reel(root: Path) -> list[str]:
     return changes
 
 
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Stop a process and everything it started (on Windows, killing the parent leaves ffmpeg running)."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.kill()
+
+
 class Renderer:
     """Renders the reel in the background when the Render button is pressed.
 
@@ -197,10 +207,22 @@ class Renderer:
             self.pending = True
             self.status.update(state="queued", message=why)
             if self.proc and self.proc.poll() is None:
-                self.proc.kill()                      # a newer master supersedes this render
+                kill_tree(self.proc)                      # a newer master supersedes this render
             if not self.thread or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._run, daemon=True)
                 self.thread.start()
+
+    def cancel(self) -> None:
+        """Stop the render that is queued or running; the previous reel stays as it was."""
+        with self.lock:
+            self.pending = False
+            self.cancelled = True
+            if self.proc and self.proc.poll() is None:
+                kill_tree(self.proc)
+        out = self._out_path()
+        prev = out.exists() if out else False
+        self.status.update(state="done" if prev else "idle", message="render cancelled",
+                           file="/render/latest.mp4" if prev else None)
 
     def _run(self) -> None:
         while True:
@@ -209,6 +231,7 @@ class Renderer:
                 if not self.pending:
                     return
                 self.pending = False
+                self.cancelled = False
             out = self._out_path()
             if not out:
                 self.status.update(state="error", message="no shot list in the master yet")
@@ -228,8 +251,23 @@ class Renderer:
                 rc = self.proc.wait()
             with self.lock:
                 superseded = self.pending
+                cancelled = getattr(self, "cancelled", False)
+            if cancelled:
+                for _ in range(20):                       # the file can stay locked for a moment after the kill
+                    try:
+                        tmp.unlink(missing_ok=True)
+                        break
+                    except PermissionError:
+                        time.sleep(0.25)
+                for f in tmp.parent.glob("tmp*.txt"):      # the killed render's filter graph
+                    try:
+                        if f.stat().st_mtime >= t0 - 1:
+                            f.unlink()
+                    except OSError:
+                        pass
+                continue                              # cancel() already set the status
             if superseded:
-                continue                              # killed for a newer save: go again
+                continue                              # killed for a newer request: go again
             if rc == 0 and tmp.exists():
                 os.replace(tmp, out)
                 secs = round(time.time() - t0)
@@ -358,6 +396,9 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/api/render":
             self.renderer.schedule("Render pressed")
+            return self._json(200, self.renderer.info())
+        if self.path == "/api/render/cancel":
+            self.renderer.cancel()
             return self._json(200, self.renderer.info())
         m = re.match(r"^/api/master/(\w+)$", self.path)
         if not m:
