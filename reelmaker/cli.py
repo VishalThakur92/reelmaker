@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import tempfile
 import time
@@ -88,6 +89,11 @@ def _parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("effects")
     g.add_argument("--no-transitions", action="store_true",
                    help="hard cuts only; no blended transitions")
+    g.add_argument("--look", default=None,
+                   help="look overrides as JSON (or @file): enabled, auto_grade, motion_blur, "
+                        "and {on, value} for saturation, warmth, contrast, brightness, vignette, sharpen, glow, grain")
+    g.add_argument("--look-report", default=None,
+                   help="write each shot's automatic grade and look values to this JSON file, then stop")
     g.add_argument("--no-parallel", action="store_true",
                    help="render the whole reel as one ffmpeg graph (no per-shot parallelism or shot cache)")
     g.add_argument("--workers", type=int, default=0,
@@ -153,6 +159,11 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--fps", type=int, default=30, choices=[24, 25, 30, 50, 60])
     g.add_argument("--crf", type=int, default=19, help="quality, lower is better")
     g.add_argument("--preset", default="medium", help="x264 preset")
+    g.add_argument("--size", default=None, help="output size WIDTHxHEIGHT, e.g. 1440x2560 (default 1080x1920)")
+    g.add_argument("--bitrate", type=float, default=None,
+                   help="target video bitrate in Mbps (VBR, peaks capped at 1.25x) instead of --crf")
+    g.add_argument("--codec", choices=["h264", "hevc"], default="h264")
+    g.add_argument("--audio-bitrate", default=None, help="AAC bitrate, e.g. 192k")
     g.add_argument("--seed", type=int, default=0)
     g.add_argument("--variants", type=int, default=1, help="render N different cuts")
     g.add_argument("--preview", action="store_true",
@@ -238,6 +249,20 @@ def _build_cues(args, plan, grid, workdir: Path,
     if not cues:
         return None
     return captions.write_ass(sorted(cues, key=lambda c: c.start), workdir / "captions.ass")
+
+
+def _parse_look(text: str | None) -> dict | None:
+    if not text:
+        return None
+    if text.startswith("@"):
+        text = Path(text[1:]).read_text(encoding="utf-8")
+    try:
+        look = json.loads(text)
+    except ValueError as e:
+        raise SystemExit(f"--look is not valid JSON: {e}")
+    if not isinstance(look, dict):
+        raise SystemExit("--look must be a JSON object")
+    return look
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -465,6 +490,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"punch-ins ({punch}): {len(punches.zooms)} on the beat, "
                       f"{big} large, {len(punches.flashes)} flash"
                       + "".join(f" @{t:.2f}s" for t, _ in punches.flashes))
+        if args.look_report:
+            from .render import look_report
+            Path(args.look_report).write_text(
+                json.dumps(look_report(plan, style, _parse_look(args.look), args), indent=1), encoding="utf-8")
+            return 0
         if args.dry_run:
             continue
 
@@ -484,6 +514,14 @@ def main(argv: list[str] | None = None) -> int:
             smooth = False
         else:
             geom, enc, smooth = {}, {}, not args.no_smooth_slowmo
+            if args.size:
+                try:
+                    w, h = (int(v) for v in args.size.lower().split("x"))
+                except ValueError:
+                    raise SystemExit(f"--size must look like 1440x2560, not {args.size!r}")
+                geom = dict(out_w=w - w % 2, out_h=h - h % 2)
+            if args.audio_bitrate:
+                geom["audio_bitrate"] = args.audio_bitrate
 
         opts = RenderOptions(
             fps=args.fps, crf=enc.get("crf", args.crf),
@@ -503,6 +541,9 @@ def main(argv: list[str] | None = None) -> int:
             lut_strength=max(0.0, min(1.0, args.lut_strength)),
             light_leaks=max(0.0, min(1.0, args.light_leaks)),
             punches=punches,
+            look=_parse_look(args.look),
+            video_mbps=args.bitrate if not args.preview else None,
+            codec=args.codec,
             parallel=not args.no_parallel, workers=max(0, args.workers),
             cache_dir=Path(args.shot_cache) if args.shot_cache else None,
         )

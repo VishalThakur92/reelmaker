@@ -14,6 +14,7 @@ with the master's music settings, so a saved master is enough to rebuild a reel.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import mimetypes
 import os
@@ -178,111 +179,351 @@ def kill_tree(proc: subprocess.Popen) -> None:
         proc.kill()
 
 
-class Renderer:
-    """Renders the reel in the background when the Render button is pressed.
+_look_lock = threading.Lock()
 
-    Pressing Render again while one is running restarts it from the latest
-    master. The finished reel replaces the previous one only when it is complete."""
+
+def look_auto(root: Path) -> tuple[int, dict]:
+    """Each shot's automatic grade and the style's look defaults (see LOOK_FORMAT).
+    Building it needs the edit plan (cached clip analysis), so it is cached per
+    saved shot list."""
+    m = load_master(root)
+    sh = m.get("shots") or {}
+    if not sh.get("shots"):
+        return 404, {"error": "no shot list in the master yet"}
+    key = hashlib.sha1(json.dumps([sh.get("shots"), sh.get("look"), sh.get("style")], sort_keys=True)
+                       .encode("utf-8")).hexdigest()[:16]
+    cache = root / "look_auto.json"
+    with _look_lock:
+        try:
+            c = json.loads(cache.read_text(encoding="utf-8"))
+            if c.get("key") == key:
+                return 200, c["report"]
+        except (OSError, ValueError, KeyError):
+            pass
+        out = root / "look_auto.tmp.json"
+        try:
+            cmd, cwd, _ = prepare_build(root / MASTER, root / "_look_report.mp4", None, False,
+                                        ["-q", "--look-report", str(out)])
+        except SystemExit as e:
+            return 400, {"error": str(e)}
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+        if r.returncode != 0 or not out.exists():
+            return 500, {"error": (r.stderr or r.stdout)[-400:]}
+        report = json.loads(out.read_text(encoding="utf-8"))
+        out.unlink(missing_ok=True)
+        cache.write_text(json.dumps({"key": key, "report": report}), encoding="utf-8")
+        return 200, report
+
+
+# What the Render and Export buttons can make. Instagram's published Reels spec
+# (Graph API): H.264/HEVC, 4:2:0, closed GOP, 23-60 fps, width <= 1920, VBR
+# <= 25 Mbps; its creators blog recommends 2K and 60 fps for the best playback.
+IG_BEST = ["--size", "1440x2560", "--fps", "60", "--bitrate", "20", "--preset", "slow", "--audio-bitrate", "192k"]
+PROFILES = {
+    "preview": dict(kind="render", label="Quick preview", args=["--preview"], out="{name}_preview.mp4"),
+    "best": dict(kind="render", label="Best quality (Instagram 2K, 60 fps)", args=IG_BEST, out="{name}.mp4"),
+    "instagram_best": dict(kind="export", label="Instagram best: 1440x2560, 60 fps, up to 25 Mbps",
+                           args=IG_BEST, out="exports/{name}_instagram_2k60.mp4"),
+    "instagram_standard": dict(kind="export", label="Instagram standard: 1080x1920, 30 fps, 16 Mbps",
+                               args=["--fps", "30", "--bitrate", "16", "--preset", "slow", "--audio-bitrate", "192k"],
+                               out="exports/{name}_instagram_1080p30.mp4"),
+    "master_4k": dict(kind="export", label="4K master: 2160x3840, 60 fps, 60 Mbps",
+                      args=["--size", "2160x3840", "--fps", "60", "--bitrate", "60", "--preset", "medium",
+                            "--audio-bitrate", "320k"], out="exports/{name}_4k60_master.mp4"),
+    "phone": dict(kind="export", label="Phone copy: 1080x1920, 30 fps, 8 Mbps",
+                  args=["--fps", "30", "--bitrate", "8", "--preset", "medium", "--audio-bitrate", "160k"],
+                  out="exports/{name}_phone.mp4"),
+}
+
+
+def custom_profile(c: dict) -> dict:
+    """An export made from the Custom options in the Export pop-up."""
+    w, h = int(c.get("width", 1080)), int(c.get("height", 1920))
+    fps = int(c.get("fps", 30))
+    if fps not in (24, 25, 30, 50, 60):
+        raise ValueError("frame rate must be 24, 25, 30, 50 or 60")
+    if not (360 <= w <= 4320 and 640 <= h <= 7680):
+        raise ValueError("size out of range")
+    mbps = float(c.get("mbps", 20))
+    codec = "hevc" if c.get("codec") == "hevc" else "h264"
+    audio = f"{int(c.get('audio_kbps', 192))}k"
+    return dict(kind="export", label=f"Custom: {w}x{h}, {fps} fps, {mbps:g} Mbps, {codec.upper()}",
+                args=["--size", f"{w}x{h}", "--fps", str(fps), "--bitrate", f"{mbps:g}", "--codec", codec,
+                      "--preset", "slow", "--audio-bitrate", audio],
+                out=f"exports/{{name}}_custom_{w}x{h}_{fps}fps_{codec}.mp4")
+
+
+class Renderer:
+    """Runs renders and exports in the background, one at a time.
+
+    A new render replaces a render that is queued or running (only the latest
+    matters); exports queue behind it and are never cancelled by a render. Each
+    job writes to a temporary file and replaces its output only when complete."""
 
     def __init__(self, root: Path):
         self.root = root
         self.lock = threading.Lock()
-        self.pending = False
+        self.queue: list[dict] = []
+        self.current: dict | None = None
         self.proc: subprocess.Popen | None = None
         self.thread: threading.Thread | None = None
+        self.cancelled = False
         self.status = {"state": "idle", "version": 0, "message": "", "started": None,
                        "finished": None, "seconds": None, "last_seconds": None, "file": None}
-        out = self._out_path()
-        if out and out.exists():
-            self.status.update(state="done", version=int(out.stat().st_mtime), file="/render/latest.mp4",
-                               finished=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(out.stat().st_mtime)),
-                               message="last render")
+        self.latest = None
+        self.latest_label = None
+        for prof in ("best", "preview"):                 # the most recent render is the one to watch
+            out = self._path(PROFILES[prof])
+            if out and out.exists() and (self.latest is None or out.stat().st_mtime > self.latest.stat().st_mtime):
+                self.latest, self.latest_label = out, PROFILES[prof]["label"]
+        if self.latest:
+            self.status.update(state="done", version=int(self.latest.stat().st_mtime), file="/render/latest.mp4",
+                               finished=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.latest.stat().st_mtime)),
+                               message="last render", label=self.latest_label)
 
-    def _out_path(self) -> Path | None:
+    def _name(self) -> str | None:
         sh = load_master(self.root).get("shots") or {}
-        return self.root.parent / "studio_out" / f"{sh.get('name') or 'studio'}.mp4" if sh else None
+        return (sh.get("name") or "studio") if sh else None
 
-    def schedule(self, why: str) -> None:
+    def _path(self, prof: dict) -> Path | None:
+        name = self._name()
+        return self.root.parent / "studio_out" / prof["out"].format(name=name) if name else None
+
+    def _out_path(self) -> Path | None:                 # kept for callers that want the watchable reel
+        return self.latest or self._path(PROFILES["best"])
+
+    def schedule(self, why: str, prof: dict | None = None) -> None:
+        prof = prof or PROFILES["best"]
+        job = dict(prof, why=why, queued_at=time.time())
         with self.lock:
-            self.pending = True
-            self.status.update(state="queued", message=why)
-            if self.proc and self.proc.poll() is None:
-                kill_tree(self.proc)                      # a newer master supersedes this render
+            if prof["kind"] == "render":
+                self.queue = [j for j in self.queue if j["kind"] != "render"]
+                self.queue.insert(0, job)                 # renders go first; a newer one replaces older
+                if self.current and self.current["kind"] == "render" and self.proc and self.proc.poll() is None:
+                    self.superseded = True
+                    kill_tree(self.proc)
+            else:
+                self.queue.append(job)
+            if not self.current:
+                self.status.update(state="queued", message=why, label=job["label"], kind=job["kind"])
             if not self.thread or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._run, daemon=True)
                 self.thread.start()
 
     def cancel(self) -> None:
-        """Stop the render that is queued or running; the previous reel stays as it was."""
+        """Stop the job that is running and everything queued; finished files stay as they were."""
         with self.lock:
-            self.pending = False
+            self.queue = []
             self.cancelled = True
             if self.proc and self.proc.poll() is None:
                 kill_tree(self.proc)
-        out = self._out_path()
-        prev = out.exists() if out else False
+        prev = self.latest is not None and self.latest.exists()
         self.status.update(state="done" if prev else "idle", message="render cancelled",
-                           file="/render/latest.mp4" if prev else None)
+                           file="/render/latest.mp4" if prev else None, label=self.latest_label, kind="render")
 
     def _run(self) -> None:
-        while True:
-            time.sleep(2.0)                           # let a burst of saves settle
+        try:
+            self._loop()
+        except Exception as e:                        # never leave the status stuck on "rendering"
+            self.status.update(state="error", message=f"render failed: {e}")
             with self.lock:
-                if not self.pending:
+                self.current = None
+
+    def _publish(self, tmp: Path, out: Path) -> Path:
+        """Put the finished file in place. On Windows a file that is being played
+        (Watch reel streams it) cannot be replaced, so retry, and if it stays locked
+        keep the new file under its own name."""
+        out.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(20):
+            try:
+                os.replace(tmp, out)
+                return out
+            except PermissionError:
+                time.sleep(0.5)
+        alt = out.with_name(f"{out.stem}_{time.strftime('%H%M%S')}{out.suffix}")
+        os.replace(tmp, alt)
+        return alt
+
+    def _loop(self) -> None:
+        time.sleep(1.0)
+        while True:
+            with self.lock:
+                if not self.queue:
+                    self.current = None
                     return
-                self.pending = False
+                job = self.queue.pop(0)
+                self.current = job
                 self.cancelled = False
-            out = self._out_path()
+                self.superseded = False
+            out = self._path(job)
             if not out:
                 self.status.update(state="error", message="no shot list in the master yet")
-                return
+                continue
+            out.parent.mkdir(parents=True, exist_ok=True)
             tmp = out.with_name(out.stem + ".rendering.mp4")
+            # --preview names its file *_preview itself
+            made = tmp.with_name(tmp.stem + "_preview" + tmp.suffix) if "--preview" in job["args"] else tmp
             try:
-                cmd, cwd, _ = prepare_build(self.root / MASTER, tmp, None, False, ["-q"])
+                cmd, cwd, _ = prepare_build(self.root / MASTER, tmp, None, False, ["-q"] + job["args"])
             except SystemExit as e:
                 self.status.update(state="error", message=str(e))
                 continue
             t0 = time.time()
-            self.status.update(state="rendering", started=time.strftime("%H:%M:%S"), seconds=None)
+            self.status.update(state="rendering", started=time.strftime("%H:%M:%S"), seconds=None,
+                               label=job["label"], kind=job["kind"], message=job["why"])
             log = self.root / "render.log"
+            self.progress_file.unlink(missing_ok=True)
+            self.t_start = time.time()
+            self._shown = None
+            env = dict(os.environ, REELMAKER_PROGRESS=str(self.progress_file))
             with open(log, "w", encoding="utf-8") as lf:
                 with self.lock:
-                    self.proc = subprocess.Popen(cmd, cwd=cwd, stdout=lf, stderr=subprocess.STDOUT)
+                    self.proc = subprocess.Popen(cmd, cwd=cwd, stdout=lf, stderr=subprocess.STDOUT, env=env)
                 rc = self.proc.wait()
+            self._learn()
             with self.lock:
-                superseded = self.pending
-                cancelled = getattr(self, "cancelled", False)
-            if cancelled:
+                superseded, cancelled = self.superseded, self.cancelled
+            if cancelled or superseded:
                 for _ in range(20):                       # the file can stay locked for a moment after the kill
                     try:
-                        tmp.unlink(missing_ok=True)
+                        made.unlink(missing_ok=True)
                         break
                     except PermissionError:
                         time.sleep(0.25)
-                for f in tmp.parent.glob("tmp*.txt"):      # the killed render's filter graph
+                for f in made.parent.glob("tmp*.txt"):     # the killed render's filter graph
                     try:
                         if f.stat().st_mtime >= t0 - 1:
                             f.unlink()
                     except OSError:
                         pass
-                continue                              # cancel() already set the status
-            if superseded:
-                continue                              # killed for a newer request: go again
-            if rc == 0 and tmp.exists():
-                os.replace(tmp, out)
+                continue                              # cancel() set the status; a superseding render is queued
+            if rc == 0 and made.exists():
+                final = self._publish(made, out)
                 secs = round(time.time() - t0)
-                self.status.update(state="done", version=int(time.time()), file="/render/latest.mp4",
-                                   finished=time.strftime("%Y-%m-%d %H:%M:%S"), seconds=secs, last_seconds=secs,
-                                   message="rendered from the master saved " + (load_master(self.root).get("updated") or ""))
+                if job["kind"] == "render":
+                    self.latest, self.latest_label = final, job["label"]
+                    self.status.update(state="done", version=int(time.time()), file="/render/latest.mp4",
+                                       finished=time.strftime("%Y-%m-%d %H:%M:%S"), seconds=secs, last_seconds=secs,
+                                       label=job["label"], kind="render",
+                                       message="rendered from the master saved " + (load_master(self.root).get("updated") or ""))
+                else:
+                    self.last_export = dict(path=str(final), label=job["label"], seconds=secs,
+                                            size_mb=round(final.stat().st_size / 1e6, 1),
+                                            finished=time.strftime("%H:%M:%S"))
+                    self.status.update(state="exported", seconds=secs, kind="export", label=job["label"],
+                                       export=self.last_export, version=int(time.time()),
+                                       file="/render/latest.mp4" if self.latest else None,
+                                       message=f"exported {final.name}")
             else:
                 tail = log.read_text(encoding="utf-8", errors="replace")[-600:] if log.exists() else ""
                 self.status.update(state="error", message="render failed: " + tail.strip().splitlines()[-1:][0]
                                    if tail.strip() else "render failed")
 
+    def exports(self) -> list[dict]:
+        d = (self.root.parent / "studio_out" / "exports")
+        if not d.exists():
+            return []
+        files = sorted((f for f in d.glob("*.mp4") if ".rendering" not in f.name),
+                       key=lambda f: f.stat().st_mtime, reverse=True)
+        return [dict(name=f.name, path=str(f), size_mb=round(f.stat().st_size / 1e6, 1),
+                     made=time.strftime("%Y-%m-%d %H:%M", time.localtime(f.stat().st_mtime))) for f in files[:20]]
+
+    # ---- time remaining ----------------------------------------------------
+    @property
+    def progress_file(self) -> Path:
+        return self.root / "render_progress.json"
+
+    def _read_progress(self) -> dict:
+        try:
+            return json.loads(self.progress_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _learn(self) -> None:
+        """Remember how fast the last render's phases went, for the next estimate."""
+        p = self._read_progress()
+        if p.get("stage") == "join" and p.get("out_seconds") and p.get("reel_seconds"):
+            took = time.time() - p["stage_started"]
+            self.rates = getattr(self, "rates", {})
+            self.rates["join_per_reel_second"] = took / max(1.0, p["reel_seconds"])
+            self.rates["prepare_seconds"] = max(0.0, (getattr(self, "shots_started", None) or p["stage_started"]) - self.t_start)
+
+    def eta(self) -> dict:
+        """Seconds left, measured from the speed of the current render; None if unknown yet."""
+        rates = getattr(self, "rates", {})
+        join_rate = rates.get("join_per_reel_second", 1.15)    # measured: 27.5 s for a 24 s reel
+        now = time.time()
+        p = self._read_progress()
+        stage = p.get("stage")
+        reel = float(p.get("reel_seconds") or 0)
+        if stage == "shots":
+            self.shots_started = p.get("stage_started")
+            workers = max(1, int(p.get("workers") or 1))
+            fin = p.get("finished") or []                      # [seconds taken, shot length, cost]
+            typical = sorted(f[0] for f in fin)[len(fin) // 2] if fin else None   # a finished shot's time
+            run_left = []
+            for r in p.get("running") or []:
+                spent = now - r["started"]
+                if r["written"] > 0.15:                        # the shot's own measured speed
+                    run_left.append(spent * (r["length"] - r["written"]) / r["written"])
+                elif typical is not None:
+                    run_left.append(max(1.0, typical - spent))
+            queued = p.get("queued") or []
+            if typical is None and (queued or not run_left):
+                total_left = None                              # nothing measured yet
+            else:
+                q = (typical or 0.0) * len(queued)
+                # shots run side by side: bounded below by the longest running one
+                total_left = max(max(run_left, default=0.0), (sum(run_left) + q) / workers)
+            if total_left is not None:
+                total_left += reel * join_rate
+            return dict(stage="shots", shots_done=p.get("shots_done"), shots_total=p.get("shots_total"),
+                        seconds_left=total_left)
+        if stage == "join":
+            t = now - p["stage_started"]
+            out = float(p.get("out_seconds") or 0)
+            # Speed is measured from ffmpeg's first output, so its start-up (opening every
+            # shot file) is not mistaken for slow encoding; until there is enough of it,
+            # the last render's join speed is trusted more.
+            prior_left = max(0.0, reel * join_rate - t)
+            fa, fs = p.get("first_at"), p.get("first_seconds")
+            if fa and out - (fs or 0) > 0.3 and now - fa > 0.5 and reel > 0:
+                speed = (out - fs) / (now - fa)                 # reel seconds per second
+                measured_left = (reel - out) / speed
+                w = min(1.0, (out / reel) / 0.25)
+                total = t + (1 - w) * prior_left + w * measured_left
+            else:
+                total = t + prior_left
+            left = max(0.0, total - t)
+            return dict(stage="join", percent_joined=round(100 * out / reel) if reel else None, seconds_left=left)
+        return dict(stage="preparing", seconds_left=None)
+
+    def smoothed(self, raw: float | None) -> float | None:
+        """The countdown shown: follows the estimate, but one noisy reading cannot
+        make it leap - it may rise at most 15% per check and otherwise eases in."""
+        now = time.time()
+        prev = getattr(self, "_shown", None)
+        if raw is None:
+            return None if prev is None else max(0.0, prev[0] - (now - prev[1]))
+        if prev is None or now - prev[1] > 30:
+            shown = raw
+        else:
+            last = max(0.0, prev[0] - (now - prev[1]))       # where the countdown would be by now
+            shown = min(raw, last * 1.15 + 2) if raw > last else 0.6 * raw + 0.4 * last
+        self._shown = (shown, now)
+        return shown
+
     def info(self) -> dict:
         d = dict(self.status)
-        if d["state"] == "rendering" and self.status.get("started"):
-            d["elapsed"] = None
+        d["queued"] = [j["label"] for j in self.queue]
+        d["watch_label"] = self.latest_label
+        if d["state"] == "rendering":
+            d["elapsed"] = round(time.time() - getattr(self, "t_start", time.time()))
+            e = self.eta()
+            e["seconds_left"] = self.smoothed(e.get("seconds_left"))
+            d.update(e)
+            if d.get("seconds_left") is not None:
+                d["seconds_left"] = round(d["seconds_left"])
         return d
 
 
@@ -317,8 +558,13 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, picked_clips(self.root))
         if route == "/api/render":
             return self._json(200, self.renderer.info())
+        if route == "/api/exports":
+            return self._json(200, {"exports": self.renderer.exports(),
+                                    "presets": {k: v["label"] for k, v in PROFILES.items()}})
+        if route == "/api/look_auto":
+            return self._json(*look_auto(self.root))
         if route == "/render/latest.mp4":
-            out = self.renderer._out_path()
+            out = getattr(self.renderer, "latest", None) or self.renderer._out_path()
             if not out or not out.exists():
                 return self._json(404, {"error": "no render yet"})
             self.path = "/" + os.path.relpath(out, self.root).replace(os.sep, "/")
@@ -394,9 +640,36 @@ class Handler(SimpleHTTPRequestHandler):
                 left -= len(chunk)
 
     def do_POST(self):
-        if self.path == "/api/render":
-            self.renderer.schedule("Render pressed")
-            return self._json(200, self.renderer.info())
+        if self.path in ("/api/render", "/api/export", "/api/reveal"):
+            try:
+                n = int(self.headers.get("Content-Length", 0) or 0)
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
+            except ValueError:
+                return self._json(400, {"error": "bad request"})
+            if self.path == "/api/render":
+                prof = PROFILES.get(body.get("profile", "best"))
+                if not prof or prof["kind"] != "render":
+                    return self._json(400, {"error": "unknown render profile"})
+                self.renderer.schedule("Render pressed", prof)
+                return self._json(200, self.renderer.info())
+            if self.path == "/api/export":
+                try:
+                    prof = custom_profile(body.get("custom") or {}) if body.get("preset") == "custom" \
+                        else PROFILES.get(body.get("preset", ""))
+                except (ValueError, TypeError) as e:
+                    return self._json(400, {"error": str(e)})
+                if not prof or prof["kind"] != "export":
+                    return self._json(400, {"error": "unknown export preset"})
+                self.renderer.schedule("Export pressed", prof)
+                return self._json(200, self.renderer.info())
+            # reveal: open Explorer at a file the Studio made, and nothing else
+            target = Path(body.get("path", "")).resolve()
+            allowed = (self.root.parent / "studio_out").resolve()
+            if not str(target).startswith(str(allowed)) or not target.exists():
+                return self._json(400, {"error": "not a Studio output"})
+            if os.name == "nt":
+                subprocess.Popen(["explorer", "/select,", str(target)])
+            return self._json(200, {"ok": True})
         if self.path == "/api/render/cancel":
             self.renderer.cancel()
             return self._json(200, self.renderer.info())
@@ -461,6 +734,18 @@ def shot_lines(shots: list[dict]) -> list[str]:
         if s.get("ramp"):
             r = s["ramp"]
             opts.append(f"ramp={r['preset']}" + (f"@{float(r['hit']):.3f}" if r.get("hit") is not None else ""))
+        fx = s.get("fx") or {}
+        if fx.get("enabled") is False:
+            opts.append("fx=off")
+        if fx.get("grade") in ("off", "custom"):
+            opts.append(f"grade={fx['grade']}")
+            if fx["grade"] == "custom":
+                c = fx.get("custom") or {}
+                for key, name in (("gsat", "saturation"), ("gcon", "contrast"), ("gwarm", "warmth"), ("gbri", "brightness")):
+                    if c.get(name) is not None:
+                        opts.append(f"{key}={float(c[name]):.3f}")
+        if fx.get("motion_blur") in ("auto", "light", "off"):
+            opts.append(f"blur={fx['motion_blur']}")
         out.append(f"{s['file']:24} {float(s['in']):7.3f} {float(s['dur']):.4f} {' '.join(opts)}".rstrip()
                    + f"   # {i}" + (f" {s['note']}" if s.get("note") else ""))
     return out
@@ -509,6 +794,8 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
         cmd += ["-m", mu["file"], "--music-start", f"{float(mu.get('start', 0)):.3f}",
                 "--music-fade-out", f"{float(mu.get('fade_out', 0.3)):.2f}"]
     cmd += ["--keep-audio"] if sh.get("keep_audio") else ["--no-keep-audio"]
+    if sh.get("look"):
+        cmd += ["--look", json.dumps(sh["look"], separators=(",", ":"))]
     if dry:
         cmd.append("--dry-run")
     cmd += extra

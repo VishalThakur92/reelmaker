@@ -58,6 +58,11 @@ class Segment:
     pan_from: float = 0.0    # Ken Burns drift, -1..1 of available headroom
     pan_to: float = 0.0
     ramp: object = None      # motion.Ramp: speed changes within the shot
+    # per-clip look (shot lists): see LOOK_FORMAT in the Studio
+    fx_enabled: bool = True          # False: no grade or look filters on this clip
+    grade_mode: str = "auto"         # auto | off | custom
+    grade_custom: dict | None = None # saturation, contrast, warmth, brightness
+    blur_mode: str = "default"       # default (follow the reel) | auto | light | off
 
 
 @dataclass
@@ -659,6 +664,10 @@ class ShotSpec:
     zoom: bool = True            # the style's slow push; off holds the frame still
     transition: str = "cut"      # into this shot
     ramp: object = None          # motion.Ramp
+    fx: bool = True              # fx=off: no filters on this clip
+    grade: str = "auto"          # grade=auto|off|custom
+    gcustom: dict = field(default_factory=dict)   # gsat= gcon= gwarm= gbri=
+    blur: str = "default"        # blur=auto|light|off
     line: int = 0
 
 
@@ -689,6 +698,19 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                     spec.speed = float(val)
                 elif key == "x":
                     spec.x = min(1.0, max(0.0, float(val)))
+                elif key == "fx":
+                    spec.fx = val.lower() not in ("off", "0", "no", "false")
+                elif key == "grade":
+                    if val not in ("auto", "off", "custom"):
+                        raise SystemExit(f"{path}:{n}: grade must be auto, off or custom")
+                    spec.grade = val
+                elif key in ("gsat", "gcon", "gwarm", "gbri"):
+                    spec.gcustom[{"gsat": "saturation", "gcon": "contrast", "gwarm": "warmth",
+                                  "gbri": "brightness"}[key]] = float(val)
+                elif key == "blur":
+                    if val not in ("auto", "light", "off", "default"):
+                        raise SystemExit(f"{path}:{n}: blur must be auto, light or off")
+                    spec.blur = val
                 elif key == "y":
                     spec.y = min(1.0, max(0.0, float(val)))
                 elif key == "scale":
@@ -702,7 +724,7 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                     spec.transition = val
                 else:
                     raise SystemExit(f"{path}:{n}: unknown key {key!r} "
-                                     "(speed, x, y, scale, zoom, trans, ramp)")
+                                     "(speed, x, y, scale, zoom, trans, ramp, fx, grade, gsat, gcon, gwarm, gbri, blur)")
             except ValueError:
                 raise SystemExit(f"{path}:{n}: bad value in {kv!r}")
         if spec.duration <= 0 or spec.speed <= 0 or spec.src_in < 0:
@@ -777,6 +799,10 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
         if spec.scale is not None or spec.y is not None:
             segments[-1].frame_zoom = spec.scale or 1.0
             segments[-1].frame_y = spec.y
+        segments[-1].fx_enabled = spec.fx
+        segments[-1].grade_mode = spec.grade
+        segments[-1].grade_custom = dict(spec.gcustom) if spec.grade == "custom" else None
+        segments[-1].blur_mode = spec.blur
         if spec.ramp is not None:
             from dataclasses import replace as _copy
             segments[-1].ramp = _copy(spec.ramp)

@@ -206,7 +206,8 @@ def lut_filters(lut: Path | None, strength: float = 1.0) -> list[str]:
 # Motion
 # --------------------------------------------------------------------------
 
-def retime(speed: float, fps: int, *, smooth: bool, motion_blur: bool) -> list[str]:
+def retime(speed: float, fps: int, *, smooth: bool, motion_blur: bool,
+           blur_frames: int | None = None) -> list[str]:
     """Frame-rate handling for a shot whose speed was changed.
 
     Stretching timestamps alone shows each source frame several times, which
@@ -221,10 +222,11 @@ def retime(speed: float, fps: int, *, smooth: bool, motion_blur: bool) -> list[s
         )
     else:
         out.append(f"fps={fps}")
-    if speed > 1.05 and motion_blur:
+    if speed > 1.05 and motion_blur and blur_frames != 0:
         # Averaging neighbouring frames gives a sped-up shot the blur it would
-        # have had if it were really moving that fast.
-        frames = max(2, min(5, int(round(speed * 2))))
+        # have had if it were really moving that fast. `blur_frames` overrides
+        # the automatic count (a "light" setting asks for 2).
+        frames = blur_frames or max(2, min(5, int(round(speed * 2))))
         weights = " ".join(["1"] * frames)
         out.append(f"tmix=frames={frames}:weights='{weights}'")
     return out

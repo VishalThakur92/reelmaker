@@ -73,6 +73,10 @@ class RenderOptions:
     punches: object = None        # motion.Punches: beat-reactive zooms and flashes
     # Render each shot on its own, several at once, and keep the results: a
     # shot that has not changed is reused on the next render. 0 workers = auto.
+    look: dict | None = None      # Studio look overrides; see resolve_look
+    # encoding: a target bitrate (Mbps, VBR) instead of constant quality, and the codec
+    video_mbps: float | None = None
+    codec: str = "h264"           # h264 | hevc
     parallel: bool = True
     workers: int = 0
     cache_dir: Path | None = None
@@ -103,6 +107,87 @@ def _crop(seg: Segment, opts: RenderOptions) -> compose.CropWindow:
     )
 
 
+LOOK_KEYS = ("saturation", "warmth", "contrast", "brightness", "vignette", "sharpen", "glow", "grain")
+
+
+def style_look(style: Style) -> dict:
+    """The look a style applies by default, in the Studio's terms."""
+    return {"saturation": style.saturation, "warmth": style.warmth, "contrast": 1.0, "brightness": 0.0,
+            "vignette": style.vignette, "sharpen": style.sharpen, "glow": style.halation, "grain": style.grain}
+
+
+def resolve_look(opts: RenderOptions, style: Style) -> dict:
+    """Style defaults with the Studio's overrides applied. A filter switched off
+    gets its neutral value; a missing key keeps the style's default, so a reel
+    with no look renders exactly as before."""
+    over = opts.look or {}
+    base = style_look(style)
+    neutral = {"saturation": 1.0, "warmth": 0.0, "contrast": 1.0, "brightness": 0.0,
+               "vignette": 0.0, "sharpen": 0.0, "glow": 0.0, "grain": 0.0}
+    out = {"enabled": over.get("enabled", True) is not False,
+           "auto_grade": over.get("auto_grade", True) is not False,
+           "motion_blur": over.get("motion_blur", "auto"),
+           # bloom and fringe are style extras with no control of their own; they follow glow and grain
+           "bloom_on": True, "fringe_on": True}
+    for k in LOOK_KEYS:
+        v = over.get(k)
+        if isinstance(v, dict):
+            out[k] = float(v.get("value", base[k])) if v.get("on", True) else neutral[k]
+            if k == "glow": out["bloom_on"] = bool(v.get("on", True))
+            if k == "grain": out["fringe_on"] = bool(v.get("on", True))
+        else:
+            out[k] = base[k]
+    return out
+
+
+def _clip_on(seg: Segment, L: dict) -> bool:
+    return L["enabled"] and seg.fx_enabled
+
+
+def _blur_frames(seg: Segment, L: dict, opts: RenderOptions) -> int | None:
+    """How many frames motion blur blends on this clip: 0 = none, None = automatic."""
+    if not opts.motion_blur or not _clip_on(seg, L):
+        return 0
+    mode = seg.blur_mode if seg.blur_mode != "default" else L["motion_blur"]
+    return {"off": 0, "light": 2}.get(mode)
+
+
+def _look_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: dict, damp: float) -> list[str]:
+    """The reel-wide look, applied to one clip. Per clip rather than after the
+    join, so a clip can opt out, and because one setting cannot serve a dark and
+    a bright shot alike (tonal effects scale per segment)."""
+    if not _clip_on(seg, L):
+        return []
+    f: list[str] = []
+    if abs(L["saturation"] - 1.0) > 0.01:
+        f.append(f"eq=saturation={L['saturation']:.3f}")
+    if abs(L["warmth"]) > 0.005:
+        w = L["warmth"]
+        f.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rs={w * 0.5:.3f}:bs={-w * 0.5:.3f}")
+    if abs(L["contrast"] - 1.0) > 0.005 or abs(L["brightness"]) > 0.005:
+        f.append(f"eq=contrast={L['contrast']:.3f}:brightness={L['brightness']:.3f}")
+    if L["vignette"] > 0.01:
+        f.append(f"vignette=angle={math.pi / 5 * min(1.0, L['vignette']):.4f}:mode=forward")
+    if L["sharpen"] > 0.01:
+        f.append(f"unsharp=5:5:{L['sharpen']:.2f}:5:5:0.0")
+    look = max(0.0, opts.film_look)
+    px = _look_scale(opts)
+    glow = vfx.halation(L["glow"] * look * damp, scale=px)
+    if L["bloom_on"]:
+        glow += vfx.bloom(style.bloom * look * damp, scale=px)
+    # the glow filters branch with named links; name them per clip
+    f += [g.replace("[hl_a]", f"[hl{idx}a]").replace("[hl_b]", f"[hl{idx}b]")
+           .replace("[hl_blur]", f"[hl{idx}blur]") for g in glow]
+    if L["fringe_on"]:
+        f += vfx.chroma_fringe(style.fringe * look, scale=px)
+    f += vfx.highlight_rolloff(0.25 * look)
+    if opts.lut is not None:
+        f += vfx.lut_filters(Path(opts.lut), opts.lut_strength)
+    f.append("format=yuv420p")
+    f += vfx.grain(L["grain"] * look)
+    return f
+
+
 def _scene_filters(seg: Segment, opts: RenderOptions,
                    style: Style | None = None) -> list[str]:
     """Per-shot grading.
@@ -113,6 +198,20 @@ def _scene_filters(seg: Segment, opts: RenderOptions,
     brighter shot. Each frame passes through either way, so this costs nothing.
     """
     out: list[str] = []
+    L = resolve_look(opts, style) if style is not None else {"enabled": True, "auto_grade": True}
+    if not (L["enabled"] and seg.fx_enabled) or seg.grade_mode == "off":
+        return out
+    if seg.grade_mode == "custom":
+        c = seg.grade_custom or {}
+        sat, con, bri = c.get("saturation", 1.0), c.get("contrast", 1.0), c.get("brightness", 0.0)
+        if abs(sat - 1) > 0.005 or abs(con - 1) > 0.005 or abs(bri) > 0.005:
+            out.append(f"eq=saturation={sat:.3f}:contrast={con:.3f}:brightness={bri:.3f}")
+        w = c.get("warmth", 0.0)
+        if abs(w) > 0.005:
+            out.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rm={w * 0.6:.3f}:bm={-w * 0.6:.3f}")
+        return out
+    if not L["auto_grade"]:
+        return out
     if style is not None:
         contrast = 1.0 + (style.contrast - 1.0) * vfx.contrast_damping(seg.highlight_share)
         if abs(contrast - 1.0) > 0.005:
@@ -226,13 +325,15 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
                             motion_blur=False)
     else:
         parts += vfx.retime(seg.speed if not seg.is_still else 1.0, opts.fps,
-                            smooth=opts.smooth_slowmo, motion_blur=opts.motion_blur)
+                            smooth=opts.smooth_slowmo, motion_blur=opts.motion_blur,
+                            blur_frames=_blur_frames(seg, resolve_look(opts, style), opts))
 
     parts.append(f"scale={ss_w}:{ss_h}:flags={opts.scale_flags}")
     parts.append("setsar=1")
     parts.append(f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}'"
                  f":d=1:s={opts.out_w}x{opts.out_h}:fps={opts.fps}")
     parts += _scene_filters(seg, opts, style)
+    parts += _look_filters(idx, seg, opts, style, resolve_look(opts, style), extra.get("damp", 1.0))
 
     head = f"[{input_idx}:v]"
     chain = head + ",".join(parts)
@@ -377,7 +478,7 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
                        "-t", f"{plan.duration + 1:.3f}", "-i", str(Path(mask).resolve())]
             sky_inputs[i] = (sky_idx, m_idx)
 
-    extra = {"sky_inputs": sky_inputs}
+    extra = {"sky_inputs": sky_inputs, "damp": reel_damp(plan)}
     chains: list[str] = []
     labels: list[str] = []
     lengths: list[float] = []
@@ -415,24 +516,13 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
         acc = out
 
     # ---- look ------------------------------------------------------------
-    # Everything tonal scales with how high-key the footage actually is.
-    total = sum(s.duration for s in segs) or 1.0
-    share = sum(s.duration * s.highlight_share for s in segs) / total
-    damp = vfx.look_damping(share)
+    # The grade and look are applied per clip (see _look_filters). Only effects
+    # that run on the reel's own clock stay here.
     post: list[str] = []
     if opts.punches is not None and opts.punches.flashes:
         flash = motion.pulse_sum("t", opts.punches.flashes, tau=motion.FLASH_TAU,
                                  length=motion.FLASH_LEN)
         post.append(f"eq=brightness='{flash}':eval=frame")
-    post += _grade(plan.style)
-    look = max(0.0, opts.film_look)
-    px = _look_scale(opts)
-    post += vfx.halation(plan.style.halation * look * damp, scale=px)
-    post += vfx.bloom(plan.style.bloom * look * damp, scale=px)
-    post += vfx.chroma_fringe(plan.style.fringe * look, scale=px)
-    post += vfx.highlight_rolloff(0.25 * look)   # small global safety shoulder
-    if opts.lut is not None:
-        post += vfx.lut_filters(Path(opts.lut), opts.lut_strength)
 
     body = f"[{acc}]" + ",".join(post) + "[vlook]" if post else f"[{acc}]null[vlook]"
     chains.append(body)
@@ -450,7 +540,6 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
     if opts.ass_path is not None:
         tail.append(f"subtitles={opts.ass_path.name}:fontsdir=.")
     tail.append("format=yuv420p")
-    tail += vfx.grain(plan.style.grain * look)
     chains.append(f"[{cur}]" + ",".join(tail) + "[vout]")
 
     # ---- audio -----------------------------------------------------------
@@ -531,7 +620,24 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
 # chain and source are unchanged is reused, so a re-render after an edit only
 # renders the shots that changed.
 
-SHOT_CACHE_VERSION = "1"
+SHOT_CACHE_VERSION = "2"   # 2: the look moved into each shot
+
+
+def _progress(**fields) -> None:
+    """Report render progress to the file named by REELMAKER_PROGRESS, if set
+    (the Studio reads it to show time remaining). Written atomically."""
+    path = os.environ.get("REELMAKER_PROGRESS")
+    if not path:
+        return
+    import json, time
+    fields.setdefault("at", time.time())
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(fields, fh)
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def _cache_root(opts: RenderOptions) -> Path:
@@ -541,10 +647,18 @@ def _cache_root(opts: RenderOptions) -> Path:
     return Path(base) / "reelmaker" / "shots"
 
 
+def reel_damp(plan: EditPlan) -> float:
+    """How far glow effects back off for this reel: everything tonal scales with
+    how high-key the footage actually is."""
+    total = sum(s.duration for s in plan.segments) or 1.0
+    share = sum(s.duration * s.highlight_share for s in plan.segments) / total
+    return vfx.look_damping(share)
+
+
 def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: Path):
     """(cache file, ffmpeg args, graph text, cost estimate) for one shot."""
     seek = _seek(seg)
-    chain, label, length = _video_chain(i, seg, opts, plan.style, 0, {}, seek=seek)
+    chain, label, length = _video_chain(i, seg, opts, plan.style, 0, {"damp": reel_damp(plan)}, seek=seek)
     chain = chain[: chain.rfind(f"[{label}]")] + "[o]"
     src = _source_input(seg, opts)
     st = seg.src.stat()
@@ -573,6 +687,27 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
     cpus = os.cpu_count() or 4
     workers = opts.workers or max(2, min(8, cpus // 4))
     threads = max(2, cpus // workers)
+    import threading, time
+    lock = threading.Lock()
+    cost_total = sum(j[3] for j in todo) or 1.0
+    lengths = {j[0].stem: (plan.segments[k].lead_in + plan.segments[k].duration + plan.segments[k].tail_out)
+               for k, j in enumerate(jobs)}
+    state = {"done": len(jobs) - len(todo), "cost_done": 0.0, "started": time.time(),
+             "running": {}, "finished": [], "queued": {j[0].stem: [lengths[j[0].stem], j[3]] for j in todo},
+             "last": 0.0}
+    def report(force=False):
+        # each running shot reports how much of itself is written, so the Studio can
+        # estimate from real speed (a slow-motion shot otherwise looks stalled)
+        now = time.time()
+        if not force and now - state["last"] < 0.5:
+            return
+        state["last"] = now
+        _progress(stage="shots", shots_done=state["done"], shots_total=len(jobs),
+                  cost_done=state["cost_done"], cost_total=cost_total, workers=workers,
+                  running=[{"started": r[0], "written": r[1], "length": r[2], "cost": r[3]} for r in state["running"].values()],
+                  finished=state["finished"][-40:], queued=list(state["queued"].values()),
+                  stage_started=state["started"], reel_seconds=plan.duration)
+    report(force=True)
 
     def one(job):
         out, src, chain, _ = job
@@ -581,19 +716,46 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
                                          encoding="utf-8") as fh:
             fh.write(chain)
             gfile = Path(fh.name)
-        args = [FFMPEG, "-hide_banner", "-v", "error", "-nostats", "-y", *src,
+        args = [FFMPEG, "-hide_banner", "-v", "error", "-nostats", "-y", "-progress", "pipe:1", *src,
                 "-filter_complex_script", gfile.name, "-map", "[o]",
                 "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-threads", str(threads), str(tmp)]
-        p = subprocess.run(args, cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        key = out.stem
+        with lock:
+            state["queued"].pop(key, None)
+            state["running"][key] = [time.time(), 0.0, lengths[key], job[3]]
+        p = subprocess.Popen(args, cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        err: list[bytes] = []
+        th = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)
+        th.start()
+        for line in p.stdout:
+            if line.startswith(b"out_time_us="):
+                try:
+                    sec = int(line.split(b"=", 1)[1]) / 1e6
+                except ValueError:
+                    continue
+                with lock:
+                    state["running"][key][1] = sec
+                    report()
+        p.wait()
+        th.join()
+        p.stderr = b"".join(err)
+        with lock:
+            r = state["running"].pop(key, None)
+            if r and p.returncode == 0:
+                state["finished"].append([round(time.time() - r[0], 2), r[2], r[3]])
         try:
             gfile.unlink()
         except OSError:
             pass
         if p.returncode != 0:
             tmp.unlink(missing_ok=True)
-            tail = p.stderr.decode("utf-8", "replace").strip().splitlines()[-12:]
+            tail = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-12:]
             raise RuntimeError(f"rendering shot {out.stem} failed:\n" + "\n".join(tail))
         os.replace(tmp, out)
+        with lock:
+            state["done"] += 1
+            state["cost_done"] += job[3]
+            report(force=True)
 
     if todo:
         with cf.ThreadPoolExecutor(workers) as ex:
@@ -661,23 +823,71 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
                  "-ar", "48000", "-ac", "2"]
     else:
         args += ["-an"]
+    # Instagram's published Reels spec: H.264 or HEVC, 4:2:0, closed GOP, moov atom
+    # at the front, VBR at most 25 Mbps. The level follows the frame size and rate.
+    pixels_per_s = opts.out_w * opts.out_h * opts.fps
+    if opts.codec == "hevc":
+        args += ["-c:v", "libx265", "-preset", opts.preset, "-tag:v", "hvc1", "-pix_fmt", "yuv420p"]
+        x265 = ["colorprim=bt709", "transfer=bt709", "colormatrix=bt709", "no-open-gop=1",
+                f"keyint={opts.fps * 2}", f"min-keyint={opts.fps}"]
+        if opts.video_mbps:
+            x265 += [f"vbv-maxrate={int(opts.video_mbps * 1150)}", f"vbv-bufsize={int(opts.video_mbps * 1150)}"]
+            args += ["-b:v", f"{opts.video_mbps}M"]
+        else:
+            args += ["-crf", str(opts.crf)]
+        args += ["-x265-params", ":".join(x265)]
+    else:
+        level = "4.2" if pixels_per_s <= 1920 * 1080 * 60 else ("5.1" if pixels_per_s <= 4096 * 2304 * 30 else "5.2")
+        args += ["-c:v", "libx264", "-preset", opts.preset, "-profile:v", "high", "-level", level,
+                 "-pix_fmt", "yuv420p",
+                 # The -color_* flags alone do not reach the H.264 VUI with this build,
+                 # so x264 is told directly as well. Closed GOP for Instagram.
+                 "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:open-gop=0"]
+        if opts.video_mbps:
+            # peaks capped at 1.15x the target over any one second (a 2 s buffer let a
+            # 25 Mbps target reach 40.8 Mbps in its busiest second)
+            args += ["-b:v", f"{opts.video_mbps}M", "-maxrate", f"{opts.video_mbps * 1.15:.1f}M",
+                     "-bufsize", f"{opts.video_mbps * 1.15:.1f}M"]
+        else:
+            args += ["-crf", str(opts.crf)]
     args += [
-        "-c:v", "libx264", "-preset", opts.preset, "-crf", str(opts.crf),
-        "-profile:v", "high", "-level", "4.2", "-pix_fmt", "yuv420p",
         "-r", str(opts.fps), "-g", str(opts.fps * 2), "-keyint_min", str(opts.fps),
         "-movflags", "+faststart", "-t", f"{plan.duration:.4f}",
         # Tag the output properly; untagged files are guessed at by players.
-        # The -color_* flags alone do not reach the H.264 VUI with this build,
-        # so x264 is told directly as well.
         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-        "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709",
     ]
     if opts.threads:
         args += ["-threads", str(opts.threads)]
     args.append(str(out_path.resolve()))
 
-    proc = subprocess.run(args, cwd=str(workdir), stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, check=False)
+    if os.environ.get("REELMAKER_PROGRESS"):
+        # ffmpeg reports how much of the reel it has written; relay it.
+        import threading, time
+        t_join = time.time()
+        _progress(stage="join", out_seconds=0.0, reel_seconds=plan.duration, stage_started=t_join)
+        args[1:1] = ["-progress", "pipe:1"]
+        p = subprocess.Popen(args, cwd=str(workdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        err: list[bytes] = []
+        th = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)
+        th.start()
+        first = None                       # (time, seconds written) at the first output, so
+        for line in p.stdout:              # ffmpeg's start-up does not count as encoding speed
+            if line.startswith(b"out_time_us=") or line.startswith(b"out_time_ms="):
+                try:
+                    sec = int(line.split(b"=", 1)[1]) / 1e6
+                except ValueError:
+                    continue
+                if first is None and sec > 0:
+                    first = (time.time(), sec)
+                _progress(stage="join", out_seconds=sec, reel_seconds=plan.duration, stage_started=t_join,
+                          first_at=first[0] if first else None, first_seconds=first[1] if first else None)
+        p.wait()
+        th.join()
+        class _P: pass
+        proc = _P(); proc.returncode = p.returncode; proc.stderr = b"".join(err)
+    else:
+        proc = subprocess.run(args, cwd=str(workdir), stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, check=False)
     try:
         graph_file.unlink()
     except OSError:
@@ -697,3 +907,28 @@ def music_offset(music: Path, needed: float, grid) -> float:
             if 0.5 < t < total - needed:
                 return float(grid.snap(t))
     return 0.0
+
+
+def look_report(plan: EditPlan, style: Style, look: dict | None, args=None) -> dict:
+    """What the automatic grade and look do to each shot, for the Studio's Look console."""
+    opts = RenderOptions(look=look, motion_blur=not getattr(args, "no_motion_blur", False))
+    L = resolve_look(opts, style)
+    shots = []
+    for n, seg in enumerate(plan.segments, 1):
+        g = SCENE_GRADE.get(seg.scene) or {"sat": 1.0, "con": 1.0, "gamma": 1.0, "warm": 0.0}
+        speed = seg.speed if seg.ramp is None else max(v for _, v in motion.keyframes(seg.ramp, seg.duration))
+        auto_blur = max(2, min(5, int(round(speed * 2)))) if speed > 1.05 else 0
+        shots.append({
+            "n": n, "file": seg.src.name, "scene": seg.scene, "hdr": bool(seg.is_hdr),
+            "speed": round(float(seg.speed), 3), "ramp": seg.ramp is not None,
+            "contrast_lift": round(1.0 + (style.contrast - 1.0) * vfx.contrast_damping(seg.highlight_share), 3),
+            "highlight_curve": vfx.rolloff_amount(seg.highlight_share) > 0.01,
+            "grade": {"saturation": round(g["sat"], 3), "contrast": round(g["con"], 3),
+                      "gamma": round(g["gamma"], 3), "warmth": round(g["warm"], 3)},
+            "motion_blur_frames": auto_blur,
+        })
+    d = style_look(style)
+    return {"style": style.name, "defaults": {k: round(v, 3) for k, v in d.items()},
+            "effective": {k: L[k] for k in ("enabled", "auto_grade", "motion_blur", *LOOK_KEYS)},
+            "shots": shots}
+
