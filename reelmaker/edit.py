@@ -38,6 +38,9 @@ class Segment:
     label: str = ""
     is_hook: bool = False
     score: float = 0.0
+    # manual framing from a shot list: zoom > 0 means "crop exactly here, this tight"
+    frame_zoom: float = 0.0
+    frame_y: float | None = None
     # composition
     horizon_y: float = 0.5
     horizon_conf: float = 0.0
@@ -218,21 +221,33 @@ def _assign_transitions(segments: list[Segment], style: Style, *, enabled: bool)
         seg, prev = segments[i], segments[i - 1]
         if seg.new_place:
             continue                      # location changes keep their whip
+        if seg.transition != "cut":
+            continue                      # an explicit choice (shot list) is never overwritten
         if i % style.xfade_every != 0:
             continue
         name = style.xfade_pool[picked % len(style.xfade_pool)]
-        half = min(style.xfade_dur, prev.duration * 0.6, seg.duration * 0.6) / 2
-        # Spare material either side, measured in timeline seconds.
-        tail_room = max(0.0, min(prev.shot_end, prev.src_duration) - prev.src_out) / max(prev.speed, 1e-6)
-        lead_room = max(0.0, seg.src_in - max(seg.shot_start, 0.0)) / max(seg.speed, 1e-6)
-        half = min(half, tail_room - prev.tail_out, lead_room - seg.lead_in)
-        if half < 0.08:
-            continue
-        seg.transition = name
-        seg.trans_dur = half * 2
-        prev.tail_out += half
-        seg.lead_in += half
-        picked += 1
+        if _blend(prev, seg, name, style.xfade_dur):
+            picked += 1
+
+
+def _blend(prev: Segment, seg: Segment, name: str, want: float) -> bool:
+    """Overlap two shots for a blended transition centred on their cut.
+
+    Each shot lends half the blend from its own spare source. The blend is
+    shortened to fit what is there, and refused if under 0.16 s would be left.
+    """
+    half = min(want, prev.duration * 0.6, seg.duration * 0.6) / 2
+    # Spare material either side, measured in timeline seconds.
+    tail_room = max(0.0, min(prev.shot_end, prev.src_duration) - prev.src_out) / max(prev.speed, 1e-6)
+    lead_room = max(0.0, seg.src_in - max(seg.shot_start, 0.0)) / max(seg.speed, 1e-6)
+    half = min(half, tail_room - prev.tail_out, lead_room - seg.lead_in)
+    if half < 0.08:
+        return False
+    seg.transition = name
+    seg.trans_dur = half * 2
+    prev.tail_out += half
+    seg.lead_in += half
+    return True
 
 
 def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style,
@@ -639,6 +654,8 @@ class ShotSpec:
     duration: float              # seconds on the timeline
     speed: float = 1.0
     x: float | None = None       # horizontal crop centre, 0..1 of the source
+    y: float | None = None       # vertical crop centre, 0..1 of the source
+    scale: float | None = None   # frame zoom: 1 = widest 9:16 window, 2 = half its width and height
     zoom: bool = True            # the style's slow push; off holds the frame still
     transition: str = "cut"      # into this shot
     ramp: object = None          # motion.Ramp
@@ -672,6 +689,10 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                     spec.speed = float(val)
                 elif key == "x":
                     spec.x = min(1.0, max(0.0, float(val)))
+                elif key == "y":
+                    spec.y = min(1.0, max(0.0, float(val)))
+                elif key == "scale":
+                    spec.scale = min(4.0, max(1.0, float(val)))
                 elif key == "zoom":
                     spec.zoom = val.lower() not in ("off", "0", "no", "false")
                 elif key == "ramp":
@@ -681,7 +702,7 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                     spec.transition = val
                 else:
                     raise SystemExit(f"{path}:{n}: unknown key {key!r} "
-                                     "(speed, x, zoom, trans, ramp)")
+                                     "(speed, x, y, scale, zoom, trans, ramp)")
             except ValueError:
                 raise SystemExit(f"{path}:{n}: bad value in {kv!r}")
         if spec.duration <= 0 or spec.speed <= 0 or spec.src_in < 0:
@@ -753,10 +774,23 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
         # The duration asked for is the duration played, not src span / speed
         # rounded through a float trip.
         segments[-1].duration = spec.duration
+        if spec.scale is not None or spec.y is not None:
+            segments[-1].frame_zoom = spec.scale or 1.0
+            segments[-1].frame_y = spec.y
         if spec.ramp is not None:
             from dataclasses import replace as _copy
             segments[-1].ramp = _copy(spec.ramp)
 
+    # Blends asked for by name in the list. They are honoured even when automatic
+    # transitions are off; one that has no spare source either side becomes a cut.
+    from . import vfx
+    for i in range(1, len(segments)):
+        seg = segments[i]
+        if vfx.is_xfade(seg.transition) and seg.trans_dur <= 0.01:
+            name = seg.transition
+            seg.transition = "cut"
+            if not _blend(segments[i - 1], seg, name, style.xfade_dur or 0.25):
+                print(f"  shot {i + 1}: no spare footage either side for trans={name}; using a cut")
     _assign_transitions(segments, style, enabled=xfade)
     t = 0.0
     for seg in segments:

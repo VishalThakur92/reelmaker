@@ -280,7 +280,8 @@ IMG_9285.heic   1.0    2.0             # photos get Ken Burns as usual
 ```
 
 `in` and `dur` are seconds (source and timeline). Options: `speed=`, `x=` (crop
-centre, 0-1 across the source), `zoom=on|off`, `ramp=smash|bounce|rush[@seconds]`
+centre, 0-1 across the source), `scale=` (frame zoom, 1-4: crop that much tighter) and `y=` (crop centre
+down the source; with either, the crop is placed exactly and not levelled), `zoom=on|off`, `ramp=smash|bounce|rush[@seconds]`
 (see [Motion](#motion); without `@` the hit is put on a beat), `trans=` (transition
 into the shot). A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
 no input file, or a shot that runs past the end of its clip, is an error.
@@ -301,6 +302,29 @@ the loud one. For renders that will be joined:
 | `--hook-dur S` | how long the opening text card stays up |
 
 Kept clip sound now ramps over 15 ms at every cut, so hard cuts do not click.
+
+## Studio: browser consoles and a master file
+
+`reelmaker.studio` serves a project's browser consoles and keeps every decision in
+one file:
+
+```
+python -m reelmaker.studio serve <project>/picker     # opens http://127.0.0.1:8765/
+python -m reelmaker.studio build <project>/picker/master.json [--dry-run]
+```
+
+Each console page loads `studio.js`, which adds a top bar linking all of them and a
+**Save to master** button (Ctrl+S). Save posts that console's section (`picks`,
+`music`, `transitions`, `shots`) to `/api/master`; the server merges it into
+`master.json` and keeps the previous version in `history/`. On load, a console
+takes its saved state from the master unless it has unsaved edits.
+
+`build` reads the master's `shots` section - file, in-point, duration, crop `x`,
+speed, push-in, transition and ramp per shot, plus the music start - writes a
+`--shots` file, hard-links the clips it names into `inputs/studio_<name>`, and runs
+the normal renderer. The server answers byte-range requests, so video and audio
+in the consoles seek exactly. The consoles themselves are project pages; the
+server and the build step are generic.
 
 ## Composition
 

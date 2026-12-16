@@ -114,6 +114,22 @@ class CropWindow:
     zoom: float          # composition zoom actually applied
 
 
+def manual_window(width: int, height: int, *, cx: float, cy: float, zoom: float) -> CropWindow:
+    """A 9:16 window placed by hand: centred on (cx, cy) as fractions of the frame,
+    `zoom` times tighter than the widest 9:16 window that fits, clamped inside the frame.
+    No levelling - a hand-placed frame is taken as meant."""
+    if width / height > TARGET_AR:
+        cw, ch = height * TARGET_AR, float(height)
+    else:
+        cw, ch = float(width), width / TARGET_AR
+    z = max(1.0, zoom)
+    cw_i = min(_even(cw / z), width - (width % 2))
+    ch_i = min(_even(ch / z), height - (height % 2))
+    x = float(np.clip(cx * width - cw_i / 2, 0, width - cw_i))
+    y = float(np.clip(cy * height - ch_i / 2, 0, height - ch_i))
+    return CropWindow(cw_i, ch_i, int(round(x)), int(round(y)), 0.0, z)
+
+
 def _even(x: float) -> int:
     return max(2, int(round(x / 2.0)) * 2)
 

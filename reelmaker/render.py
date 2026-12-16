@@ -80,6 +80,10 @@ def _look_scale(opts: RenderOptions) -> float:
 
 
 def _crop(seg: Segment, opts: RenderOptions) -> compose.CropWindow:
+    if seg.frame_zoom > 0:
+        return compose.manual_window(seg.width, seg.height, cx=seg.subject_x,
+                                     cy=0.5 if seg.frame_y is None else seg.frame_y,
+                                     zoom=seg.frame_zoom)
     return compose.crop_window(
         seg.width, seg.height,
         subject_x=seg.subject_x, subject_y=seg.subject_y,
