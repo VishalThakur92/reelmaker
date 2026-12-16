@@ -218,20 +218,28 @@ def look_auto(root: Path) -> tuple[int, dict]:
 # What the Render and Export buttons can make. Instagram's published Reels spec
 # (Graph API): H.264/HEVC, 4:2:0, closed GOP, 23-60 fps, width <= 1920, VBR
 # <= 25 Mbps; its creators blog recommends 2K and 60 fps for the best playback.
-IG_BEST = ["--size", "1440x2560", "--fps", "60", "--bitrate", "20", "--preset", "slow", "--audio-bitrate", "192k"]
+IG_BEST = ["--size", "1440x2560", "--fps", "60", "--bitrate", "23", "--maxrate", "25", "--two-pass",
+           "--preset", "slow", "--audio-bitrate", "192k"]
+# Measured against a near-lossless 2K60 reference (VMAF avg / worst 1% of frames):
+#   1-pass 20 Mbps 94.1 / 65.9; 2-pass 20 Mbps 94.7 / 84.2; 2-pass 25 Mbps 96.2 / 85.2;
+#   HEVC 2-pass 20 Mbps 96.8 / 89.9 (but ~7x slower to encode).
+#   Shipped presets via the Studio: H.264 95.5 / 85.1, HEVC 97.1 / 90.2 (416 s).
 PROFILES = {
     "preview": dict(kind="render", label="Quick preview", args=["--preview"], out="{name}_preview.mp4"),
     "best": dict(kind="render", label="Best quality (Instagram 2K, 60 fps)", args=IG_BEST, out="{name}.mp4"),
-    "instagram_best": dict(kind="export", label="Instagram best: 1440x2560, 60 fps, up to 25 Mbps",
+    "instagram_best": dict(kind="export", label="Instagram best: 1440x2560, 60 fps, H.264 2-pass, 23 Mbps (VBV 25)",
                            args=IG_BEST, out="exports/{name}_instagram_2k60.mp4"),
-    "instagram_standard": dict(kind="export", label="Instagram standard: 1080x1920, 30 fps, 16 Mbps",
-                               args=["--fps", "30", "--bitrate", "16", "--preset", "slow", "--audio-bitrate", "192k"],
+    "instagram_best_hevc": dict(kind="export", label="Instagram best (HEVC): 1440x2560, 60 fps, HEVC 2-pass, 23 Mbps (VBV 25)",
+                                args=IG_BEST + ["--codec", "hevc"], out="exports/{name}_instagram_2k60_hevc.mp4"),
+    "instagram_standard": dict(kind="export", label="Instagram standard: 1080x1920, 30 fps, 2-pass, 14 Mbps (VBV 16)",
+                               args=["--fps", "30", "--bitrate", "14", "--maxrate", "16", "--two-pass",
+                                     "--preset", "slow", "--audio-bitrate", "192k"],
                                out="exports/{name}_instagram_1080p30.mp4"),
-    "master_4k": dict(kind="export", label="4K master: 2160x3840, 60 fps, 60 Mbps",
-                      args=["--size", "2160x3840", "--fps", "60", "--bitrate", "60", "--preset", "medium",
+    "master_4k": dict(kind="export", label="4K master: 2160x3840, 60 fps, 2-pass, 60 Mbps",
+                      args=["--size", "2160x3840", "--fps", "60", "--bitrate", "60", "--two-pass", "--preset", "medium",
                             "--audio-bitrate", "320k"], out="exports/{name}_4k60_master.mp4"),
-    "phone": dict(kind="export", label="Phone copy: 1080x1920, 30 fps, 8 Mbps",
-                  args=["--fps", "30", "--bitrate", "8", "--preset", "medium", "--audio-bitrate", "160k"],
+    "phone": dict(kind="export", label="Phone copy: 1080x1920, 30 fps, 2-pass, 8 Mbps",
+                  args=["--fps", "30", "--bitrate", "8", "--two-pass", "--preset", "medium", "--audio-bitrate", "160k"],
                   out="exports/{name}_phone.mp4"),
 }
 
@@ -248,7 +256,7 @@ def custom_profile(c: dict) -> dict:
     codec = "hevc" if c.get("codec") == "hevc" else "h264"
     audio = f"{int(c.get('audio_kbps', 192))}k"
     return dict(kind="export", label=f"Custom: {w}x{h}, {fps} fps, {mbps:g} Mbps, {codec.upper()}",
-                args=["--size", f"{w}x{h}", "--fps", str(fps), "--bitrate", f"{mbps:g}", "--codec", codec,
+                args=["--size", f"{w}x{h}", "--fps", str(fps), "--bitrate", f"{mbps:g}", "--two-pass", "--codec", codec,
                       "--preset", "slow", "--audio-bitrate", audio],
                 out=f"exports/{{name}}_custom_{w}x{h}_{fps}fps_{codec}.mp4")
 

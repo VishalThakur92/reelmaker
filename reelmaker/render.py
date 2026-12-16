@@ -76,6 +76,9 @@ class RenderOptions:
     look: dict | None = None      # Studio look overrides; see resolve_look
     # encoding: a target bitrate (Mbps, VBR) instead of constant quality, and the codec
     video_mbps: float | None = None
+    max_mbps: float | None = None # peak cap over any one second; default 1.15x the target
+    two_pass: bool = False        # two-pass VBR: measured on the reel, the worst frames went
+                                  # from VMAF 52 to 76 at the same 20 Mbps (x264, 2K60)
     codec: str = "h264"           # h264 | hevc
     parallel: bool = True
     workers: int = 0
@@ -831,7 +834,8 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
         x265 = ["colorprim=bt709", "transfer=bt709", "colormatrix=bt709", "no-open-gop=1",
                 f"keyint={opts.fps * 2}", f"min-keyint={opts.fps}"]
         if opts.video_mbps:
-            x265 += [f"vbv-maxrate={int(opts.video_mbps * 1150)}", f"vbv-bufsize={int(opts.video_mbps * 1150)}"]
+            peak = opts.max_mbps or opts.video_mbps * 1.15
+            x265 += [f"vbv-maxrate={int(peak * 1000)}", f"vbv-bufsize={int(peak * 1000)}"]
             args += ["-b:v", f"{opts.video_mbps}M"]
         else:
             args += ["-crf", str(opts.crf)]
@@ -844,10 +848,11 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
                  # so x264 is told directly as well. Closed GOP for Instagram.
                  "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:open-gop=0"]
         if opts.video_mbps:
-            # peaks capped at 1.15x the target over any one second (a 2 s buffer let a
-            # 25 Mbps target reach 40.8 Mbps in its busiest second)
-            args += ["-b:v", f"{opts.video_mbps}M", "-maxrate", f"{opts.video_mbps * 1.15:.1f}M",
-                     "-bufsize", f"{opts.video_mbps * 1.15:.1f}M"]
+            # VBV with maxrate = bufsize = peak (default 1.15x the target). This bounds any
+            # one second to bufsize + maxrate, not to maxrate: measured busiest seconds on
+            # the Chandertal reel were 25.1 Mbps (1-pass, 20 target) and 34.1 (2-pass, 23/25).
+            peak = opts.max_mbps or opts.video_mbps * 1.15
+            args += ["-b:v", f"{opts.video_mbps}M", "-maxrate", f"{peak:.1f}M", "-bufsize", f"{peak:.1f}M"]
         else:
             args += ["-crf", str(opts.crf)]
     args += [
@@ -860,13 +865,16 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
         args += ["-threads", str(opts.threads)]
     args.append(str(out_path.resolve()))
 
-    if os.environ.get("REELMAKER_PROGRESS"):
-        # ffmpeg reports how much of the reel it has written; relay it.
-        import threading, time
-        t_join = time.time()
-        _progress(stage="join", out_seconds=0.0, reel_seconds=plan.duration, stage_started=t_join)
-        args[1:1] = ["-progress", "pipe:1"]
-        p = subprocess.Popen(args, cwd=str(workdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    import threading, time
+    track = bool(os.environ.get("REELMAKER_PROGRESS"))
+    t_join = time.time()
+
+    def run_pass(cmd: list[str], part: float, of: float):
+        """Run ffmpeg; with progress on, report this pass as the `part`-th of `of` passes."""
+        if not track:
+            return subprocess.run(cmd, cwd=str(workdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        cmd = [cmd[0], "-progress", "pipe:1"] + cmd[1:]
+        p = subprocess.Popen(cmd, cwd=str(workdir), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         err: list[bytes] = []
         th = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)
         th.start()
@@ -877,17 +885,33 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
                     sec = int(line.split(b"=", 1)[1]) / 1e6
                 except ValueError:
                     continue
+                done = (part + sec / max(0.01, plan.duration)) / of * plan.duration
                 if first is None and sec > 0:
-                    first = (time.time(), sec)
-                _progress(stage="join", out_seconds=sec, reel_seconds=plan.duration, stage_started=t_join,
+                    first = (time.time(), done)
+                _progress(stage="join", out_seconds=done, reel_seconds=plan.duration, stage_started=t_join,
                           first_at=first[0] if first else None, first_seconds=first[1] if first else None)
         p.wait()
         th.join()
         class _P: pass
-        proc = _P(); proc.returncode = p.returncode; proc.stderr = b"".join(err)
+        r = _P(); r.returncode = p.returncode; r.stderr = b"".join(err)
+        return r
+
+    if track:
+        _progress(stage="join", out_seconds=0.0, reel_seconds=plan.duration, stage_started=t_join)
+    if opts.two_pass and opts.video_mbps:
+        log = Path(workdir) / f"_2pass_{os.getpid()}"
+        first = args[:-1] + ["-pass", "1", "-passlogfile", str(log), "-f", "null", "-"]
+        proc = run_pass(first, 0, 2)
+        if proc.returncode == 0:
+            proc = run_pass(args[:-1] + ["-pass", "2", "-passlogfile", str(log), args[-1]], 1, 2)
+        # x264 writes <passlogfile>-0.log*; ffmpeg's libx265 writes x265_2pass.log* in the work folder
+        for f in list(Path(workdir).glob(log.name + "*")) + list(Path(workdir).glob("x265_2pass.log*")):
+            try:
+                f.unlink()
+            except OSError:
+                pass
     else:
-        proc = subprocess.run(args, cwd=str(workdir), stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, check=False)
+        proc = run_pass(args, 0, 1)
     try:
         graph_file.unlink()
     except OSError:

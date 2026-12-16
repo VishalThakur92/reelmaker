@@ -162,6 +162,8 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--size", default=None, help="output size WIDTHxHEIGHT, e.g. 1440x2560 (default 1080x1920)")
     g.add_argument("--bitrate", type=float, default=None,
                    help="target video bitrate in Mbps (VBR, peaks capped at 1.25x) instead of --crf")
+    g.add_argument("--maxrate", type=float, default=None, help="peak bitrate cap in Mbps (default 1.15x --bitrate)")
+    g.add_argument("--two-pass", action="store_true", help="two-pass encode with --bitrate (better worst frames)")
     g.add_argument("--codec", choices=["h264", "hevc"], default="h264")
     g.add_argument("--audio-bitrate", default=None, help="AAC bitrate, e.g. 192k")
     g.add_argument("--seed", type=int, default=0)
@@ -543,6 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             punches=punches,
             look=_parse_look(args.look),
             video_mbps=args.bitrate if not args.preview else None,
+            max_mbps=args.maxrate, two_pass=args.two_pass and not args.preview,
             codec=args.codec,
             parallel=not args.no_parallel, workers=max(0, args.workers),
             cache_dir=Path(args.shot_cache) if args.shot_cache else None,
