@@ -8,7 +8,7 @@ import shutil
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import compose, vfx
+from . import compose, motion, vfx
 from .edit import EditPlan, Segment
 from .ffutil import FFMPEG, is_image, probe, probe_audio_duration, run
 from .styles import Style
@@ -67,6 +67,7 @@ class RenderOptions:
     leak_texture: Path | None = None
     sky: Path | None = None
     sky_masks: dict = field(default_factory=dict)   # segment index -> mask png
+    punches: object = None        # motion.Punches: beat-reactive zooms and flashes
 
 
 def _even(x: float) -> int:
@@ -135,6 +136,15 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     if seg.shake > 0:
         zf, zt = max(zf, 1.03), max(zt, 1.03)
     zoom_expr = f"{zf:.4f}+({zt - zf:.4f})*min(on/{nframes - 1},1)"
+    if opts.punches is not None and opts.punches.zooms:
+        # Punch-ins ride on the shot's own supersampled zoom, so they stay sharp.
+        # 'on' counts this shot's output frames; place them on the reel's clock.
+        t0 = seg.timeline_start - seg.lead_in
+        pulse = motion.pulse_sum(f"({t0:.4f}+on/{opts.fps})", opts.punches.zooms,
+                                 tau=motion.PULSE_TAU, length=motion.PULSE_LEN,
+                                 window=(t0, t0 + length))
+        if pulse:
+            zoom_expr = f"({zoom_expr})*(1+{pulse})"
 
     shake_px = seg.shake * opts.supersample * _look_scale(opts)
     sx = f"+{shake_px:.2f}*sin(on*1.9)" if shake_px else ""
@@ -149,6 +159,14 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     parts: list[str] = []
     if seg.is_still:
         pass
+    elif seg.ramp is not None:
+        kf = motion.keyframes(seg.ramp, seg.duration)
+        lead = min(seg.lead_in, seg.src_in / kf[0][1])
+        src_a = seg.src_in - lead * kf[0][1]
+        src_b = min(seg.src_duration or 1e9, seg.src_out + seg.tail_out * kf[-1][1])
+        parts.append(f"trim=start={src_a:.4f}:end={src_b:.4f}")
+        parts.append("setpts='" + motion.setpts_expr(kf, seg.duration, fps=opts.fps,
+                                                     lead_in=lead) + "'")
     else:
         src_a = max(0.0, seg.src_in - seg.lead_in * seg.speed)
         src_b = min(seg.src_duration or 1e9, seg.src_out + seg.tail_out * seg.speed)
@@ -165,8 +183,15 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
         parts += vfx.tonemap_filters(opts.tonemap)
 
     # Retime after cropping: optical flow on a smaller frame is far cheaper.
-    parts += vfx.retime(seg.speed if not seg.is_still else 1.0, opts.fps,
-                        smooth=opts.smooth_slowmo, motion_blur=opts.motion_blur)
+    if seg.ramp is not None:
+        # Interpolate if any part is slow; frame blending would smear the slow
+        # half, so the fast half goes without it.
+        slowest = min(v for _, v in motion.keyframes(seg.ramp, seg.duration))
+        parts += vfx.retime(slowest, opts.fps, smooth=opts.smooth_slowmo,
+                            motion_blur=False)
+    else:
+        parts += vfx.retime(seg.speed if not seg.is_still else 1.0, opts.fps,
+                            smooth=opts.smooth_slowmo, motion_blur=opts.motion_blur)
 
     parts.append(f"scale={ss_w}:{ss_h}:flags={opts.scale_flags}")
     parts.append("setsar=1")
@@ -328,7 +353,12 @@ def build_graph(plan: EditPlan, opts: RenderOptions) -> tuple[list[str], str, bo
     total = sum(s.duration for s in segs) or 1.0
     share = sum(s.duration * s.highlight_share for s in segs) / total
     damp = vfx.look_damping(share)
-    post: list[str] = list(_grade(plan.style))
+    post: list[str] = []
+    if opts.punches is not None and opts.punches.flashes:
+        flash = motion.pulse_sum("t", opts.punches.flashes, tau=motion.FLASH_TAU,
+                                 length=motion.FLASH_LEN)
+        post.append(f"eq=brightness='{flash}':eval=frame")
+    post += _grade(plan.style)
     look = max(0.0, opts.film_look)
     px = _look_scale(opts)
     post += vfx.halation(plan.style.halation * look * damp, scale=px)

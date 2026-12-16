@@ -55,6 +55,33 @@ Kept here so they are not attempted again.
 
 Distinguishing a fast pan from a cut remains unsolved here.
 
+- **Drop detection from onset strength alone.** Comparing the onset envelope in the
+  bar after a downbeat with the bar before flagged 19 "drops" in 'I Remember' (the
+  bar after every one-bar gap in a breakdown). Adding the four bars before cut it to
+  two, but on the nature track it flagged 16 s and 24 s, where the track gets
+  *quieter*, and missed the real +6 dB lift at 32 s. A loudness rise is now
+  required as well; that finds exactly the real drop on both tracks.
+
+## Speed ramps and punch-ins
+
+How they were checked before shipping, per the rule in CLAUDE.md:
+
+| Check | Result |
+|---|---|
+| Ramp timing, synthetic control (each frame shows its own frame number), smash/bounce/rush | Every output frame within 1 source frame of the planned curve (mean 0.3-0.5); measured speeds 2.11x fast / 0.44x slow against 2.2x / 0.4x planned; length exact (6.500 s) |
+| Punch timing, synthetic grid control | All 11 pulses peak on the first frame at or after their beat, back to rest within 0.3 s; the drop pulse is 2.5x a downbeat's |
+| Drop flash | +21 luma levels on the drop frame, decayed in 0.2 s; clipped pixels 0.03% worst frame against 0.02% without |
+| Real reel ('I Remember' reveal, 22.4 s) | In-shot motion on downbeats against elsewhere: 1.23x without, 1.51x with. Sharpness median unchanged (1425 vs 1430). Length and every cut unchanged |
+| Planner regressions | `hype` and `cinematic` with ramps next to blended transitions render at the same length as without |
+
+Known limits:
+- Motion scores are normalised within each clip, so automatic ramps cannot tell a
+  still lake from a moving rider across clips. A still clip's busiest moment can
+  still be chosen; set `ramp=` by hand when it matters.
+- Optical-flow interpolation for the slow half is slow on 4K sources: the 22 s reel
+  took 6.5 min against 75 s without ramps. `--no-smooth-slowmo` skips it (judders).
+- With a clip's own sound kept, a ramped shot's audio plays at the average speed.
+
 ## A note on the overbright report
 
 A user reported the output looked overbright with unreadable detail. The first

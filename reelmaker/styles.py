@@ -37,6 +37,9 @@ class Style:
     bloom: float = 0.0
     grain: float = 0.0
     fringe: float = 0.0
+    # motion: automatic speed ramps per reel, and beat punch-ins (off|light|on|heavy)
+    ramps: int = 0
+    punch: str = "off"
     extras: dict = field(default_factory=dict)
 
 
@@ -54,6 +57,7 @@ STYLES: dict[str, Style] = {
         xfade_pool=["zoomin", "pixelize", "hblur"], xfade_dur=0.18, xfade_every=4,
         halation=0.28, grain=0.12, fringe=0.10,
         caption_style="pop", hold_first=0.35, default_duration=22.0,
+        ramps=1, punch="on",
     ),
     "hype": Style(
         name="hype",
@@ -69,6 +73,7 @@ STYLES: dict[str, Style] = {
         xfade_dur=0.12, xfade_every=3,
         halation=0.38, grain=0.26, fringe=0.26,
         caption_style="pop", hold_first=0.2, default_duration=18.0,
+        ramps=3, punch="heavy",
         whip_pan=True,
     ),
     "cinematic": Style(

@@ -193,6 +193,26 @@ hard cut rather than drifting off the beat.
   **0 duplicate frames in 431**. It is slow to render; `--no-smooth-slowmo` to skip it.
 - **Motion blur** on sped-up shots (`tmix`), so a 1.5× shot blurs like it really moved
   that fast. `--no-motion-blur` to disable.
+- **Speed ramps** — speed changes *within* a shot: fast into a beat, slow motion from
+  the hit. The shot keeps its exact length and cut points; only how much source it
+  uses changes. Three shapes: `smash` (fast, then slow from the hit), `bounce` (fast,
+  slow on the hit, fast out of it) and `rush` (real time, then accelerate into the
+  cut). `--ramps N` places N automatically: shots of 1.4 s or more, with movement,
+  hit on the strongest beat inside them, a drop first. `hype` uses 3 and `punchy` 1;
+  the others none. In a shot list, `ramp=bounce@0.9` puts one exactly. Measured on a
+  control whose every frame shows its own frame number: every output frame within
+  one source frame of the planned curve, and the reel's length unchanged.
+- **Beat punch-ins** — a zoom pulse that lands on the beat and eases out in about
+  0.3 s: small on downbeats, large with a brief flash on a drop. `--punch
+  off|light|on|heavy` (`hype` heavy, `punchy` on, the others off). They ride on each
+  shot's supersampled zoom, so they stay sharp. Measured on a grid control: every
+  pulse peaks on the first frame at or after its beat, back to rest within 0.3 s.
+
+Drops are found as a loudness rise of at least 4 dB over the bar before and 3 dB over
+the four bars before, with a harder attack. Both are needed: a breakdown breathes
+with one-bar gaps, and the bar after each gap passes the first test alone. On two
+tracks with known structure it found exactly the real drop on each, and none of the
+breakdown gaps or quiet onset blips.
 
 ### Film look
 
@@ -260,8 +280,9 @@ IMG_9285.heic   1.0    2.0             # photos get Ken Burns as usual
 ```
 
 `in` and `dur` are seconds (source and timeline). Options: `speed=`, `x=` (crop
-centre, 0-1 across the source), `zoom=on|off`, `trans=` (transition into the
-shot). Levelling, grade, captions and render are unchanged. A name that matches
+centre, 0-1 across the source), `zoom=on|off`, `ramp=smash|bounce|rush[@seconds]`
+(see [Motion](#motion); without `@` the hit is put on a beat), `trans=` (transition
+into the shot). A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
 no input file, or a shot that runs past the end of its clip, is an error.
 
 ### Two halves, one hard stop
@@ -318,6 +339,7 @@ pushes, dip transitions · **vlog** natural pacing, keeps your clip audio under 
 | `--transcribe` | auto-captions from speech (needs `pip install faster-whisper`) |
 | `--variants 3` | three genuinely different cuts of the same footage, for picking |
 | `--preview` | fast draft at 540x960 for auditioning looks; `--preview-height` to change |
+| `--ramps N`, `--punch LEVEL` | automatic speed ramps and beat punch-ins; override the style |
 | `--dry-run` | print the edit decision list without rendering |
 | `--no-stills`, `--no-faces`, `--no-level`, `--no-scene-grade` | turn features off |
 | `--fps`, `--crf`, `--preset` | encode controls |

@@ -54,6 +54,7 @@ class Segment:
     is_hdr: bool = False
     pan_from: float = 0.0    # Ken Burns drift, -1..1 of available headroom
     pan_to: float = 0.0
+    ramp: object = None      # motion.Ramp: speed changes within the shot
 
 
 @dataclass
@@ -72,6 +73,9 @@ class EditPlan:
         for i, s in enumerate(self.segments, 1):
             tag = " HOOK" if s.is_hook else ""
             sp = "" if abs(s.speed - 1.0) < 0.02 else f" {s.speed:.2f}x"
+            if s.ramp is not None:
+                hit = "" if s.ramp.hit is None else f"@{s.ramp.hit:.2f}"
+                sp = f" ramp:{s.ramp.preset}{hit} {s.ramp.fast:g}>{s.ramp.slow:g}x"
             kind = "photo" if s.is_still else "video"
             place = f" [{s.place}]" if s.place else ""
             mark = "*" if s.new_place else " "
@@ -620,7 +624,7 @@ def add_loop_tail(plan: EditPlan, dur: float = 0.8) -> None:
         timeline_start=plan.duration, duration=dur,
         lead_in=0.0, tail_out=0.0,
         transition="fade", trans_dur=dur,     # a crossfade; xfade's dissolve dithers
-        is_hook=False, new_place=False, shake=0.0,
+        is_hook=False, new_place=False, shake=0.0, ramp=None,
     )
     plan.segments.append(tail)
 
@@ -637,13 +641,15 @@ class ShotSpec:
     x: float | None = None       # horizontal crop centre, 0..1 of the source
     zoom: bool = True            # the style's slow push; off holds the frame still
     transition: str = "cut"      # into this shot
+    ramp: object = None          # motion.Ramp
     line: int = 0
 
 
 def parse_shots(path: Path) -> list[ShotSpec]:
     """Read a shot list: one shot per line, `file  in  duration  [key=value ...]`.
 
-    Keys: speed, x (crop centre 0..1), zoom (on/off), trans (transition into
+    Keys: speed, x (crop centre 0..1), zoom (on/off), ramp (smash|bounce|rush,
+    optionally @seconds into the shot for the hit), trans (transition into
     the shot). Blank lines and anything after # are ignored.
     """
     specs: list[ShotSpec] = []
@@ -668,11 +674,14 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                     spec.x = min(1.0, max(0.0, float(val)))
                 elif key == "zoom":
                     spec.zoom = val.lower() not in ("off", "0", "no", "false")
+                elif key == "ramp":
+                    from .motion import parse_ramp
+                    spec.ramp = parse_ramp(val)
                 elif key in ("trans", "transition"):
                     spec.transition = val
                 else:
                     raise SystemExit(f"{path}:{n}: unknown key {key!r} "
-                                     "(speed, x, zoom, trans)")
+                                     "(speed, x, zoom, trans, ramp)")
             except ValueError:
                 raise SystemExit(f"{path}:{n}: bad value in {kv!r}")
         if spec.duration <= 0 or spec.speed <= 0 or spec.src_in < 0:
@@ -708,7 +717,9 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
         clip = hits[0]
         need = spec.duration * spec.speed
         end = spec.src_in + need
-        if end > clip.info.duration + 0.05:
+        # A ramped shot's source span depends on where its hit lands, which needs
+        # the music offset; motion.resolve_ramps checks it once that is known.
+        if spec.ramp is None and end > clip.info.duration + 0.05:
             raise SystemExit(f"shot {idx + 1} (line {spec.line}): {spec.name} is "
                              f"{clip.info.duration:.2f}s long; {spec.src_in:.2f}+{need:.2f}s "
                              "runs past its end")
@@ -742,6 +753,9 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
         # The duration asked for is the duration played, not src span / speed
         # rounded through a float trip.
         segments[-1].duration = spec.duration
+        if spec.ramp is not None:
+            from dataclasses import replace as _copy
+            segments[-1].ramp = _copy(spec.ramp)
 
     _assign_transitions(segments, style, enabled=xfade)
     t = 0.0

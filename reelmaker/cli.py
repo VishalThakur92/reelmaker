@@ -15,6 +15,7 @@ from .edit import add_loop_tail, build_plan, build_shot_plan, parse_shots
 from .ffutil import (AUDIO_EXTS, IMAGE_EXTS, MEDIA_EXTS, VIDEO_EXTS, FFError,
                      check_tools, collect_media)
 from .render import RenderOptions, _crop, music_offset, render
+from . import motion
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -91,6 +92,13 @@ def _parser() -> argparse.ArgumentParser:
                    help="skip optical-flow interpolation on slow motion (much faster, judders)")
     g.add_argument("--no-motion-blur", action="store_true",
                    help="no frame blending on sped-up shots")
+    g.add_argument("--ramps", type=int, default=None,
+                   help="automatic speed ramps per reel: fast into a beat, slow motion "
+                        "from the hit (default: the style's; 0 = none). Shot lists can "
+                        "also ask per shot with ramp=smash|bounce|rush[@seconds]")
+    g.add_argument("--punch", choices=["off", "light", "on", "heavy"], default=None,
+                   help="zoom pulses on the beat, bigger with a flash on drops "
+                        "(default: the style's)")
     g.add_argument("--film-look", type=float, default=1.0,
                    help="scale the style's halation/bloom/grain/fringe (0 = off, default 1)")
     g.add_argument("--lut", help="colour LUT to apply (.cube)")
@@ -428,11 +436,29 @@ def main(argv: list[str] | None = None) -> int:
                 order=args.order, xfade=not args.no_transitions,
                 hook_at=args.hook_at,
             )
+        start = args.music_start
+        if start is None and music_path is not None:
+            start = music_offset(music_path, plan.duration, grid)
+        # Ramps need the music offset (their hits are beats) and must be fixed
+        # before the loop tail copies the opening shot.
+        n_ramps = style.ramps if args.ramps is None else max(0, args.ramps)
+        if shot_specs is not None and args.ramps is None:
+            n_ramps = 0          # a hand-written list only ramps where it says so
+        for w in motion.resolve_ramps(plan, grid, start or 0.0, auto=n_ramps,
+                                        analyses=analyses):
+            print(f"note: {w}", file=sys.stderr)
+        punch = style.punch if args.punch is None else args.punch
+        punches = motion.plan_punches(grid, start or 0.0, plan.duration, punch)
         if args.loop:
             add_loop_tail(plan)
         label = "" if args.variants == 1 else f" [variant {v + 1}/{args.variants}]"
         if args.dry_run or not args.quiet:
             print(f"\nedit plan{label}: {plan.summary()}")
+            if punches.zooms:
+                big = sum(1 for _, a in punches.zooms if a >= 0.06)
+                print(f"punch-ins ({punch}): {len(punches.zooms)} on the beat, "
+                      f"{big} large, {len(punches.flashes)} flash"
+                      + "".join(f" @{t:.2f}s" for t, _ in punches.flashes))
         if args.dry_run:
             continue
 
@@ -441,10 +467,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.preview:
             # Never overwrite a finished render with a draft.
             out_path = out_path.with_name(f"{out_path.stem}_preview{out_path.suffix}")
-        start = args.music_start
-        if start is None and music_path is not None:
-            start = music_offset(music_path, plan.duration, grid)
-
         # A draft trades sharpness and encode quality for speed, but keeps the
         # grade, LUT, transitions and timing intact - those are what you audition.
         if args.preview:
@@ -474,6 +496,7 @@ def main(argv: list[str] | None = None) -> int:
             lut=Path(args.lut) if args.lut else None,
             lut_strength=max(0.0, min(1.0, args.lut_strength)),
             light_leaks=max(0.0, min(1.0, args.light_leaks)),
+            punches=punches,
         )
 
         workdir = Path(tempfile.mkdtemp(prefix="reelmaker_"))

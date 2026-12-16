@@ -31,6 +31,16 @@ class BeatGrid:
     env_times: np.ndarray
     sections: np.ndarray     # timestamps where the track's energy changes character
     duration: float
+    power: np.ndarray | None = None   # mean signal power per envelope frame (linear)
+
+    def level_db(self, a: float, b: float) -> float | None:
+        """Loudness of the track between a and b seconds, in dB."""
+        if self.power is None or self.env_times.size == 0:
+            return None
+        m = (self.env_times >= a) & (self.env_times < b)
+        if not m.any():
+            return None
+        return float(10 * np.log10(np.mean(self.power[: self.env_times.size][m]) + 1e-12))
 
     @property
     def beat_period(self) -> float:
@@ -190,7 +200,10 @@ def analyze_music(path: str | Path, *, verbose: bool = False) -> BeatGrid:
         print(f"  music: {path.name} {duration:.1f}s, {bpm:.1f} BPM, "
               f"{beats.size} beats, {sections.size} section change(s)")
 
-    return BeatGrid(bpm, beats, downbeats, env, times, sections, duration)
+    n = min(env.size, pcm.size // HOP)
+    power = np.zeros(env.size)
+    power[:n] = np.mean(pcm[: n * HOP].astype(np.float64).reshape(n, HOP) ** 2, axis=1)
+    return BeatGrid(bpm, beats, downbeats, env, times, sections, duration, power)
 
 
 def cut_plan(grid: BeatGrid, total: float, *, beats_per_cut: list[int],
