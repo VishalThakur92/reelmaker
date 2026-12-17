@@ -283,7 +283,8 @@ IMG_9285.heic   1.0    2.0             # photos get Ken Burns as usual
 centre, 0-1 across the source), `scale=` (frame zoom, 1-4: crop that much tighter) and `y=` (crop centre
 down the source; with either, the crop is placed exactly and not levelled), `zoom=on|off`, `ramp=smash|bounce|rush[@seconds]`
 (see [Motion](#motion); without `@` the hit is put on a beat), `trans=` (transition
-into the shot). A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
+into the shot), `reverse=on` (the same footage played backwards, from the out-point
+down to the in-point; push-in and blends still run as planned; not with a ramp). A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
 no input file, or a shot that runs past the end of its clip, is an error.
 
 ### Two halves, one hard stop

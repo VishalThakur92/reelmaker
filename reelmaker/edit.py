@@ -67,6 +67,7 @@ class Segment:
     blur_mode: str = "default"       # default (follow the reel) | auto | light | off
     frame_x: float | None = None     # crop centre set by hand (shot list x=), for the plan summary
     trans_locked: bool = False       # transition named in a shot list: never replaced automatically
+    reverse: bool = False            # play the shot's footage backwards (shot list reverse=on)
 
 
 @dataclass
@@ -109,6 +110,8 @@ class EditPlan:
                 extra.append(f"grade:{s.grade_mode}{g}")
             if s.blur_mode != "default":
                 extra.append(f"blur:{s.blur_mode}")
+            if s.reverse:
+                extra.append("reversed")
             extra_txt = (" " + " ".join(extra)) if extra else ""
             lines.append(
                 f" {mark}{i:2d}. {s.timeline_start:6.2f}s +{s.duration:4.2f}s  "
@@ -272,6 +275,13 @@ def _blend(prev: Segment, seg: Segment, name: str, want: float) -> bool:
     in_speed = motion.keyframes(seg.ramp, seg.duration)[0][1] if seg.ramp is not None else seg.speed
     tail_room = max(0.0, min(prev.shot_end, prev.src_duration) - prev.src_out) / max(out_speed, 1e-6)
     lead_room = max(0.0, seg.src_in - max(seg.shot_start, 0.0)) / max(in_speed, 1e-6)
+    # A reversed shot plays its footage backwards: what follows its last frame
+    # is the source before its in-point, and what precedes its first frame is
+    # the source after its out-point.
+    if prev.reverse:
+        tail_room = max(0.0, prev.src_in - max(prev.shot_start, 0.0)) / max(out_speed, 1e-6)
+    if seg.reverse:
+        lead_room = max(0.0, min(seg.shot_end, seg.src_duration) - seg.src_out) / max(in_speed, 1e-6)
     # A photo is the same frame for as long as it is needed: it can lend any amount.
     if prev.is_still:
         tail_room = float("inf")
@@ -828,6 +838,7 @@ class ShotSpec:
     grade: str = "auto"          # grade=auto|off|custom
     gcustom: dict = field(default_factory=dict)   # gsat= gcon= gwarm= gbri=
     blur: str = "default"        # blur=auto|light|off
+    reverse: bool = False        # reverse=on: the footage plays backwards
     line: int = 0
 
 
@@ -946,6 +957,8 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                     spec.scale = clamped("scale", num(val), 1.0, 4.0)
                 elif key == "zoom":
                     spec.zoom = onoff("zoom", val)
+                elif key == "reverse":
+                    spec.reverse = onoff("reverse", val)
                 elif key == "ramp":
                     from .motion import parse_ramp
                     spec.ramp = parse_ramp(val)
@@ -956,7 +969,7 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                     spec.trans_set = True
                 else:
                     raise SystemExit(f"{path}:{n}: unknown key {key!r} "
-                                     "(speed, x, y, scale, zoom, trans, ramp, fx, grade, gsat, gcon, gwarm, gbri, blur)")
+                                     "(speed, x, y, scale, zoom, trans, ramp, fx, grade, gsat, gcon, gwarm, gbri, blur, reverse)")
             except ValueError:
                 raise SystemExit(f"{path}:{n}: bad value in {kv!r}")
         if spec.duration <= 0 or spec.speed <= 0 or spec.src_in < 0:
@@ -1057,6 +1070,10 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
         segments[-1].grade_mode = spec.grade
         segments[-1].grade_custom = dict(spec.gcustom) if spec.grade == "custom" else None
         segments[-1].blur_mode = spec.blur
+        segments[-1].reverse = spec.reverse and spec.ramp is None and not segments[-1].is_still
+        if spec.reverse and spec.ramp is not None:
+            print(f"  warning: shot {idx + 1}: reverse is not supported on a ramped shot; it plays forwards",
+                  file=sys.stderr)
         if spec.ramp is not None:
             from dataclasses import replace as _copy
             segments[-1].ramp = _copy(spec.ramp)

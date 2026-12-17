@@ -1152,6 +1152,8 @@ def shot_lines(shots: list[dict]) -> list[str]:
         if s.get("ramp"):
             r = s["ramp"]
             opts.append(f"ramp={r['preset']}" + (f"@{float(r['hit']):.3f}" if r.get("hit") is not None else ""))
+        if s.get("reverse") is True:
+            opts.append("reverse=on")
         fx = s.get("fx") or {}
         if fx.get("enabled") is False:
             opts.append("fx=off")

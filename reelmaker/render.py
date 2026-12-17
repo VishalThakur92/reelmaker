@@ -325,6 +325,11 @@ def _src_window(seg: Segment) -> tuple[float, float]:
         lead = min(seg.lead_in, seg.src_in / kf[0][1])
         return (seg.src_in - lead * kf[0][1],
                 min(seg.src_duration or 1e9, seg.src_out + seg.tail_out * kf[-1][1] + RETIME_PAD))
+    if seg.reverse:
+        # Played backwards: the overlap lent after the shot comes from before its
+        # in-point, the overlap before it from after its out-point.
+        return (max(0.0, seg.src_in - seg.tail_out * seg.speed),
+                min(seg.src_duration or 1e9, seg.src_out + seg.lead_in * seg.speed + RETIME_PAD))
     return (max(0.0, seg.src_in - seg.lead_in * seg.speed),
             min(seg.src_duration or 1e9, seg.src_out + seg.tail_out * seg.speed + RETIME_PAD))
 
@@ -360,12 +365,15 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     zf, zt = seg.zoom_from, seg.zoom_to
     if seg.shake > 0:
         zf, zt = max(zf, 1.03), max(zt, 1.03)
-    zoom_expr = f"{zf:.4f}+({zt - zf:.4f})*min(on/{nframes - 1},1)"
+    # A reversed shot is rendered forwards and its frames flipped at the end, so
+    # zoom, pan and punch-ins count frames from the end to come out as planned.
+    on = f"({nframes_out - 1}-on)" if seg.reverse else "on"
+    zoom_expr = f"{zf:.4f}+({zt - zf:.4f})*min({on}/{nframes - 1},1)"
     if opts.punches is not None and opts.punches.zooms:
         # Punch-ins ride on the shot's own supersampled zoom, so they stay sharp.
         # 'on' counts this shot's output frames; place them on the reel's clock.
         t0 = seg.timeline_start - seg.lead_in
-        pulse = motion.pulse_sum(f"({t0:.4f}+on/{opts.fps})", opts.punches.zooms,
+        pulse = motion.pulse_sum(f"({t0:.4f}+{on}/{opts.fps})", opts.punches.zooms,
                                  tau=motion.PULSE_TAU, length=motion.PULSE_LEN,
                                  window=(t0, t0 + length))
         if pulse:
@@ -375,7 +383,7 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     sx = f"+{shake_px:.2f}*sin(on*1.9)" if shake_px else ""
     sy = f"+{shake_px:.2f}*cos(on*2.7)" if shake_px else ""
     if abs(seg.pan_to - seg.pan_from) > 1e-3 or abs(seg.pan_from) > 1e-3:
-        pan = f"({seg.pan_from:.3f}+({seg.pan_to - seg.pan_from:.3f})*min(on/{nframes - 1},1))"
+        pan = f"({seg.pan_from:.3f}+({seg.pan_to - seg.pan_from:.3f})*min({on}/{nframes - 1},1))"
         x_expr = f"(iw/2-(iw/zoom/2))*(1+{pan}){sx}"
     else:
         x_expr = f"iw/2-(iw/zoom/2){sx}"
@@ -383,6 +391,7 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
 
     parts: list[str] = []
     short_head = 0.0          # lead-in the source could not supply (start of the clip)
+    short_tail = 0.0          # a reversed shot's overlap the source could not supply
     if seg.is_still:
         pass
     elif seg.ramp is not None:
@@ -393,6 +402,12 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
         parts.append(f"trim=start={src_a - seek:.4f}:end={src_b - seek:.4f}")
         parts.append("setpts='" + motion.setpts_expr(kf, seg.duration, fps=opts.fps,
                                                      lead_in=lead) + "'")
+    elif seg.reverse:
+        src_a, src_b = _src_window(seg)
+        # forwards, the stream starts at the reversed shot's tail end
+        short_tail = max(0.0, seg.tail_out - (seg.src_in - src_a) / max(seg.speed, 1e-6))
+        parts.append(f"trim=start={src_a - seek:.4f}:end={src_b - seek:.4f}")
+        parts.append(f"setpts=(PTS-STARTPTS)/{seg.speed:.6f}")
     else:
         src_a, src_b = _src_window(seg)
         short_head = max(0.0, seg.lead_in - (seg.src_in - src_a) / max(seg.speed, 1e-6))
@@ -426,7 +441,15 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     parts.append("setsar=1")
     parts.append(f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}'"
                  f":d=1:s={opts.out_w}x{opts.out_h}:fps={opts.fps}")
-    if short_head * opts.fps >= 0.5:
+    if seg.reverse and not seg.is_still and seg.ramp is None:
+        # Exactly the shot's frames forwards (held where the clip runs out at
+        # either end), then in reverse order. reverse buffers the shot, so it runs
+        # at output size, after zoompan.
+        if short_tail * opts.fps >= 0.5:
+            parts.append(f"tpad=start_mode=clone:start_duration={short_tail:.4f}")
+        parts += ["tpad=stop_mode=clone:stop_duration=2", f"trim=end_frame={nframes_out}",
+                  "reverse", "setpts=PTS-STARTPTS"]
+    elif short_head * opts.fps >= 0.5:
         # Hold the first frame for lead-in the source does not have, so the shot
         # still starts where the blend expects it.
         parts.append(f"tpad=start_mode=clone:start_duration={short_head:.4f}")
@@ -494,9 +517,13 @@ def _audio_chain(idx: int, seg: Segment, opts: RenderOptions,
     # length. Short segments made all later sound early: 21 ms per cut, 40 ms per
     # half-speed shot, 0.25 s after a clip whose audio track was short.
     end = seg.src_out + RETIME_PAD * min(1.0, max(seg.speed, 0.1))
+    rev: list[str] = []
+    if seg.reverse:
+        end = seg.src_out                 # backwards, the shot's sound starts at its out-point
+        rev = ["areverse"]
     chain = ",".join([
         f"[{idx}:a]atrim=start={seg.src_in - seek:.4f}:end={end - seek:.4f}",
-        "asetpts=N/SR/TB", *steps, "aresample=48000", "apad",
+        "asetpts=N/SR/TB", *rev, *steps, "aresample=48000", "apad",
         f"atrim=duration={seg.duration:.4f}", "asetpts=N/SR/TB",
         f"afade=t=in:d={edge:.4f}",
         f"afade=t=out:st={max(0.0, seg.duration - edge):.4f}:d={edge:.4f}",
