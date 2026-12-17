@@ -28,7 +28,7 @@ XFADE = {
     "slideup": "slideup", "slidedown": "slidedown",
     "smoothleft": "smoothleft", "smoothright": "smoothright",
     "smoothup": "smoothup", "smoothdown": "smoothdown",
-    "squeezeh": "squeezeh", "squeezev": "squeezev",
+    "squeezeh": "squeezeh", "squeezev": None,   # filled in below: ffmpeg's own crashes
     "hlslice": "hlslice", "hrslice": "hrslice", "vuslice": "vuslice",
     "vdslice": "vdslice", "hlwind": "hlwind", "hrwind": "hrwind",
     "vuwind": "vuwind", "vdwind": "vdwind",
@@ -41,6 +41,16 @@ XFADE = {
     "horzopen": "horzopen", "horzclose": "horzclose",
     "fadefast": "fadefast", "fadeslow": "fadeslow",
 }
+
+# ffmpeg 8.1's built-in xfade=transition=squeezev segfaults on every input
+# (squeezeh is fine). This is the same effect as an xfade custom expression:
+# the outgoing shot squeezes across its width into the middle while the
+# incoming one shows either side. P runs 1 -> 0 over the blend; at P the
+# outgoing picture is P x W wide, measured equal to squeezeh's height curve.
+_SQV_X = "floor((0.5+(X/W-0.5)/P)*(W-1)+0.5)"
+XFADE["squeezev"] = ("custom:expr='if(between(0.5+(X/W-0.5)/P,0,1),"
+                     f"if(eq(PLANE,0),a0({_SQV_X},Y),if(eq(PLANE,1),a1({_SQV_X},Y),"
+                     f"if(eq(PLANE,2),a2({_SQV_X},Y),a3({_SQV_X},Y)))),B)'")
 
 ALL_TRANSITIONS = sorted(HEAD_EFFECTS | set(XFADE))
 
