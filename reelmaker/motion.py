@@ -120,7 +120,17 @@ def setpts_expr(kf: list[tuple[float, float]], duration: float, *, fps: int,
         m = (knots_t[k + 1] - knots_t[k]) / w
         terms.append(f"{m:.6f}*clip({T}-{knots_x[k]:.6f},0,{w:.6f})")
     terms.append(f"max({T}-{knots_x[-1]:.6f},0)/{s1:.6f}")
-    return f"(({'+'.join(terms)})+{lead_in:.6f})/TB"
+    return f"({_balanced_sum(terms)}+{lead_in:.6f})/TB"
+
+
+def _balanced_sum(terms: list[str]) -> str:
+    """a+b+c+... nested as a balanced tree. ffmpeg's expression parser fails ("Cannot
+    allocate memory") on a flat sum of about 100 terms - one knot per frame meant any
+    ramp longer than ~1.5 s at 60 fps; nested, 600 terms parse (measured)."""
+    if len(terms) == 1:
+        return f"({terms[0]})"
+    mid = len(terms) // 2
+    return f"({_balanced_sum(terms[:mid])}+{_balanced_sum(terms[mid:])})"
 
 
 # ---- choosing hits and applying ramps ---------------------------------------
@@ -324,4 +334,4 @@ def pulse_sum(var: str, events: list[tuple[float, float]], *, tau: float,
         x = f"({var}-{t:.4f})"
         # max() keeps exp() finite before the event, where between() is 0 anyway
         terms.append(f"{amt:.4f}*between({x},0,{length})*exp(-max({x},0)/{tau})")
-    return "+".join(terms)
+    return _balanced_sum(terms) if terms else ""

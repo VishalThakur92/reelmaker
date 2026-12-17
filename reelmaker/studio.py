@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -32,30 +33,94 @@ MASTER = "master.json"
 SECTIONS = ("picks", "music", "transitions", "shots")
 
 
+# One lock for every read and write of master.json. The server handles requests on
+# threads: without it, parallel saves lost sections, shared one temp file (which once
+# left master.json unreadable, so no later save could succeed), and a save could fail
+# with "Access is denied" while another thread was reading the file (Windows).
+_master_lock = threading.RLock()
+
+
 def load_master(root: Path) -> dict:
     p = root / MASTER
-    if p.exists():
-        return json.loads(p.read_text(encoding="utf-8"))
+    with _master_lock:
+        if p.exists():
+            return json.loads(p.read_text(encoding="utf-8"))
     return {"version": 1}
+
+
+HISTORY_KEEP = 500        # newest copies kept in history/ (about 30 KB each)
+
+
+def _history_copy(root: Path, p: Path) -> Path:
+    """Keep the version being replaced. Names are unique and sort in save order, so
+    several saves within one second (a multi-section Save, or a save plus the automatic
+    reel fix) each keep theirs."""
+    hist = root / "history"
+    hist.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    dst = hist / f"master_{stamp}.json"
+    n = 1
+    while dst.exists():
+        n += 1
+        dst = hist / f"master_{stamp}_{n:03d}.json"
+    shutil.copy2(p, dst)
+    return dst
+
+
+def _prune_history(root: Path) -> None:
+    """Keep the newest HISTORY_KEEP copies, by name: names carry the save time and
+    sort in save order, while file times follow the copied master (copy2), which
+    may be old. Run only after a save has succeeded."""
+    names = sorted((root / "history").glob("master_*.json"), key=lambda f: f.name)
+    for f in names[:-HISTORY_KEEP]:
+        try:
+            f.unlink()
+        except OSError:
+            pass
+
+
+def _replace(src: Path, dst: Path) -> None:
+    """os.replace, retried briefly: on Windows another program (an editor, a sync
+    client, a virus scanner) holding master.json open makes it fail for a moment."""
+    for i in range(40):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == 39:
+                raise
+            time.sleep(0.05)
 
 
 def save_section(root: Path, section: str, payload: dict) -> dict:
     if section not in SECTIONS:
         raise ValueError(f"unknown section {section!r}")
-    master = load_master(root)
-    p = root / MASTER
-    if p.exists():
-        hist = root / "history"
-        hist.mkdir(exist_ok=True)
-        shutil.copy2(p, hist / f"master_{time.strftime('%Y%m%d_%H%M%S')}.json")
-    payload = dict(payload)
-    payload["saved"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    master[section] = payload
-    master["updated"] = payload["saved"]
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(master, indent=1, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, p)
-    return master
+    with _master_lock:
+        master = load_master(root)
+        p = root / MASTER
+        backup = _history_copy(root, p) if p.exists() else None
+        payload = dict(payload)
+        payload["saved"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        # A unique id per save. "saved" is to the second, so the automatic reel fix that
+        # follows a save in the same second looked unchanged to the consoles.
+        payload["rev"] = f"{time.time_ns():x}"
+        master[section] = payload
+        master["updated"] = payload["saved"]
+        fd, tmp = tempfile.mkstemp(prefix="master_", suffix=".tmp", dir=str(root))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps(master, indent=1, ensure_ascii=False))
+            _replace(Path(tmp), p)
+            _prune_history(root)
+        except BaseException:
+            for f in (tmp, backup):          # a failed save changes nothing, history included
+                try:
+                    if f:
+                        os.unlink(f)
+                except OSError:
+                    pass
+            raise
+        return master
 
 
 def picked_clips(root: Path) -> list[dict]:
@@ -125,6 +190,11 @@ def reconcile_reel(root: Path) -> list[str]:
     A shot whose clip has been un-picked gets a picked clip that the reel does not
     use yet - loved ones first, then the same kind of scene and orientation - with
     the shot's timing, transition and ramp kept. Returns what changed, in words."""
+    with _master_lock:                    # the check and the save must see the same master
+        return _reconcile_reel(root)
+
+
+def _reconcile_reel(root: Path) -> list[str]:
     m = load_master(root)
     sh = m.get("shots")
     cat_p = root / "clips.json"
@@ -164,7 +234,23 @@ def reconcile_reel(root: Path) -> list[str]:
         used.add(new["file"])
     if changes and any("now uses" in c for c in changes):
         body = {k: v for k, v in sh.items() if k not in ("saved",)}
-        body["state"] = {"shots_state": json.dumps({"shots": shots, "music": sh.get("music")})}
+        # Change only the shots in the consoles' saved reel; everything else in it (the
+        # reel-wide look above all) is kept. Rebuilding it from shots and music alone
+        # dropped the look, and the next Save from any console then erased it.
+        state = dict(sh.get("state") or {})
+        try:
+            reel = json.loads(state.get("shots_state") or "{}")
+            if not isinstance(reel, dict):
+                reel = {}
+        except ValueError:
+            reel = {}
+        reel["shots"] = shots
+        if "music" not in reel and sh.get("music") is not None:
+            reel["music"] = sh.get("music")
+        if "look" not in reel and sh.get("look"):
+            reel["look"] = sh.get("look")
+        state["shots_state"] = json.dumps(reel)
+        body["state"] = state
         save_section(root, "shots", body)
     return changes
 
@@ -690,7 +776,8 @@ class Handler(SimpleHTTPRequestHandler):
             sec = m.group(1)
             master = save_section(self.root, sec, payload)
             changes = reconcile_reel(self.root) if sec in ("picks", "shots") else []
-            return self._json(200, {"ok": True, "saved": master[sec]["saved"], "file": str(self.root / MASTER),
+            return self._json(200, {"ok": True, "saved": master[sec]["saved"], "rev": master[sec]["rev"],
+                                    "file": str(self.root / MASTER),
                                     "changes": changes, "render": self.renderer.info()})
         except Exception as e:                     # report, never crash the server
             return self._json(400, {"error": str(e)})
