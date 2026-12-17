@@ -242,9 +242,13 @@ def _blend(prev: Segment, seg: Segment, name: str, want: float) -> bool:
     shortened to fit what is there, and refused if under 0.16 s would be left.
     """
     half = min(want, prev.duration * 0.6, seg.duration * 0.6) / 2
-    # Spare material either side, measured in timeline seconds.
-    tail_room = max(0.0, min(prev.shot_end, prev.src_duration) - prev.src_out) / max(prev.speed, 1e-6)
-    lead_room = max(0.0, seg.src_in - max(seg.shot_start, 0.0)) / max(seg.speed, 1e-6)
+    # Spare material either side, measured in timeline seconds. A ramped shot
+    # lends its overlap at the speed at that edge of the ramp, not its average.
+    from . import motion
+    out_speed = motion.keyframes(prev.ramp, prev.duration)[-1][1] if prev.ramp is not None else prev.speed
+    in_speed = motion.keyframes(seg.ramp, seg.duration)[0][1] if seg.ramp is not None else seg.speed
+    tail_room = max(0.0, min(prev.shot_end, prev.src_duration) - prev.src_out) / max(out_speed, 1e-6)
+    lead_room = max(0.0, seg.src_in - max(seg.shot_start, 0.0)) / max(in_speed, 1e-6)
     half = min(half, tail_room - prev.tail_out, lead_room - seg.lead_in)
     if half < 0.08:
         return False

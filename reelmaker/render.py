@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import compose, motion, vfx
+import numpy as np
 from .edit import EditPlan, Segment
 from .ffutil import FFMPEG, is_image, probe, probe_audio_duration, run
 from .styles import Style
@@ -75,6 +76,8 @@ class RenderOptions:
     # shot that has not changed is reused on the next render. 0 workers = auto.
     look: dict | None = None      # Studio look overrides; see resolve_look
     # encoding: a target bitrate (Mbps, VBR) instead of constant quality, and the codec
+    music_available: float | None = None   # seconds of music from music_start to the track's end
+    ramp_audio: dict | None = None         # shot index -> kept sound resampled along its ramp
     video_mbps: float | None = None
     max_mbps: float | None = None # peak cap over any one second; default 1.15x the target
     two_pass: bool = False        # two-pass VBR: measured on the reel, the worst frames went
@@ -234,6 +237,41 @@ def _scene_filters(seg: Segment, opts: RenderOptions,
 
 
 SEEK_PAD = 1.0   # open each clip this far before the shot needs it
+# Source read past a shot's end. minterpolate stops at the last input frame's
+# timestamp and atempo drops its last ~1024 samples on flush, so a shot cut
+# exactly at src_out came out short (0.25x: 5 frames; every cut ~21 ms of
+# audio) and everything after it moved early. The extra is trimmed away.
+RETIME_PAD = 0.12
+
+
+def frame_spans(segs, fps: int) -> list[tuple[int, int]]:
+    """Each shot's first and end output frame on the reel, overlaps included.
+
+    Boundaries are rounded on the reel's own clock, not shot by shot, so frame
+    rounding never builds up across cuts (it drifted 2.5 frames by the 5th cut
+    of 0.47 s shots at 30 fps, and 0.4 s over a reel at 25 fps)."""
+    spans = []
+    t = 0.0
+    for s in segs:
+        a = int(round((t - s.lead_in) * fps))
+        b = int(round((t + s.duration + s.tail_out) * fps))
+        spans.append((a, max(b, a + 1)))
+        t += s.duration
+    return spans
+
+
+def frame_aligned(segs, fps: int) -> list:
+    """Copies of the shots whose overlaps (lead-in, tail-out) are whole frames on
+    the reel's clock, so where a shot reads its source agrees with where it sits
+    (a quarter-frame fade overlap put blended shots a frame early)."""
+    out = []
+    t = 0.0
+    for s, (a, b) in zip(segs, frame_spans(segs, fps)):
+        lead = max(0.0, t - a / fps) if s.lead_in > 0 else 0.0
+        tail = max(0.0, b / fps - (t + s.duration)) if s.tail_out > 0 else 0.0
+        out.append(replace(s, lead_in=lead, tail_out=tail))
+        t += s.duration
+    return out
 
 
 def _src_window(seg: Segment) -> tuple[float, float]:
@@ -243,9 +281,9 @@ def _src_window(seg: Segment) -> tuple[float, float]:
         kf = motion.keyframes(seg.ramp, seg.duration)
         lead = min(seg.lead_in, seg.src_in / kf[0][1])
         return (seg.src_in - lead * kf[0][1],
-                min(seg.src_duration or 1e9, seg.src_out + seg.tail_out * kf[-1][1]))
+                min(seg.src_duration or 1e9, seg.src_out + seg.tail_out * kf[-1][1] + RETIME_PAD))
     return (max(0.0, seg.src_in - seg.lead_in * seg.speed),
-            min(seg.src_duration or 1e9, seg.src_out + seg.tail_out * seg.speed))
+            min(seg.src_duration or 1e9, seg.src_out + seg.tail_out * seg.speed + RETIME_PAD))
 
 
 def _seek(seg: Segment) -> float:
@@ -258,17 +296,22 @@ def _seek(seg: Segment) -> float:
 
 
 def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
-                 input_idx: int, extra: dict, seek: float = 0.0) -> tuple[str, str, float]:
+                 input_idx: int, extra: dict, seek: float = 0.0,
+                 nframes_out: int | None = None) -> tuple[str, str, float]:
     """One shot's filter chain. Returns (chain, label, rendered length in seconds).
 
     The rendered length includes any overlap lent to neighbouring transitions,
-    so it can exceed the shot's own timeline duration.
+    so it can exceed the shot's own timeline duration. `nframes_out` is the
+    shot's exact frame count on the reel (see frame_spans); the chain always
+    delivers exactly that many frames.
     """
     win = _crop(seg, opts)
     ss_w = _even(opts.out_w * opts.supersample)
     ss_h = _even(opts.out_h * opts.supersample)
-    length = seg.lead_in + seg.duration + seg.tail_out
-    nframes = max(2, int(round(length * opts.fps)))
+    if nframes_out is None:
+        nframes_out = max(1, int(round((seg.lead_in + seg.duration + seg.tail_out) * opts.fps)))
+    length = nframes_out / opts.fps
+    nframes = max(2, nframes_out)
     label = f"v{idx}"
 
     zf, zt = seg.zoom_from, seg.zoom_to
@@ -296,17 +339,20 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     y_expr = f"ih/2-(ih/zoom/2){sy}"
 
     parts: list[str] = []
+    short_head = 0.0          # lead-in the source could not supply (start of the clip)
     if seg.is_still:
         pass
     elif seg.ramp is not None:
         kf = motion.keyframes(seg.ramp, seg.duration)
         lead = min(seg.lead_in, seg.src_in / kf[0][1])
+        short_head = seg.lead_in - lead
         src_a, src_b = _src_window(seg)
         parts.append(f"trim=start={src_a - seek:.4f}:end={src_b - seek:.4f}")
         parts.append("setpts='" + motion.setpts_expr(kf, seg.duration, fps=opts.fps,
                                                      lead_in=lead) + "'")
     else:
         src_a, src_b = _src_window(seg)
+        short_head = max(0.0, seg.lead_in - (seg.src_in - src_a) / max(seg.speed, 1e-6))
         parts.append(f"trim=start={src_a - seek:.4f}:end={src_b - seek:.4f}")
         parts.append(f"setpts=(PTS-STARTPTS)/{seg.speed:.6f}")
 
@@ -335,6 +381,10 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     parts.append("setsar=1")
     parts.append(f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}'"
                  f":d=1:s={opts.out_w}x{opts.out_h}:fps={opts.fps}")
+    if short_head * opts.fps >= 0.5:
+        # Hold the first frame for lead-in the source does not have, so the shot
+        # still starts where the blend expects it.
+        parts.append(f"tpad=start_mode=clone:start_duration={short_head:.4f}")
     parts += _scene_filters(seg, opts, style)
     parts += _look_filters(idx, seg, opts, style, resolve_look(opts, style), extra.get("damp", 1.0))
 
@@ -358,7 +408,10 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     if not vfx.is_xfade(seg.transition):
         post += vfx.head_filters(seg.transition, fps=opts.fps,
                                  scale=_look_scale(opts))
-    post.append(f"trim=duration={length:.4f}")
+    # Exactly the planned frames: hold the last frame if the source ran out
+    # (end of the clip, or a retime that stopped short), then cut by frame count.
+    post.append("tpad=stop_mode=clone:stop_duration=2")
+    post.append(f"trim=end_frame={nframes_out}")
     post.append("setpts=PTS-STARTPTS")
     # xfade refuses to join links whose timebases differ, and concat emits its
     # own; pin every shot and every join to the output frame rate.
@@ -377,26 +430,56 @@ def _audio_chain(idx: int, seg: Segment, opts: RenderOptions,
     if silent_input is not None:
         return (f"[{silent_input}:a]atrim=duration={seg.duration:.4f},"
                 f"asetpts=N/SR/TB[{label}]"), label
-    tempo = seg.speed
     steps: list[str] = []
+    tempo = seg.speed
     while tempo < 0.5 - 1e-6:
         steps.append("atempo=0.5")
         tempo /= 0.5
-    while tempo > 2.0 + 1e-6:
-        steps.append("atempo=2.0")
-        tempo /= 2.0
-    steps.append(f"atempo={tempo:.6f}")
+    if abs(tempo - 1.0) > 1e-4:          # atempo=1 still drops samples at the end
+        steps.append(f"atempo={tempo:.6f}")
     # Hard-trimmed sound clicks at every cut where the waveform is not at zero.
     # A 15 ms ramp at each edge is inaudible as a fade and removes the click.
     edge = min(0.015, seg.duration / 4)
+    # Read past the shot's end (atempo drops its last samples) and pad (the clip's
+    # sound can end before its picture), so every shot's sound is exactly its
+    # length. Short segments made all later sound early: 21 ms per cut, 40 ms per
+    # half-speed shot, 0.25 s after a clip whose audio track was short.
+    end = seg.src_out + RETIME_PAD * min(1.0, max(seg.speed, 0.1))
     chain = ",".join([
-        f"[{idx}:a]atrim=start={seg.src_in - seek:.4f}:end={seg.src_out - seek:.4f}",
-        "asetpts=N/SR/TB", *steps, "aresample=48000",
+        f"[{idx}:a]atrim=start={seg.src_in - seek:.4f}:end={end - seek:.4f}",
+        "asetpts=N/SR/TB", *steps, "aresample=48000", "apad",
         f"atrim=duration={seg.duration:.4f}", "asetpts=N/SR/TB",
         f"afade=t=in:d={edge:.4f}",
         f"afade=t=out:st={max(0.0, seg.duration - edge):.4f}:d={edge:.4f}",
     ]) + f"[{label}]"
     return chain, label
+
+
+def ramp_audio(seg: Segment, path: Path, sr: int = 48000) -> bool:
+    """Kept sound for a speed-ramped shot, resampled along the ramp's own speed
+    curve, so it stays on the picture through the whole shot (pitch follows the
+    speed, like tape). A single average tempo put it up to 0.4 s off inside the
+    shot, and atempo cannot follow a curve: each tempo change drops ~20 ms."""
+    kf = motion.keyframes(seg.ramp, seg.duration)
+    t, x = motion.source_curve(kf, seg.duration)
+    raw = subprocess.run([FFMPEG, "-v", "error", "-ss", f"{seg.src_in:.4f}", "-t", f"{float(x[-1]) + 0.2:.4f}",
+                          "-i", str(seg.src), "-vn", "-ac", "2", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True).stdout
+    a = np.frombuffer(raw, np.float32)
+    if a.size < 4:
+        return False
+    a = a.reshape(-1, 2)
+    n = int(round(seg.duration * sr))
+    pos = np.interp(np.arange(n) / sr, t, x) * sr
+    i0 = np.clip(pos.astype(np.int64), 0, len(a) - 1)
+    i1 = np.clip(i0 + 1, 0, len(a) - 1)
+    f = (pos - np.floor(pos))[:, None].astype(np.float32)
+    y = a[i0] * (1 - f) + a[i1] * f
+    y[pos >= len(a)] = 0.0                       # past the end of the clip's sound
+    r = subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "2", "-i", "-",
+                        "-c:a", "pcm_f32le", str(path)], input=y.astype(np.float32).tobytes(),
+                       capture_output=True)
+    return r.returncode == 0
 
 
 def _grade(style: Style) -> list[str]:
@@ -432,7 +515,7 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
     With `prerendered`, each shot's video comes from a file already rendered by
     its own chain (see render_shot); the graph then only joins the shots and
     applies the reel-wide look, audio and captions."""
-    segs = plan.segments
+    segs = frame_aligned(plan.segments, opts.fps)
     inputs: list[str] = []
     seg_input: list[int] = []      # where each shot's source is (for its video, or its audio)
     pre_input: list[int] = []      # where each pre-rendered shot is
@@ -482,40 +565,43 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
             sky_inputs[i] = (sky_idx, m_idx)
 
     extra = {"sky_inputs": sky_inputs, "damp": reel_damp(plan)}
+    spans = frame_spans(segs, opts.fps)
     chains: list[str] = []
     labels: list[str] = []
-    lengths: list[float] = []
     for i, seg in enumerate(segs):
+        nfr = spans[i][1] - spans[i][0]
         if prerendered is not None:
-            length = seg.lead_in + seg.duration + seg.tail_out
             label = f"v{i}"
             chain = (f"[{pre_input[i]}:v]settb=1/{opts.fps},setpts=PTS-STARTPTS,"
-                     f"trim=duration={length:.4f},setpts=PTS-STARTPTS,settb=1/{opts.fps}[{label}]")
+                     f"tpad=stop_mode=clone:stop_duration=2,trim=end_frame={nfr},"
+                     f"setpts=PTS-STARTPTS,settb=1/{opts.fps}[{label}]")
         else:
-            chain, label, length = _video_chain(i, seg, opts, plan.style, seg_input[i], extra,
-                                                seek=_seek(seg))
+            chain, label, _ = _video_chain(i, seg, opts, plan.style, seg_input[i], extra,
+                                           seek=_seek(seg), nframes_out=nfr)
         chains.append(chain)
         labels.append(label)
-        lengths.append(length)
 
     # Fold the shots together. A hard cut is a plain concat; a blended transition
     # overlaps the two shots, which is why each lent the other half its length.
+    # Offsets and overlaps are whole frames, from the same boundaries as the shots,
+    # so the joined reel is exactly as long as planned (xfades lost a frame each).
     acc = labels[0]
-    acc_dur = lengths[0]
+    acc_end = spans[0][1]
     for i in range(1, len(segs)):
         seg = segs[i]
         out = f"x{i}"
-        if vfx.is_xfade(seg.transition) and seg.trans_dur > 0.01:
-            off = max(0.0, acc_dur - seg.trans_dur)
+        a, b = spans[i]
+        overlap = acc_end - a
+        if vfx.is_xfade(seg.transition) and seg.trans_dur > 0.01 and overlap >= 1:
             chains.append(f"[{acc}][{labels[i]}]xfade="
                           f"transition={vfx.XFADE[seg.transition]}:"
-                          f"duration={seg.trans_dur:.4f}:offset={off:.4f},"
+                          f"duration={overlap / opts.fps:.6f}:offset={a / opts.fps:.6f},"
                           f"settb=1/{opts.fps}[{out}]")
-            acc_dur = acc_dur + lengths[i] - seg.trans_dur
+            acc_end = b
         else:
             chains.append(f"[{acc}][{labels[i]}]concat=n=2:v=1:a=0,"
                           f"settb=1/{opts.fps}[{out}]")
-            acc_dur += lengths[i]
+            acc_end += b - a
         acc = out
 
     # ---- look ------------------------------------------------------------
@@ -551,14 +637,25 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
     if opts.keep_audio:
         alabels: list[str] = []
         for i, seg in enumerate(segs):
-            chain, label = _audio_chain(seg_input[i], seg, opts,
-                                        None if has_src_audio[i] else silent_idx,
-                                        seek=_seek(seg))
+            ramp_wav = (opts.ramp_audio or {}).get(i)
+            if ramp_wav is not None:
+                k = nxt; nxt += 1
+                inputs += ["-i", str(Path(ramp_wav).resolve())]
+                edge = min(0.015, seg.duration / 4)
+                chain = (f"[{k}:a]aresample=48000,apad,atrim=duration={seg.duration:.4f},asetpts=N/SR/TB,"
+                         f"afade=t=in:d={edge:.4f},afade=t=out:st={max(0.0, seg.duration - edge):.4f}:d={edge:.4f}"
+                         f"[a{i}]")
+                label = f"a{i}"
+            else:
+                chain, label = _audio_chain(seg_input[i], seg, opts,
+                                            None if has_src_audio[i] else silent_idx,
+                                            seek=_seek(seg))
             chains.append(chain)
             alabels.append(label)
         chains.append("".join(f"[{l}]" for l in alabels)
                       + f"concat=n={len(alabels)}:v=0:a=1,"
                         "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
+                        f"apad,atrim=duration={plan.duration:.4f},"
                         f"volume={opts.source_gain_db:.2f}dB[asrc]")
         src_mix = "[asrc]"
         audio_out = True
@@ -570,16 +667,22 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
             fade_out = max(0.4, min(1.2, plan.duration * 0.08))
         else:
             fade_out = max(0.0, min(opts.music_fade_out, heard))
+        # A track that runs out before the reel ends fades where it really ends,
+        # not after it (it used to stop dead), and is padded with silence.
+        avail = opts.music_available if opts.music_available is not None else heard
+        plays = max(0.0, min(heard, avail))
+        fade_out = min(fade_out, plays)
         steps = [
-            f"[{music_idx}:a]atrim=duration={heard:.4f}",
+            f"[{music_idx}:a]atrim=duration={plays:.4f}",
             "asetpts=N/SR/TB",
             "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo",
         ]
         if fade_out > 0:
-            steps.append(f"afade=t=out:st={max(0.0, heard - fade_out):.3f}:d={fade_out:.3f}")
+            steps.append(f"afade=t=out:st={max(0.0, plays - fade_out):.3f}:d={fade_out:.3f}")
         if delay > 0:
             ms = int(round(delay * 1000))
-            steps += [f"adelay={ms}|{ms}", "apad", f"atrim=duration={plan.duration:.4f}"]
+            steps.append(f"adelay={ms}|{ms}")
+        steps += ["apad", f"atrim=duration={plan.duration:.4f}"]
         steps.append(f"volume={opts.music_gain_db:.2f}dB")
         chains.append(",".join(steps) + "[amus]")
         audio_out = True
@@ -602,10 +705,12 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
             # Keep the gains as set. Normalising each render on its own flattens
             # any difference between two renders meant to be joined - a quiet
             # half came out louder than the loud one. Only stop it clipping.
-            level = "alimiter=limit=0.891:level=0"
+            # latency=1: without it the limiter's 5 ms lookahead delayed the sound
+            level = "alimiter=limit=0.891:level=0:latency=1"
         else:
-            level = f"loudnorm=I={opts.loudness}:TP=-1.5:LRA=11"
-        chains.append(f"{final_in}{level},"
+            # loudnorm works at 192 kHz and drops its last partial frame
+            level = f"loudnorm=I={opts.loudness}:TP=-1.5:LRA=11,aresample=48000"
+        chains.append(f"{final_in}{level},apad,"
                       f"atrim=duration={plan.duration:.4f},asetpts=N/SR/TB[aout]")
 
     return inputs, ";".join(chains), audio_out
@@ -623,7 +728,7 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
 # chain and source are unchanged is reused, so a re-render after an edit only
 # renders the shots that changed.
 
-SHOT_CACHE_VERSION = "2"   # 2: the look moved into each shot
+SHOT_CACHE_VERSION = "3"   # 2: the look moved into each shot; 3: exact frame counts
 
 
 def _progress(**fields) -> None:
@@ -661,7 +766,9 @@ def reel_damp(plan: EditPlan) -> float:
 def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: Path):
     """(cache file, ffmpeg args, graph text, cost estimate) for one shot."""
     seek = _seek(seg)
-    chain, label, length = _video_chain(i, seg, opts, plan.style, 0, {"damp": reel_damp(plan)}, seek=seek)
+    a, b = frame_spans(plan.segments, opts.fps)[i]
+    chain, label, length = _video_chain(i, seg, opts, plan.style, 0, {"damp": reel_damp(plan)}, seek=seek,
+                                        nframes_out=b - a)
     chain = chain[: chain.rfind(f"[{label}]")] + "[o]"
     src = _source_input(seg, opts)
     st = seg.src.stat()
@@ -679,7 +786,8 @@ def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: P
 def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False) -> list[Path]:
     root = _cache_root(opts)
     root.mkdir(parents=True, exist_ok=True)
-    jobs = [_shot_job(i, seg, plan, opts, root) for i, seg in enumerate(plan.segments)]
+    jobs = [_shot_job(i, seg, plan, opts, root)
+            for i, seg in enumerate(frame_aligned(plan.segments, opts.fps))]
     todo = [j for j in jobs if not j[0].exists()]
     for j in jobs:
         if j[0].exists():
@@ -806,6 +914,18 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
         vfx.LightLeak(opts.light_leaks).texture(tex, opts.out_w, opts.out_h)
         opts = replace(opts, leak_texture=tex)
 
+    ramp_files: list[Path] = []
+    if opts.keep_audio:
+        made = {}
+        for i, seg in enumerate(plan.segments):
+            if seg.ramp is not None and not seg.is_still and probe(seg.src).has_audio:
+                f = Path(workdir) / f"_ramp_audio_{os.getpid()}_{i}.wav"
+                if ramp_audio(seg, f):
+                    made[i] = f
+                    ramp_files.append(f)
+        if made:
+            opts = replace(opts, ramp_audio=made)
+
     parallel = (opts.parallel and len(plan.segments) > 1
                 and not (opts.sky is not None and opts.sky_masks))
     if parallel:
@@ -912,10 +1032,11 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
                 pass
     else:
         proc = run_pass(args, 0, 1)
-    try:
-        graph_file.unlink()
-    except OSError:
-        pass
+    for f in [graph_file] + ramp_files:
+        try:
+            f.unlink()
+        except OSError:
+            pass
     if proc.returncode != 0:
         tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-30:]
         raise RuntimeError("ffmpeg render failed:\n" + "\n".join(tail))

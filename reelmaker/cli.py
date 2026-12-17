@@ -472,6 +472,20 @@ def main(argv: list[str] | None = None) -> int:
         start = args.music_start
         if start is None and music_path is not None:
             start = music_offset(music_path, plan.duration, grid)
+        music_avail = None
+        if music_path is not None:
+            from .ffutil import probe_audio_duration
+            total = probe_audio_duration(music_path)
+            if total > 0:
+                music_avail = total - (start or 0.0)
+                if music_avail <= 0.05:
+                    raise SystemExit(f"error: the music starts at {start or 0.0:.2f} s, at or past the end "
+                                     f"of {music_path.name} ({total:.2f} s). Use an earlier --music-start.")
+                need = plan.duration - max(0.0, args.music_delay)
+                if music_avail < need - 0.05:
+                    print(f"  warning: the music runs out {need - music_avail:.1f} s before the reel ends "
+                          f"({music_path.name} is {total:.1f} s, starting at {start or 0.0:.1f} s); "
+                          f"it fades out there and the rest is silent")
         # Ramps need the music offset (their hits are beats) and must be fixed
         # before the loop tail copies the opening shot.
         n_ramps = style.ramps if args.ramps is None else max(0, args.ramps)
@@ -528,7 +542,8 @@ def main(argv: list[str] | None = None) -> int:
         opts = RenderOptions(
             fps=args.fps, crf=enc.get("crf", args.crf),
             preset=enc.get("preset", args.preset),
-            music=music_path, music_start=start or 0.0, music_gain_db=args.music_gain,
+            music=music_path, music_start=start or 0.0, music_available=music_avail,
+            music_gain_db=args.music_gain,
             music_fade_out=args.music_fade_out, music_delay=max(0.0, args.music_delay),
             keep_audio=keep_audio, duck=not args.no_duck,
             source_gain_db=args.source_gain, loudness=loudness,
