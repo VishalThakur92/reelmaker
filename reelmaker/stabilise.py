@@ -153,7 +153,8 @@ def clear_cache() -> int:
     for f in list(CACHE_DIR.glob("*")):
         try:
             f.unlink()
-            n += 1
+            # Count clips, not their .trf motion files or half-written parts.
+            n += f.suffix.lower() == ".mp4" and not f.name.endswith(".part.mp4")
         except OSError:
             pass
     return n

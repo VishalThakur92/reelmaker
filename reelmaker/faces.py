@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy import ndimage
 
 _CASCADES = None
 _UNAVAILABLE = False
@@ -135,12 +136,13 @@ def detect(frames: np.ndarray, times: np.ndarray, *, min_size_frac: float = 0.05
         x = np.interp(idx, idx[good], x[good])
         y = np.interp(idx, idx[good], y[good])
         # Smooth: a crop that chases every detection jitter looks unstable.
+        # Edge-preserving, and always n long: np.convolve(mode="same") returned
+        # the kernel's length on 1-2 samples and pulled the ends toward 0.
         k = min(5, max(1, n // 4))
         if k > 1:
-            ker = np.ones(k) / k
-            x = np.convolve(x, ker, mode="same")
-            y = np.convolve(y, ker, mode="same")
-        conf = np.convolve(conf, np.ones(3) / 3, mode="same")
+            x = ndimage.uniform_filter1d(x, size=k, mode="nearest")
+            y = ndimage.uniform_filter1d(y, size=k, mode="nearest")
+        conf = ndimage.uniform_filter1d(conf, size=min(3, n), mode="nearest")
     else:
         x = np.full(n, 0.5)
         y = np.full(n, 0.5)

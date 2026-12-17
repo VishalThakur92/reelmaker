@@ -1,4 +1,4 @@
-"""On-disk cache of clip analysis, keyed by path + size + mtime."""
+"""On-disk cache of clip analysis, keyed by path + size + mtime + analysis options."""
 from __future__ import annotations
 
 import hashlib
@@ -10,15 +10,20 @@ CACHE_DIR = Path.home() / ".cache" / "reelmaker"
 CACHE_VERSION = "2"
 
 
-def _key(path: Path) -> str:
+def _key(path: Path, options: str = "") -> str:
+    # `options` names the analysis settings that differ from the defaults
+    # (stabilisation, cut sensitivity, faces, tone mapping, RAW decode). It is
+    # empty for a default run, so caches written before it existed still hit.
     st = path.stat()
-    raw = f"{CACHE_VERSION}|{path.resolve()}|{st.st_size}|{int(st.st_mtime)}".encode()
-    return hashlib.sha1(raw).hexdigest()
+    raw = f"{CACHE_VERSION}|{path.resolve()}|{st.st_size}|{int(st.st_mtime)}"
+    if options:
+        raw += f"|{options}"
+    return hashlib.sha1(raw.encode()).hexdigest()
 
 
-def load(path: Path):
+def load(path: Path, options: str = ""):
     try:
-        f = CACHE_DIR / f"{_key(path)}.pkl"
+        f = CACHE_DIR / f"{_key(path, options)}.pkl"
         if f.exists():
             return pickle.loads(f.read_bytes())
     except Exception:
@@ -26,10 +31,10 @@ def load(path: Path):
     return None
 
 
-def save(path: Path, value) -> None:
+def save(path: Path, value, options: str = "") -> None:
     try:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        (CACHE_DIR / f"{_key(path)}.pkl").write_bytes(pickle.dumps(value))
+        (CACHE_DIR / f"{_key(path, options)}.pkl").write_bytes(pickle.dumps(value))
     except Exception:
         pass
 

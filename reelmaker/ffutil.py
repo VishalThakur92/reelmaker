@@ -66,9 +66,16 @@ class MediaInfo:
     @property
     def is_hdr(self) -> bool:
         """True for PQ or HLG footage, which must be tone mapped before anything
-        else looks at it. Phones shoot HLG by default, so this is common."""
-        return (self.color_transfer in ("smpte2084", "arib-std-b67")
-                or self.color_primaries == "bt2020")
+        else looks at it. Phones shoot HLG by default, so this is common.
+        Decided by the transfer alone: SDR footage in BT.2020 primaries (bt709
+        transfer) was tone mapped too and came out 36% darker (see is_wide_sdr)."""
+        return self.color_transfer in ("smpte2084", "arib-std-b67")
+
+    @property
+    def is_wide_sdr(self) -> bool:
+        """SDR footage in BT.2020 primaries: needs a gamut conversion to BT.709,
+        but no tone curve."""
+        return self.color_primaries == "bt2020" and not self.is_hdr
 
     @property
     def aspect(self) -> float:
@@ -140,6 +147,17 @@ def probe(path: str | Path) -> MediaInfo:
             rotation = int(float(tag_rot)) % 360
         except ValueError:
             rotation = 0
+    if not rotation and path.suffix.lower() in PLAIN_IMAGE_EXTS:
+        # ffmpeg applies a photo's EXIF orientation when it decodes it, but
+        # ffprobe reports the stored size: a portrait photo tagged 6 or 8 was
+        # cropped as if it were landscape.
+        try:
+            from PIL import Image
+            with Image.open(path) as im:
+                if im.getexif().get(0x0112) in (5, 6, 7, 8):
+                    rotation = 90
+        except Exception:
+            pass
     if rotation in (90, 270):
         width, height = height, width
 
@@ -230,7 +248,8 @@ def collect_media(inputs: list[str], exts: set[str]) -> list[Path]:
         elif p.is_file():
             found.append(p)
         else:
-            matches = sorted(Path().glob(item))
+            import glob as _glob    # Path().glob rejects absolute patterns
+            matches = sorted(Path(m) for m in _glob.glob(item, recursive=True))
             found += [m for m in matches if m.is_file() and m.suffix.lower() in exts]
     seen: set[Path] = set()
     unique: list[Path] = []

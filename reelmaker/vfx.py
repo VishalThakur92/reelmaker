@@ -104,6 +104,12 @@ def tonemap_filters(method: str = "hable", *, npl: int = 100) -> list[str]:
     ]
 
 
+def gamut_filters() -> list[str]:
+    """SDR footage in BT.2020 primaries to BT.709: a colour conversion only, no
+    tone curve (tone mapping it made it 36% darker; see ffutil.is_wide_sdr)."""
+    return ["zscale=pin=bt2020:p=bt709:m=bt709:r=tv", "format=yuv420p"]
+
+
 # --------------------------------------------------------------------------
 # Film looks
 # --------------------------------------------------------------------------

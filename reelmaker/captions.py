@@ -73,13 +73,23 @@ def _wrap(text: str, width: int) -> str:
     return r"\N".join(textwrap.wrap(text.strip(), width=width) or [""])
 
 
+def _escape(text: str) -> str:
+    """Braces in user text would open an ASS override block ({\\b1} turns bold),
+    and a backslash would start a code (\\N breaks the line, \\h is a space).
+    ASS has no escape for a backslash, so an invisible word joiner (U+2060)
+    goes after each one to keep it literal. Run this before _wrap, which adds
+    the real \\N line breaks."""
+    return (text.replace("\\", "\\\u2060")
+            .replace("{", r"\{").replace("}", r"\}"))
+
+
 def write_ass(cues: list[Cue], path: Path) -> Path:
     path = Path(path)
     out = [_header()]
     for cue in cues:
         style_name = STYLE_BLOCKS.get(cue.style, STYLE_BLOCKS["subtitle"])[0]
         width = 16 if cue.style in ("pop", "hook") else 24
-        body = _wrap(cue.text, width)
+        body = _wrap(_escape(cue.text), width)
         if cue.raw_tags:
             tags = cue.raw_tags
         elif cue.style == "place":
@@ -117,7 +127,9 @@ def parse_srt(path: Path) -> list[Cue]:
         def to_s(m):
             h, mi, s, ms = m
             return int(h) * 3600 + int(mi) * 60 + int(s) + int(ms.ljust(3, "0")) / 1000
-        text = " ".join(l for l in lines if "-->" not in l and not l.strip().isdigit())
+        # The text is what follows the timing line. Only the index before it is
+        # dropped: a caption that is just "2024" is text, not an index.
+        text = " ".join(lines[lines.index(timing) + 1:])
         cues.append(Cue(to_s(stamps[0]), to_s(stamps[1]), text))
     return cues
 
@@ -139,13 +151,21 @@ def chunk_script(text: str, total: float, *, start: float = 0.0,
     return cues
 
 
-def beat_cues(lines: list[str], beats, total: float, *, style: str = "pop") -> list[Cue]:
-    """Place one caption per N beats so text lands with the cuts."""
+def beat_cues(lines: list[str], beats, total: float, *, style: str = "pop",
+              start: float = 0.0) -> list[Cue]:
+    """Place one caption per N beats so text lands with the cuts. Every line is
+    placed at or after `start` (the end of a hook card)."""
     if not lines:
         return []
-    if beats is None or getattr(beats, "size", 0) < 2:
-        return chunk_script(" ".join(lines), total, style=style)
-    marks = [b for b in beats if b < total]
+    marks = [b for b in (beats if beats is not None else []) if start - 0.01 <= b < total]
+    if len(marks) < 2:
+        return chunk_script(" ".join(lines), total, start=start, style=style)
+    if len(lines) > len(marks):
+        # More lines than beats: snapping would pile the extra lines onto the
+        # last beat, all on screen at once. Give each line an equal share.
+        per = max(0.1, total - start) / len(lines)
+        return [Cue(start + i * per, start + i * per + per * 0.96, line, style=style)
+                for i, line in enumerate(lines)]
     step = max(1, len(marks) // max(1, len(lines)))
     cues = []
     for i, line in enumerate(lines):

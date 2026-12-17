@@ -14,7 +14,7 @@ from pathlib import Path
 from . import compose, motion, vfx
 import numpy as np
 from .edit import EditPlan, Segment
-from .ffutil import FFMPEG, is_image, probe, probe_audio_duration, run
+from .ffutil import FFMPEG, FFPROBE, is_image, probe, probe_audio_duration, run
 from .styles import Style
 
 OUT_W, OUT_H = 1080, 1920        # full-quality Instagram reel frame
@@ -99,6 +99,33 @@ def _look_scale(opts: RenderOptions) -> float:
 
 
 def _crop(seg: Segment, opts: RenderOptions) -> compose.CropWindow:
+    return _fit_aspect(_crop_916(seg, opts), seg, opts)
+
+
+def _fit_aspect(win: compose.CropWindow, seg: Segment, opts: RenderOptions) -> compose.CropWindow:
+    """Reshape the 9:16 window to the output's own aspect, about the same centre.
+
+    Framing is composed for 9:16; a square or 4:5 output was that 9:16 window
+    stretched to fit (a circle came out 1.77x wide at 640x640). The window keeps
+    its height and widens (or narrows); where the source is too narrow it keeps
+    the width and loses height instead."""
+    ar = opts.out_w / opts.out_h
+    if abs(win.cw / win.ch - ar) / ar < 0.01:
+        return win
+    cw, ch = win.ch * ar, float(win.ch)
+    if cw > seg.width:
+        cw, ch = float(seg.width), seg.width / ar
+    if ch > seg.height:
+        cw, ch = seg.height * ar, float(seg.height)
+    cw = min(_even(cw), seg.width - seg.width % 2)
+    ch = min(_even(ch), seg.height - seg.height % 2)
+    mx, my = win.cx + win.cw / 2, win.cy + win.ch / 2
+    cx = int(round(min(max(0.0, mx - cw / 2), seg.width - cw)))
+    cy = int(round(min(max(0.0, my - ch / 2), seg.height - ch)))
+    return replace(win, cw=cw, ch=ch, cx=cx, cy=cy)
+
+
+def _crop_916(seg: Segment, opts: RenderOptions) -> compose.CropWindow:
     if seg.frame_zoom > 0:
         return compose.manual_window(seg.width, seg.height, cx=seg.subject_x,
                                      cy=0.5 if seg.frame_y is None else seg.frame_y,
@@ -138,9 +165,18 @@ def resolve_look(opts: RenderOptions, style: Style) -> dict:
     for k in LOOK_KEYS:
         v = over.get(k)
         if isinstance(v, dict):
-            out[k] = float(v.get("value", base[k])) if v.get("on", True) else neutral[k]
-            if k == "glow": out["bloom_on"] = bool(v.get("on", True))
-            if k == "grain": out["fringe_on"] = bool(v.get("on", True))
+            # a hand-edited master can hold null or a string: fall back to the
+            # style's value rather than crash, and read "false" as off
+            on = v.get("on", True) not in (False, "false", "False", 0, "0", "off")
+            try:
+                val = float(v.get("value", base[k]))
+                if not math.isfinite(val):
+                    raise ValueError
+            except (TypeError, ValueError):
+                val = base[k]
+            out[k] = val if on else neutral[k]
+            if k == "glow": out["bloom_on"] = on
+            if k == "grain": out["fringe_on"] = on
         else:
             out[k] = base[k]
     return out
@@ -371,6 +407,8 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     # before everything that grades or measures the picture.
     if seg.is_hdr and opts.tonemap != "none":
         parts += vfx.tonemap_filters(opts.tonemap)
+    elif not seg.is_hdr and probe(seg.src).is_wide_sdr:
+        parts += vfx.gamut_filters()
 
     # Retime after cropping: optical flow on a smaller frame is far cheaper.
     if seg.ramp is not None:
@@ -402,12 +440,16 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     sky = extra.get("sky_inputs", {}).get(idx)
     if sky is not None:
         sky_idx, mask_idx = sky
-        chain += f"[s{idx}_base];"
+        # Merge in RGB with the mask in every plane. On yuv420p the chroma
+        # planes were merged by a neutral (50%) mask, so the sky's colour
+        # spread over the whole ground (measured: ground 48,56,37 -> 97,38,90).
+        chain += f",format=gbrp[s{idx}_base];"
         chain += (f"[{sky_idx}:v]scale={opts.out_w}:{opts.out_h}:"
                   f"force_original_aspect_ratio=increase,"
-                  f"crop={opts.out_w}:{opts.out_h},setsar=1[s{idx}_sky];")
-        chain += (f"[{mask_idx}:v]scale={opts.out_w}:{opts.out_h},format=gray[s{idx}_m];")
-        chain += (f"[s{idx}_base][s{idx}_sky][s{idx}_m]maskedmerge[s{idx}_out];")
+                  f"crop={opts.out_w}:{opts.out_h},setsar=1,format=gbrp[s{idx}_sky];")
+        chain += (f"[{mask_idx}:v]scale={opts.out_w}:{opts.out_h},format=gray,"
+                  f"format=gbrp[s{idx}_m];")
+        chain += (f"[s{idx}_base][s{idx}_sky][s{idx}_m]maskedmerge,format=yuv420p[s{idx}_out];")
     else:
         chain += ","
 
@@ -708,15 +750,21 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
         final_in = src_mix
 
     if final_in:
-        if opts.loudness is None:
+        # loudnorm turns pure digital silence (every clip silent, no music) into
+        # NaN on a short reel and the AAC encoder refuses it
+        silent = music_idx is None and not any(has_src_audio) and not opts.ramp_audio
+        if opts.loudness is None or silent:
             # Keep the gains as set. Normalising each render on its own flattens
             # any difference between two renders meant to be joined - a quiet
             # half came out louder than the loud one. Only stop it clipping.
             # latency=1: without it the limiter's 5 ms lookahead delayed the sound
             level = "alimiter=limit=0.891:level=0:latency=1"
         else:
-            # loudnorm works at 192 kHz and drops its last partial frame
-            level = f"loudnorm=I={opts.loudness}:TP=-1.5:LRA=11,aresample=48000"
+            # loudnorm works at 192 kHz and drops its last partial frame. On a
+            # short stretch of digital silence (clips with a silent track) it
+            # outputs NaN and the AAC encoder refuses it: zero those samples.
+            level = (f"loudnorm=I={opts.loudness}:TP=-1.5:LRA=11,aresample=48000,"
+                     "aeval=exprs='if(isnan(val(ch)),0,val(ch))':c=same")
         chains.append(f"{final_in}{level},apad,"
                       f"atrim=duration={plan.duration:.4f},asetpts=N/SR/TB[aout]")
 
@@ -744,6 +792,23 @@ SHOT_CACHE_VERSION = "4"   # 2: the look moved into each shot; 3: exact frame co
 SWS_PREFIX = "sws_flags=accurate_rnd+full_chroma_int;"
 
 
+# H.264 levels from 4.2 up: (level, max macroblocks per frame, max macroblocks per second).
+# 4.2 is the floor so the usual 1080x1920 reel keeps the tag it always had.
+H264_LEVELS = (("4.2", 8704, 522240), ("5.1", 36864, 983040), ("5.2", 36864, 2073600),
+               ("6.0", 139264, 4177920), ("6.1", 139264, 8355840), ("6.2", 139264, 16711680))
+
+
+def h264_level(w: int, h: int, fps: float) -> str:
+    """The lowest level (from 4.2) whose frame size and rate limits this output fits.
+    By pixel rate alone, 1440x2560 at 30 fps was tagged 4.2 (frame too big for it)
+    and anything past 4K was tagged 5.2."""
+    mbs = math.ceil(w / 16) * math.ceil(h / 16)
+    for name, max_fs, max_mbps in H264_LEVELS:
+        if mbs <= max_fs and mbs * fps <= max_mbps:
+            return name
+    return H264_LEVELS[-1][0]
+
+
 def _progress(**fields) -> None:
     """Report render progress to the file named by REELMAKER_PROGRESS, if set
     (the Studio reads it to show time remaining). Written atomically."""
@@ -763,7 +828,9 @@ def _progress(**fields) -> None:
 
 def _cache_root(opts: RenderOptions) -> Path:
     if opts.cache_dir is not None:
-        return Path(opts.cache_dir)
+        # absolute: shot ffmpeg runs with cwd=root, so a relative --shot-cache
+        # path was looked up inside itself and every shot failed to open
+        return Path(opts.cache_dir).resolve()
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
     return Path(base) / "reelmaker" / "shots"
 
@@ -777,7 +844,7 @@ def reel_damp(plan: EditPlan) -> float:
 
 
 def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: Path):
-    """(cache file, ffmpeg args, graph text, cost estimate) for one shot."""
+    """(cache file, ffmpeg args, graph text, cost estimate, frame count) for one shot."""
     seek = _seek(seg)
     a, b = frame_spans(plan.segments, opts.fps)[i]
     chain, label, length = _video_chain(i, seg, opts, plan.style, 0, {"damp": reel_damp(plan)}, seek=seek,
@@ -793,7 +860,38 @@ def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: P
     # Interpolated slow motion dominates; start the expensive shots first.
     slow = seg.ramp is not None or (seg.speed < 0.999 and not seg.is_still)
     cost = length * (12.0 if slow and opts.smooth_slowmo else 1.0)
-    return out, src, chain, cost
+    return out, src, chain, cost, b - a
+
+
+def _count_frames(path: Path) -> int:
+    r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-count_packets",
+                        "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)],
+                       capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip().split(",")[0])
+    except ValueError:
+        return 0
+
+
+def _cached_ok(out: Path) -> bool:
+    """A cached shot is reused only if its frames were counted when it was written
+    and it is still the size it was then. exists() alone kept a 0-frame shot (a
+    shot at the very end of its clip) or a truncated file for good, and every
+    later render failed or came out short."""
+    try:
+        return out.stat().st_size == int(out.with_suffix(".ok").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def _mark_ok(out: Path) -> None:
+    ok = out.with_suffix(".ok")
+    tmp = ok.with_name(f"{ok.stem}.{os.getpid()}.oktmp")
+    try:
+        tmp.write_text(str(out.stat().st_size))
+        os.replace(tmp, ok)
+    except OSError:
+        tmp.unlink(missing_ok=True)
 
 
 def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False) -> list[Path]:
@@ -801,9 +899,17 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
     root.mkdir(parents=True, exist_ok=True)
     jobs = [_shot_job(i, seg, plan, opts, root)
             for i, seg in enumerate(frame_aligned(plan.segments, opts.fps))]
-    todo = [j for j in jobs if not j[0].exists()]
+    # The same shot twice in a reel is rendered once (two writers on one file
+    # crashed the render); `mult` counts it for progress.
+    from collections import Counter
     for j in jobs:
-        if j[0].exists():
+        # a shot cached before the .ok markers existed: keep it if its frames are all there
+        if j[0].exists() and not _cached_ok(j[0]) and _count_frames(j[0]) == j[4]:
+            _mark_ok(j[0])
+    mult = Counter(j[0] for j in jobs if not _cached_ok(j[0]))
+    todo = list({j[0]: j for j in jobs if j[0] in mult}.values())
+    for j in jobs:
+        if j[0] not in mult:
             try:
                 os.utime(j[0])                 # mark as recently used for pruning
             except OSError:
@@ -816,7 +922,7 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
     cost_total = sum(j[3] for j in todo) or 1.0
     lengths = {j[0].stem: (plan.segments[k].lead_in + plan.segments[k].duration + plan.segments[k].tail_out)
                for k, j in enumerate(jobs)}
-    state = {"done": len(jobs) - len(todo), "cost_done": 0.0, "started": time.time(),
+    state = {"done": len(jobs) - sum(mult.values()), "cost_done": 0.0, "started": time.time(),
              "running": {}, "finished": [], "queued": {j[0].stem: [lengths[j[0].stem], j[3]] for j in todo},
              "last": 0.0}
     def report(force=False):
@@ -834,8 +940,9 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
     report(force=True)
 
     def one(job):
-        out, src, chain, _ = job
-        tmp = out.with_name(out.stem + ".part.mkv")
+        out, src, chain, _, want = job
+        # a name of its own: another render sharing the cache may be writing this shot too
+        tmp = out.with_name(f"{out.stem}.{os.getpid()}.{threading.get_ident()}.part.mkv")
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, dir=str(root),
                                          encoding="utf-8") as fh:
             fh.write(SWS_PREFIX + chain)
@@ -875,9 +982,26 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
             tmp.unlink(missing_ok=True)
             tail = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-12:]
             raise RuntimeError(f"rendering shot {out.stem} failed:\n" + "\n".join(tail))
-        os.replace(tmp, out)
+        got = _count_frames(tmp)
+        if got == 0:                       # never cache an empty shot: it broke every later render
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"rendering shot {out.stem} gave 0 of {want} frames: the shot "
+                               f"reads past the end of {Path(src[-1]).name}?")
+        if got != want:
+            import sys
+            print(f"warning: shot {out.stem} rendered {got} of {want} frames", file=sys.stderr)
+        if _cached_ok(out):                # another render finished it first
+            tmp.unlink(missing_ok=True)
+        else:
+            try:
+                os.replace(tmp, out)
+            except OSError as e:           # in use by another render that has it already
+                tmp.unlink(missing_ok=True)
+                if not out.exists():
+                    raise RuntimeError(f"could not store shot {out.stem}: {e}") from e
+            _mark_ok(out)
         with lock:
-            state["done"] += 1
+            state["done"] += mult[out]
             state["cost_done"] += job[3]
             report(force=True)
 
@@ -895,7 +1019,7 @@ def _prune_cache(root: Path, budget_gb: float, keep: set[Path]) -> None:
     # A killed render (Studio cancel, a closed window) leaves half-written shots and
     # their filter graphs; nothing else ever removes them. Hours old is never live.
     import time
-    for f in list(root.glob("*.part.mkv")) + list(root.glob("tmp*.txt")):
+    for f in list(root.glob("*.part.mkv")) + list(root.glob("tmp*.txt")) + list(root.glob("*.oktmp")):
         try:
             if time.time() - f.stat().st_mtime > 6 * 3600:
                 f.unlink()
@@ -913,43 +1037,111 @@ def _prune_cache(root: Path, budget_gb: float, keep: set[Path]) -> None:
         try:
             total -= f.stat().st_size
             f.unlink()
+            f.with_suffix(".ok").unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def _place_lut(lut: Path, folder: Path) -> Path:
+    """A copy of the LUT in `folder`, named by its content, for lut3d to open by
+    bare name (ffmpeg runs with cwd there; a Windows absolute path is mangled by
+    the filtergraph parser). The content name means an edited LUT is never
+    mistaken for an old copy, and puts the LUT's content in the shot cache key."""
+    data = Path(lut).read_bytes()
+    dst = Path(folder) / f"lut_{hashlib.sha1(data).hexdigest()[:16]}{Path(lut).suffix.lower()}"
+    if not (dst.exists() and dst.stat().st_size == len(data)):
+        tmp = dst.with_name(f"{dst.name}.{os.getpid()}.tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, dst)
+    return dst
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":                    # os.kill(pid, 0) would terminate it on Windows
+        import ctypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        h = k.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return ctypes.get_last_error() == 5      # access denied: it exists
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return not ok or code.value == 259           # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _sweep_stale_tmpdirs() -> None:
+    """Remove reelmaker_<pid>_* working folders whose render process has died."""
+    import time
+    for d in Path(tempfile.gettempdir()).glob("reelmaker_*_*"):
+        try:
+            pid = int(d.name.split("_")[1])
+            if (d.is_dir() and pid != os.getpid() and time.time() - d.stat().st_mtime > 60
+                    and not _pid_alive(pid)):
+                shutil.rmtree(d, ignore_errors=True)
+        except (ValueError, IndexError, OSError):
+            continue
 
 
 def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
            verbose: bool = False, overwrite: bool = True) -> Path:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    # Working files (light-leak texture, LUT copy, graph, ramp audio, two-pass
+    # logs) go in a private folder that is removed afterwards; they used to be
+    # left next to the reel.
+    # The folder name carries our pid: a render killed outright (Studio's cancel
+    # kills the process tree, so no finally runs) leaves it behind, and the next
+    # render removes it once that process is gone.
+    _sweep_stale_tmpdirs()
+    tmpdir = Path(tempfile.mkdtemp(prefix=f"reelmaker_{os.getpid()}_"))
+    try:
+        return _render(plan, out_path, opts, tmpdir, verbose=verbose)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
-    workdir = opts.ass_path.parent if opts.ass_path is not None else out_path.parent
 
-    # lut3d is referenced by bare filename because ffmpeg runs with cwd=workdir;
-    # a Windows absolute path would be mangled by the filtergraph parser.
+def _render(plan: EditPlan, out_path: Path, opts: RenderOptions, tmpdir: Path, *,
+            verbose: bool = False) -> Path:
+    # ffmpeg runs in the captions' folder when there are captions (subtitles
+    # finds the .ass and its fonts by bare name there)
+    workdir = opts.ass_path.parent if opts.ass_path is not None else tmpdir
+    ramp_files: list[Path] = []          # working files outside tmpdir, removed at the end
+
+    parallel = (opts.parallel and len(plan.segments) > 1
+                and not (opts.sky is not None and opts.sky_masks))
     if opts.lut is not None:
-        dst = Path(workdir) / Path(opts.lut).name
-        if not dst.exists():
-            shutil.copy(str(opts.lut), str(dst))
+        src_lut = Path(opts.lut)
+        dst = _place_lut(src_lut, workdir)
+        if Path(workdir) != tmpdir:
+            ramp_files.append(dst)
+        if parallel:                     # per-shot ffmpeg runs in the shot cache
+            root = _cache_root(opts)
+            root.mkdir(parents=True, exist_ok=True)
+            _place_lut(src_lut, root)
         opts = replace(opts, lut=dst)
     if opts.light_leaks > 0 and opts.leak_texture is None:
-        tex = Path(workdir) / "_leak.png"
+        tex = tmpdir / "_leak.png"
         vfx.LightLeak(opts.light_leaks).texture(tex, opts.out_w, opts.out_h)
         opts = replace(opts, leak_texture=tex)
 
-    ramp_files: list[Path] = []
     if opts.keep_audio:
         made = {}
         for i, seg in enumerate(plan.segments):
             if seg.ramp is not None and not seg.is_still and probe(seg.src).has_audio:
-                f = Path(workdir) / f"_ramp_audio_{os.getpid()}_{i}.wav"
+                f = tmpdir / f"_ramp_audio_{os.getpid()}_{i}.wav"
                 if ramp_audio(seg, f):
                     made[i] = f
                     ramp_files.append(f)
         if made:
             opts = replace(opts, ramp_audio=made)
 
-    parallel = (opts.parallel and len(plan.segments) > 1
-                and not (opts.sky is not None and opts.sky_masks))
     if parallel:
         shots = _render_shots(plan, opts, verbose=verbose)
         inputs, graph, has_audio = build_graph(plan, opts, prerendered=shots)
@@ -970,7 +1162,6 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
         args += ["-an"]
     # Instagram's published Reels spec: H.264 or HEVC, 4:2:0, closed GOP, moov atom
     # at the front, VBR at most 25 Mbps. The level follows the frame size and rate.
-    pixels_per_s = opts.out_w * opts.out_h * opts.fps
     if opts.codec == "hevc":
         args += ["-c:v", "libx265", "-preset", opts.preset, "-tag:v", "hvc1", "-pix_fmt", "yuv420p"]
         x265 = ["colorprim=bt709", "transfer=bt709", "colormatrix=bt709", "no-open-gop=1",
@@ -983,8 +1174,10 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
             args += ["-crf", str(opts.crf)]
         args += ["-x265-params", ":".join(x265)]
     else:
-        level = "4.2" if pixels_per_s <= 1920 * 1080 * 60 else ("5.1" if pixels_per_s <= 4096 * 2304 * 30 else "5.2")
-        args += ["-c:v", "libx264", "-preset", opts.preset, "-profile:v", "high", "-level", level,
+        level = h264_level(opts.out_w, opts.out_h, opts.fps)
+        # lossless (crf 0) needs the High 4:4:4 Predictive profile; x264 picks it
+        profile = [] if (opts.crf == 0 and not opts.video_mbps) else ["-profile:v", "high"]
+        args += ["-c:v", "libx264", "-preset", opts.preset, *profile, "-level", level,
                  "-pix_fmt", "yuv420p",
                  # The -color_* flags alone do not reach the H.264 VUI with this build,
                  # so x264 is told directly as well. Closed GOP for Instagram.
@@ -1005,7 +1198,14 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
     ]
     if opts.threads:
         args += ["-threads", str(opts.threads)]
-    args.append(str(out_path.resolve()))
+    # Encode beside the output and move it into place only on success: ffmpeg
+    # truncates its output when it opens it, so a failed render destroyed the
+    # previous good reel. The suffix stays last so ffmpeg still picks the muxer.
+    # A name with ".rendering" is already a caller's scratch file (Studio), which
+    # the caller moves into place and deletes when it cancels: write it directly,
+    # or a cancelled render would leave a .part file Studio does not know about.
+    part = out_path if ".rendering" in out_path.stem else out_path.with_name(f"{out_path.stem}.part{out_path.suffix}")
+    args.append(str(part.resolve()))
 
     import threading, time
     track = bool(os.environ.get("REELMAKER_PROGRESS"))
@@ -1060,8 +1260,15 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
         except OSError:
             pass
     if proc.returncode != 0:
+        part.unlink(missing_ok=True)
         tail = proc.stderr.decode("utf-8", "replace").strip().splitlines()[-30:]
         raise RuntimeError("ffmpeg render failed:\n" + "\n".join(tail))
+    try:
+        if part != out_path:
+            os.replace(part, out_path)
+    except OSError as e:
+        raise RuntimeError(f"could not replace {out_path.name} (is it open in another program?); "
+                           f"the new render is at {part}") from e
     return out_path
 
 

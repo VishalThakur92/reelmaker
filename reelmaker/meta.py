@@ -208,7 +208,14 @@ def group_places(metas: list[Meta], root: Path | None, *, names: list[str] | Non
             rel_parents[m.path] = rel.parts[0] if len(rel.parts) > 1 else ""
         distinct = {v for v in rel_parents.values() if v}
         if distinct and all(rel_parents[m.path] for m in metas) and len(distinct) > 1:
-            return {p: (_prettify(v) or v) for p, v in rel_parents.items()}
+            pretty = {v: (_prettify(v) or v) for v in distinct}
+            if names:
+                # --places overrides the folder names, in order of travel.
+                travel = list(dict.fromkeys(
+                    rel_parents[m.path] for m in sorted(metas, key=lambda m: m.capture_time)))
+                for pos, v in enumerate(travel[:len(names)]):
+                    pretty[v] = names[pos].strip()
+            return {p: pretty[v] for p, v in rel_parents.items()}
 
     ordered = sorted(metas, key=lambda m: m.capture_time)
 

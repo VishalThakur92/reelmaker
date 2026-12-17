@@ -199,6 +199,33 @@ def picked_clips(root: Path) -> list[dict]:
 
 
 _proxy_lock = threading.Lock()
+# stem -> (source path, size, mtime, reason) of a proxy that could not be made, so a
+# bad clip is not re-run through ffmpeg on every request; a changed source retries
+_proxy_failed: dict[str, tuple] = {}
+
+
+def _footage_dir(root: Path) -> Path | None:
+    """The project's footage folder: the shot list's, else the master's top level,
+    else the newest saved copy that names one (so proxies still work while the
+    master has no shot list)."""
+    m = load_master(root)
+    src = (m.get("shots") or {}).get("source") or m.get("source")
+    if not src:
+        for h in sorted((root / "history").glob("master_*.json"), key=lambda f: f.name, reverse=True):
+            try:
+                hm = json.loads(h.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            src = (hm.get("shots") or {}).get("source") or hm.get("source")
+            if src:
+                break
+    return Path(src) if src else None
+
+
+def proxy_error(stem: str) -> str | None:
+    """Why the proxy for this clip could not be made, if it failed."""
+    f = _proxy_failed.get(stem)
+    return f[3] if f else None
 
 
 def make_proxy(root: Path, stem: str) -> Path | None:
@@ -206,20 +233,36 @@ def make_proxy(root: Path, stem: str) -> Path | None:
     out = root / "proxy" / f"{stem}.mp4"
     if out.exists():
         return out
-    m = load_master(root)
-    src = (m.get("shots") or {}).get("source") or m.get("source")
-    src_dir = Path(src) if src else None
+    src_dir = _footage_dir(root)
     # by name, not glob: names such as 'IMG_1 (1)' or 'a[1]' are not patterns
     cands = [p for p in src_dir.iterdir() if p.stem == stem and p.is_file()] if src_dir and src_dir.is_dir() else []
     if not cands:
+        _proxy_failed[stem] = (None, 0, 0, "no source clip for " + stem
+                               + ("" if src_dir else " (the master names no footage folder)"))
+        return None
+    st = cands[0].stat()
+    sig = (str(cands[0]), st.st_size, st.st_mtime)
+    if _proxy_failed.get(stem, (None,))[:3] == sig:
         return None
     cat = root / "clips.json"
-    meta = {}
+    meta = None
     if cat.exists():
-        meta = next((i for i in json.loads(cat.read_text(encoding="utf-8")) if i["file"] == cands[0].name), {})
+        try:
+            meta = next((i for i in json.loads(cat.read_text(encoding="utf-8")) if i.get("file") == cands[0].name), None)
+        except (OSError, ValueError):
+            meta = None
     from . import vfx
-    vf = (vfx.tonemap_filters("hable") if meta.get("hdr") else []) + \
-         ["scale=540:960" if meta.get("vertical") else "scale=960:540", "fps=30", "format=yuv420p"]
+    if meta is not None:
+        hdr = bool(meta.get("hdr"))
+    else:                                   # not in the catalogue: ask the file
+        from . import ffutil
+        try:
+            hdr = ffutil.probe(cands[0]).is_hdr
+        except Exception:
+            hdr = False
+    # short side 540 and the picture's own aspect (ffmpeg has already applied the display rotation)
+    vf = (vfx.tonemap_filters("hable") if hdr else []) + \
+         ["scale='if(gt(iw,ih),-2,540)':'if(gt(iw,ih),540,-2)'", "fps=30", "format=yuv420p"]
     out.parent.mkdir(exist_ok=True)
     tmp = out.with_suffix(".part.mp4")
     with _proxy_lock:
@@ -228,9 +271,14 @@ def make_proxy(root: Path, stem: str) -> Path | None:
         r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(cands[0]), "-an", "-vf", ",".join(vf),
                             "-c:v", "libx264", "-crf", "27", "-preset", "veryfast", "-g", "10",
                             "-movflags", "+faststart", str(tmp)], capture_output=True)
-        if r.returncode != 0:
+        if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+            tmp.unlink(missing_ok=True)
+            why = (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["ffmpeg failed"])[-1]
+            _proxy_failed[stem] = sig + (f"could not prepare {cands[0].name}: {why[:200]}",)
+            print(f"proxy {cands[0].name}: {why}", file=sys.stderr)
             return None
         os.replace(tmp, out)
+    _proxy_failed.pop(stem, None)
     return out
 
 
@@ -953,7 +1001,8 @@ class Handler(SimpleHTTPRequestHandler):
         pm = re.match(r"^/proxy/([^/\\:]+)\.mp4$", unquote(route))
         if pm and not pm.group(1).startswith(".") and not (self.root / "proxy" / f"{pm.group(1)}.mp4").exists():
             if make_proxy(self.root, pm.group(1)) is None:
-                return self._json(404, {"error": "no source clip for " + pm.group(1)})
+                why = proxy_error(pm.group(1)) or "no source clip for " + pm.group(1)
+                return self._json(404 if why.startswith("no source") else 422, {"error": why})
         path = Path(self.translate_path(self.path))
         if self.headers.get("Range") and path.is_file():
             return self._send_bytes(path, mimetypes.guess_type(str(path))[0] or "application/octet-stream")

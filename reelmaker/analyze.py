@@ -283,7 +283,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
             else faces_mod.FaceTrack(det_times, np.full(det_times.size, 0.5),
                                      np.full(det_times.size, 0.5),
                                      np.zeros(det_times.size), np.zeros(det_times.size)))
-    horizon = compose.track_horizon(det_stack, det_times)
+    horizon = compose.track_horizon(det_stack, det_times, aspect=info.aspect)
 
     # Where a face is confidently found, it beats saliency for framing.
     if face.conf.size and face.conf.max() > 0.2:
@@ -459,7 +459,7 @@ def analyze_still(path: str | Path, *, verbose: bool = False,
     face = (faces_mod.detect(stack, det_times) if detect_faces
             else faces_mod.FaceTrack(det_times, np.array([0.5]), np.array([0.5]),
                                      np.zeros(1), np.zeros(1)))
-    horizon = compose.track_horizon(stack, det_times)
+    horizon = compose.track_horizon(stack, det_times, aspect=info.aspect)
     if float(face.conf[0]) > 0.2:
         sx, sy = float(face.x[0]), float(face.y[0])
 

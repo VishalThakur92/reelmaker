@@ -68,8 +68,12 @@ def _horizon_in(frame: np.ndarray) -> tuple[float, float]:
     return (lo + i + 0.5) / h, conf
 
 
-def track_horizon(frames: np.ndarray, times: np.ndarray | None = None) -> HorizonTrack:
-    """frames: (n, h, w) uint8. Horizon position and roll over time."""
+def track_horizon(frames: np.ndarray, times: np.ndarray | None = None,
+                  aspect: float | None = None) -> HorizonTrack:
+    """frames: (n, h, w) uint8. Horizon position and roll over time.
+
+    aspect: the source's display width/height. Analysis frames are a fixed size,
+    so a vertical source arrives squashed; roll is measured in source pixels."""
     n = frames.shape[0]
     if times is None:
         times = np.arange(n, dtype=float)
@@ -79,6 +83,9 @@ def track_horizon(frames: np.ndarray, times: np.ndarray | None = None) -> Horizo
     ys, rolls, confs = [], [], []
     w = frames.shape[2]
     third = max(2, w // 3)
+    # Height of one analysis row relative to one analysis column, in source pixels.
+    # 1.0 for 16:9 into 384x216; about 3.16 for 9:16 footage.
+    row_scale = (w / frames.shape[1]) / aspect if aspect else 1.0
     for i in range(n):
         f = frames[i]
         y, c = _horizon_in(f)
@@ -87,7 +94,7 @@ def track_horizon(frames: np.ndarray, times: np.ndarray | None = None) -> Horizo
         yr, cr = _horizon_in(f[:, -third:])
         roll = 0.0
         if cl > 0.15 and cr > 0.15:
-            dy = (yl - yr) * f.shape[0]
+            dy = (yl - yr) * f.shape[0] * row_scale
             dx = w - third
             roll = float(np.degrees(np.arctan2(dy, dx)))
             if abs(roll) > MAX_ROLL_DEG * 2:

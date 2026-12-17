@@ -63,18 +63,13 @@ class BeatGrid:
         return bool(np.min(np.abs(self.downbeats - t)) <= tol)
 
 
-def onset_envelope(pcm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    if pcm.size < HOP * 4:
-        return np.zeros(0), np.zeros(0)
-    _, _, spec = signal.stft(
-        pcm, fs=SR, nperseg=NPERSEG, noverlap=NPERSEG - HOP,
-        window="hann", boundary=None, padded=False,
-    )
-    mag = np.abs(spec)
-    # Log-compress: perceptually closer, and stops one loud bass note dominating.
-    mag = np.log1p(mag * 50.0)
-    flux = np.diff(mag, axis=1, prepend=mag[:, :1])
-    flux = np.maximum(flux, 0.0).sum(axis=0)
+# Bands for the phase-lock envelope: kick, body, hats. Summed over every bin,
+# the flux is dominated by broadband hats, and a hat pattern on the offbeats
+# pulled the grid half a beat off the kicks.
+PHASE_BANDS = (0.0, 200.0, 2000.0, SR / 2 + 1)
+
+
+def _clean(flux: np.ndarray) -> np.ndarray:
     flux = ndimage.uniform_filter1d(flux, size=3, mode="nearest")
     # Subtract a moving baseline so quiet passages still yield usable peaks.
     # Keep the window well under one beat: a long window treats the beat itself
@@ -82,9 +77,33 @@ def onset_envelope(pcm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     base = ndimage.median_filter(flux, size=int(FPS * 0.25) | 1, mode="nearest")
     env = np.maximum(flux - base, 0.0)
     peak = np.percentile(env, 99) or 1.0
-    env = np.clip(env / peak, 0.0, 1.0)
+    return np.clip(env / peak, 0.0, 1.0)
+
+
+def onset_envelope(pcm: np.ndarray, *, bands: bool = False):
+    """Onset strength per frame, 0..1, and the frame times.
+
+    bands=True also returns a band-balanced envelope (each band normalised on
+    its own, then averaged) for locking the beat phase.
+    """
+    if pcm.size < HOP * 4:
+        return (np.zeros(0), np.zeros(0), np.zeros(0)) if bands else (np.zeros(0), np.zeros(0))
+    _, _, spec = signal.stft(
+        pcm, fs=SR, nperseg=NPERSEG, noverlap=NPERSEG - HOP,
+        window="hann", boundary=None, padded=False,
+    )
+    mag = np.abs(spec)
+    # Log-compress: perceptually closer, and stops one loud bass note dominating.
+    mag = np.log1p(mag * 50.0)
+    flux = np.maximum(np.diff(mag, axis=1, prepend=mag[:, :1]), 0.0)
+    env = _clean(flux.sum(axis=0))
     times = np.arange(env.size) / FPS + FRAME_OFFSET
-    return env, times
+    if not bands:
+        return env, times
+    freqs = np.fft.rfftfreq(NPERSEG, 1 / SR)
+    per = [_clean(flux[(freqs >= lo) & (freqs < hi)].sum(axis=0))
+           for lo, hi in zip(PHASE_BANDS[:-1], PHASE_BANDS[1:])]
+    return env, times, np.mean(per, axis=0)
 
 
 def _estimate_bpm(env: np.ndarray) -> float:
@@ -160,13 +179,16 @@ def analyze_music(path: str | Path, *, verbose: bool = False) -> BeatGrid:
     path = Path(path)
     pcm = pcm_mono(path, sample_rate=SR)
     duration = pcm.size / SR if pcm.size else 0.0
-    env, times = onset_envelope(pcm)
+    env, times, phase_env = onset_envelope(pcm, bands=True)
     if env.size == 0:
         return BeatGrid(120.0, np.zeros(0), np.zeros(0), env, times, np.zeros(0), duration)
 
     bpm = _estimate_bpm(env)
     period = 60.0 / bpm * FPS
-    offset = _lock_phase(env, period)
+    # Measured against known grids: on a kick + offbeat-hat track the full-band
+    # envelope put the grid 219 ms (half a beat) off the kicks, the band-balanced
+    # one 5 ms; on the reel song 240 ms early against 18 ms.
+    offset = _lock_phase(phase_env, period)
     beat_frames = np.arange(offset, env.size - 1, period)
     beats = beat_frames / FPS + FRAME_OFFSET
 

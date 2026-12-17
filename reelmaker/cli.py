@@ -48,7 +48,9 @@ def _parser() -> argparse.ArgumentParser:
 
     g = p.add_argument_group("story")
     g.add_argument("--shots", help="play exactly these shots: a text file, one per line, "
-                   "`file in duration [speed= x= zoom=on|off trans=]`; overrides shot selection")
+                   "`file in duration [speed= x= y= scale= zoom=on|off trans= ramp= fx=on|off "
+                   "grade=auto|off|custom gsat= gcon= gwarm= gbri= blur=]`; overrides shot "
+                   "selection, so -d and --variants do not apply")
     g.add_argument("--order", choices=["score", "chronological"], default="score",
                    help="shot order: best-first (default) or in capture order")
     g.add_argument("--places", help="comma-separated location names, in order of travel")
@@ -158,10 +160,14 @@ def _parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("encode / run")
     g.add_argument("--fps", type=int, default=30, choices=[24, 25, 30, 50, 60])
     g.add_argument("--crf", type=int, default=19, help="quality, lower is better")
-    g.add_argument("--preset", default="medium", help="x264 preset")
-    g.add_argument("--size", default=None, help="output size WIDTHxHEIGHT, e.g. 1440x2560 (default 1080x1920)")
+    g.add_argument("--preset", default="medium", help="x264 preset",
+                   choices=["ultrafast", "superfast", "veryfast", "faster", "fast",
+                            "medium", "slow", "slower", "veryslow", "placebo"])
+    g.add_argument("--size", default=None,
+                   help="output size WIDTHxHEIGHT, e.g. 1440x2560 (default 1080x1920); "
+                        "keep it 9:16, other shapes stretch the picture")
     g.add_argument("--bitrate", type=float, default=None,
-                   help="target video bitrate in Mbps (VBR, peaks capped at 1.25x) instead of --crf")
+                   help="target video bitrate in Mbps (VBR, peaks capped at 1.15x) instead of --crf")
     g.add_argument("--maxrate", type=float, default=None, help="peak bitrate cap in Mbps (default 1.15x --bitrate)")
     g.add_argument("--two-pass", action="store_true", help="two-pass encode with --bitrate (better worst frames)")
     g.add_argument("--codec", choices=["h264", "hevc"], default="h264")
@@ -203,7 +209,9 @@ def _input_root(inputs: list[str]) -> Path | None:
 
 
 def _build_cues(args, plan, grid, workdir: Path,
-                extra: list | None = None) -> Path | None:
+                extra: list | None = None, transcribe: bool = False) -> Path | None:
+    """Caption cues as an .ass file. `transcribe` reads speech from the rendered
+    reel at args.out, so only the call made after a render may set it."""
     cues: list[captions.Cue] = list(extra or [])
     hook_end = min(2.6, plan.duration * 0.22)
     if args.hook_dur:
@@ -230,16 +238,14 @@ def _build_cues(args, plan, grid, workdir: Path,
             lines = [l.strip() for l in text.splitlines() if l.strip()]
             start = hook_end if args.hook else 0.2
             if len(lines) > 1:
-                cues += [c for c in captions.beat_cues(
-                    lines, grid.beats if grid else None, plan.duration, style="pop")
-                    if c.start >= start - 0.01]
+                # Spread every line over the time after the hook (filtering
+                # afterwards dropped the lines that fell under it).
+                cues += captions.beat_cues(lines, grid.beats if grid else None,
+                                           plan.duration, style="pop", start=start)
             else:
                 cues += captions.chunk_script(" ".join(lines), plan.duration, start=start)
-    elif args.transcribe:
-        if not captions.whisper_available():
-            print("  note: --transcribe needs faster-whisper "
-                  "(pip install faster-whisper)", file=sys.stderr)
-        else:
+    elif args.transcribe and transcribe and captions.whisper_available():
+        if Path(args.out).exists():
             print("  transcribing (first run downloads a model)...")
             tmp = workdir / "_speech.wav"
             from .ffutil import FFMPEG, run
@@ -251,6 +257,104 @@ def _build_cues(args, plan, grid, workdir: Path,
     if not cues:
         return None
     return captions.write_ass(sorted(cues, key=lambda c: c.start), workdir / "captions.ass")
+
+
+def _cache_options(args, clip: Path, src: Path, raw_opts) -> str:
+    """The analysis settings that differ from the defaults, for the cache key.
+
+    Empty for a default run, so analyses cached before these were keyed still hit.
+    """
+    parts = []
+    if src != clip:
+        parts.append(f"stab={src.name}")      # the name carries the vidstab settings
+    if args.no_faces:
+        parts.append("nofaces")
+    if clip.suffix.lower() in VIDEO_EXTS:
+        if args.cut_sensitivity != 6.0:
+            parts.append(f"cut={args.cut_sensitivity:g}")
+        if args.tonemap != "hable":
+            parts.append(f"tm={args.tonemap}")
+    elif decode.needs_conversion(clip) and raw_opts != decode.RawOptions():
+        parts.append(f"raw={raw_opts.auto_bright},{raw_opts.camera_wb},{raw_opts.max_edge}")
+    return "|".join(parts)
+
+
+def _sideways_still(a) -> bool:
+    """A JPEG analysed before its EXIF rotation was honoured: the cached analysis
+    kept the stored (sideways) size, so its crop and framing are wrong."""
+    p = a.info.path
+    if not a.is_still or p.suffix.lower() not in (".jpg", ".jpeg"):
+        return False
+    try:
+        from PIL import Image
+        with Image.open(p) as im:          # reads the header only
+            return (im.getexif().get(0x0112) in (5, 6, 7, 8) and im.size[0] != im.size[1]
+                    and (a.info.width, a.info.height) == im.size)
+    except Exception:
+        return False
+
+
+def _check_args(args) -> tuple[int, int] | None:
+    """Reject bad values before any analysis runs (they used to fail late, inside
+    ffmpeg, or do nothing). Returns the parsed --size."""
+    size = None
+    if args.size:
+        try:
+            w, h = (int(v) for v in args.size.lower().split("x"))
+        except ValueError:
+            raise SystemExit(f"--size must look like 1440x2560, not {args.size!r}")
+        if w < 2 or h < 2:
+            raise SystemExit(f"--size must be at least 2x2, not {args.size!r}")
+        if abs(w / h - 9 / 16) > 0.01:
+            # The crop is always 9:16, so any other size stretches the picture.
+            print(f"  warning: --size {args.size} is not 9:16; the picture will be "
+                  f"stretched to fit (use e.g. 1080x1920 or 720x1280)", file=sys.stderr)
+        size = (w - w % 2, h - h % 2)
+    if args.variants < 1:
+        raise SystemExit("--variants must be 1 or more")
+    if args.duration is not None and args.duration <= 0:
+        raise SystemExit("-d/--duration must be more than 0 seconds")
+    for flag, val in (("--bitrate", args.bitrate), ("--maxrate", args.maxrate)):
+        if val is not None and val <= 0:
+            raise SystemExit(f"{flag} must be more than 0 Mbps")
+    if not Path(args.out).suffix:
+        raise SystemExit(f"-o/--out needs a file extension, e.g. {args.out}.mp4")
+    if args.bitrate is None:
+        unused = [f for f, on in (("--two-pass", args.two_pass), ("--maxrate", args.maxrate)) if on]
+        if unused:
+            print(f"  note: {' and '.join(unused)} only apply with --bitrate; "
+                  "this is a single-pass --crf encode", file=sys.stderr)
+    if args.hook_at is not None and not args.hook_clip:
+        print("  note: --hook-at only applies with --hook-clip; ignored", file=sys.stderr)
+    # Only warn when it reads as a path: a caption file extension, or a folder
+    # that exists. Plain text such as "Day 1/3" has a separator but no folder.
+    cap = Path(args.captions) if args.captions else None
+    if cap is not None and not cap.exists() and (
+            cap.suffix.lower() in (".txt", ".srt", ".ass")
+            or (("/" in args.captions or "\\" in args.captions)
+                and str(cap.parent) not in ("", ".") and cap.parent.is_dir())):
+        print(f"  warning: --captions file not found: {args.captions} "
+              "(it will be shown as caption text)", file=sys.stderr)
+    if args.shots:
+        ignored = [f for f, on in (("-d", args.duration is not None),
+                                   ("--variants", args.variants > 1)) if on]
+        if ignored:
+            print(f"  note: {' and '.join(ignored)} do not apply to a --shots list; "
+                  "it plays exactly as written", file=sys.stderr)
+            args.variants = 1
+    return size
+
+
+def _music_problem(path: Path) -> str | None:
+    """Why this file cannot be the music, or None. Checked up front: an unreadable
+    file used to end in a traceback, and one with no audio in a failed render."""
+    from .ffutil import FFPROBE, run
+    try:
+        out = run([FFPROBE, "-v", "error", "-select_streams", "a",
+                   "-show_entries", "stream=index", "-of", "csv=p=0", str(path)]).stdout
+    except FFError as e:
+        return e.args[0].strip().splitlines()[-1]
+    return None if out.strip() else "it has no audio stream"
 
 
 def _parse_look(text: str | None) -> dict | None:
@@ -303,6 +407,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
 
+    size = _check_args(args)
+    shot_specs = None
+    if args.shots:
+        # Read now, so a missing file or a typo is reported before any analysis.
+        try:
+            shot_specs = parse_shots(Path(args.shots))
+        except (OSError, UnicodeDecodeError) as e:
+            raise SystemExit(f"--shots {args.shots}: cannot read it "
+                             f"({e.strerror if isinstance(e, OSError) else 'not UTF-8 text; save it as UTF-8'})")
+
+    if args.transcribe and not captions.whisper_available():
+        print("  note: --transcribe needs faster-whisper "
+              "(pip install faster-whisper)", file=sys.stderr)
+
     style = styles.get(args.style)
     keep_audio = args.keep_audio
     if keep_audio is None:
@@ -329,6 +447,20 @@ def main(argv: list[str] | None = None) -> int:
     if not clips:
         print("error: no inputs left after skipping undecodable files", file=sys.stderr)
         return 1
+
+    # Check the music before any analysis or stabilisation, so a bad -m file
+    # fails in a second rather than after the whole footage pass.
+    music_path: Path | None = None
+    if args.music:
+        found = collect_media([args.music], AUDIO_EXTS | VIDEO_EXTS)
+        if not found:
+            print(f"error: music file not found: {args.music}", file=sys.stderr)
+            return 1
+        music_path = found[0]
+        problem = _music_problem(music_path)
+        if problem:
+            print(f"error: cannot use {music_path.name} as music: {problem}", file=sys.stderr)
+            return 1
 
     # Stabilisation runs before analysis: it changes framing and motion, so the
     # analyser must see the same picture the renderer will.
@@ -363,9 +495,6 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     metas = [meta_mod.read_meta(c) for c in clips]
-    names = [n for n in (args.places or "").split(",") if n.strip()] or None
-    places = meta_mod.group_places(metas, _input_root(args.inputs), names=names,
-                                   gap_hours=args.place_gap_hours)
     by_path = {m.path: m for m in metas}
 
     n_photos = sum(1 for c in clips if c.suffix.lower() in IMAGE_EXTS)
@@ -377,13 +506,26 @@ def main(argv: list[str] | None = None) -> int:
 
     t0 = time.time()
     analyses = []
+    done: list[Path] = []
     for c in clips:
-        a = None if args.no_cache else cache.load(c)
+        src = stab_map.get(c, c)
+        ckey = _cache_options(args, c, src, raw_opts)
+        a = None if args.no_cache else cache.load(c, ckey)
+        if a is not None and not ckey and a.source_path is not None and not a.is_still:
+            a = None      # a stabilised analysis saved before the key named it
+        if a is not None:
+            # A pickle written from another folder may hold the relative path it
+            # was given then. Anything relative in it can only be this file.
+            if not a.info.path.is_absolute():
+                a.info.path = c
+            if a.source_path is not None and not a.source_path.is_absolute():
+                a.source_path = c
+            if _sideways_still(a):
+                a = None
         if a is not None and not args.quiet:
             print(f"  {c.name}: cached")
         if a is None:
             try:
-                src = stab_map.get(c, c)
                 a = analyze_media(src, verbose=not args.quiet,
                                   detect_faces=not args.no_faces, raw_opts=raw_opts,
                                   cut_sensitivity=args.cut_sensitivity,
@@ -399,14 +541,21 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  skip {c.name}: too short or unreadable", file=sys.stderr)
                 continue
             if not args.no_cache:
-                cache.save(c, a)
+                cache.save(c, a, ckey)
         m = by_path.get(c)
         a.capture_time = m.capture_time if m else 0.0
-        a.place = places.get(c, "")
         analyses.append(a)
+        done.append(c)
     if not analyses:
         print("error: none of the inputs could be analysed", file=sys.stderr)
         return 1
+    # Group places from the files that were analysed: a skipped, unreadable file
+    # used to add a location of its own.
+    names = [n for n in (args.places or "").split(",") if n.strip()] or None
+    places = meta_mod.group_places([by_path[c] for c in done], _input_root(args.inputs),
+                                   names=names, gap_hours=args.place_gap_hours)
+    for c, a in zip(done, analyses):
+        a.place = places.get(c, "")
     log(f"analysed in {time.time() - t0:.1f}s")
 
     distinct = [p for p in dict.fromkeys(a.place for a in analyses) if p]
@@ -414,13 +563,7 @@ def main(argv: list[str] | None = None) -> int:
         log(f"  locations: {', '.join(distinct)}")
 
     grid: BeatGrid | None = None
-    music_path: Path | None = None
-    if args.music:
-        found = collect_media([args.music], AUDIO_EXTS | VIDEO_EXTS)
-        if not found:
-            print(f"error: music file not found: {args.music}", file=sys.stderr)
-            return 1
-        music_path = found[0]
+    if music_path is not None:
         grid = analyze_music(music_path, verbose=not args.quiet)
     else:
         log("  no music track: pacing from the style's own tempo")
@@ -446,6 +589,10 @@ def main(argv: list[str] | None = None) -> int:
                        if a.label.lower() == want.name.lower()
                        or a.path.name.lower() == want.name.lower()]
             hit = by_name[0] if len(by_name) == 1 else None
+            if len(by_name) > 1:
+                raise SystemExit(f"--hook-clip {args.hook_clip!r} matches several input files ("
+                                 + ", ".join(str(a.source_path or a.path) for a in by_name)
+                                 + "); give its path")
         if hit is None:
             raise SystemExit(f"--hook-clip {args.hook_clip!r} matches none of the "
                              f"{len(analyses)} input files")
@@ -457,20 +604,31 @@ def main(argv: list[str] | None = None) -> int:
             loudness = float(args.loudness)
         except ValueError:
             raise SystemExit(f"--loudness wants LUFS or 'off', got {args.loudness!r}")
-    shot_specs = parse_shots(Path(args.shots)) if args.shots else None
     for v in range(args.variants):
         if shot_specs is not None:
             plan = build_shot_plan(analyses, shot_specs, style, grid=grid,
                                    xfade=not args.no_transitions)
         else:
+            # Pick the music start before planning, so cuts follow the beats of the
+            # part of the song that actually plays (findings 8 and 41).
+            plan_start = args.music_start
+            if plan_start is None and music_path is not None:
+                plan_start = music_offset(music_path, duration, grid)
             plan = build_plan(
                 analyses, grid, style, duration=duration, seed=args.seed + v,
                 hook_clip=hook_clip,
                 order=args.order, xfade=not args.no_transitions,
                 hook_at=args.hook_at,
+                music_start=plan_start if music_path is not None else None,
             )
+            if (hook_clip is not None and plan.segments
+                    and plan.segments[0].src.resolve() != hook_clip.resolve()):
+                print(f"  warning: --hook-clip {args.hook_clip!r} could not open the reel "
+                      "(no shot in it is long enough for the first slot)", file=sys.stderr)
         start = args.music_start
-        if start is None and music_path is not None:
+        if shot_specs is None and music_path is not None:
+            start = plan_start                     # the start the plan was built for
+        elif start is None and music_path is not None:
             start = music_offset(music_path, plan.duration, grid)
         music_avail = None
         if music_path is not None:
@@ -501,6 +659,9 @@ def main(argv: list[str] | None = None) -> int:
         label = "" if args.variants == 1 else f" [variant {v + 1}/{args.variants}]"
         if args.dry_run or not args.quiet:
             print(f"\nedit plan{label}: {plan.summary()}")
+            if music_path is not None:
+                print(f"music start: {start or 0.0:.2f}s"
+                      + (" (auto)" if args.music_start is None else ""))
             if punches.zooms:
                 big = sum(1 for _, a in punches.zooms if a >= 0.06)
                 print(f"punch-ins ({punch}): {len(punches.zooms)} on the beat, "
@@ -522,20 +683,26 @@ def main(argv: list[str] | None = None) -> int:
         # A draft trades sharpness and encode quality for speed, but keeps the
         # grade, LUT, transitions and timing intact - those are what you audition.
         if args.preview:
-            out_h = max(256, (args.preview_height // 2) * 2)
-            out_w = max(2, int(round(out_h * 9 / 16 / 2)) * 2)
+            if size:
+                # An explicit --size is the draft size too (it used to be dropped).
+                out_w, out_h = size
+            else:
+                out_h = max(256, (args.preview_height // 2) * 2)
+                out_w = max(2, int(round(out_h * 9 / 16 / 2)) * 2)
             geom = dict(out_w=out_w, out_h=out_h, supersample=1.0,
                         scale_flags="bilinear", audio_bitrate="96k")
             enc = dict(crf=max(args.crf, 30), preset="ultrafast")
             smooth = False
+            if v == 0:
+                dropped = [f for f, on in (("--bitrate", args.bitrate), ("--two-pass", args.two_pass),
+                                           ("--audio-bitrate", args.audio_bitrate)) if on]
+                if dropped:
+                    print(f"  note: --preview ignores {', '.join(dropped)} "
+                          "(a draft is a fast CRF encode)", file=sys.stderr)
         else:
             geom, enc, smooth = {}, {}, not args.no_smooth_slowmo
-            if args.size:
-                try:
-                    w, h = (int(v) for v in args.size.lower().split("x"))
-                except ValueError:
-                    raise SystemExit(f"--size must look like 1440x2560, not {args.size!r}")
-                geom = dict(out_w=w - w % 2, out_h=h - h % 2)
+            if size:
+                geom = dict(out_w=size[0], out_h=size[1])
             if args.audio_bitrate:
                 geom["audio_bitrate"] = args.audio_bitrate
 
@@ -591,6 +758,7 @@ def main(argv: list[str] | None = None) -> int:
                     log(f"  sky replacement on {len(masks)}/{len(plan.segments)} shots")
                 else:
                     log("  sky replacement: no shot had a confident, in-frame horizon")
+            extra = None
             opts.ass_path = _build_cues(args, plan, grid, workdir)
             if args.preview:
                 log(f"rendering DRAFT {opts.out_w}x{opts.out_h} -> {out_path} "
@@ -615,8 +783,11 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print("  note: nothing trackable found for --track-text",
                           file=sys.stderr)
-            if args.transcribe and captions.whisper_available():
-                opts.ass_path = _build_cues(args, plan, grid, workdir)
+            if args.transcribe and not args.captions and captions.whisper_available():
+                # Now the reel exists: transcribe it and render again with the
+                # cues (keeping any tracked text from above).
+                opts.ass_path = _build_cues(args, plan, grid, workdir, extra=extra,
+                                            transcribe=True)
                 if opts.ass_path:
                     render(plan, out_path, opts, verbose=not args.quiet)
             log(f"done in {time.time() - t1:.1f}s -> {out_path.resolve()}")

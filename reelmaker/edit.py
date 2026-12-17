@@ -1,7 +1,9 @@
 """The edit decision engine: pick shots, order them, and set per-shot treatment."""
 from __future__ import annotations
 
+import math
 import random
+import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -63,6 +65,8 @@ class Segment:
     grade_mode: str = "auto"         # auto | off | custom
     grade_custom: dict | None = None # saturation, contrast, warmth, brightness
     blur_mode: str = "default"       # default (follow the reel) | auto | light | off
+    frame_x: float | None = None     # crop centre set by hand (shot list x=), for the plan summary
+    trans_locked: bool = False       # transition named in a shot list: never replaced automatically
 
 
 @dataclass
@@ -87,11 +91,30 @@ class EditPlan:
             kind = "photo" if s.is_still else "video"
             place = f" [{s.place}]" if s.place else ""
             mark = "*" if s.new_place else " "
+            # Per-shot settings from a shot list, shown only when not the default,
+            # so a plan can be checked against the list it came from.
+            extra = []
+            if s.frame_x is not None:
+                extra.append(f"x{s.frame_x:.2f}")
+            if s.frame_y is not None:
+                extra.append(f"y{s.frame_y:.2f}")
+            if s.frame_zoom > 0:
+                extra.append(f"s{s.frame_zoom:.2f}")
+            if not s.fx_enabled:
+                extra.append("fx:off")
+            if s.grade_mode != "auto":
+                g = ""
+                if s.grade_mode == "custom" and s.grade_custom:
+                    g = "(" + ",".join(f"{k[:3]}{v:g}" for k, v in sorted(s.grade_custom.items())) + ")"
+                extra.append(f"grade:{s.grade_mode}{g}")
+            if s.blur_mode != "default":
+                extra.append(f"blur:{s.blur_mode}")
+            extra_txt = (" " + " ".join(extra)) if extra else ""
             lines.append(
                 f" {mark}{i:2d}. {s.timeline_start:6.2f}s +{s.duration:4.2f}s  "
                 f"{(s.label or s.src.name)[:20]:20s} @{s.src_in:5.2f}s {kind} {s.transition:10s}"
                 f"{('%.2f' % s.trans_dur) if s.trans_dur else '    ':>5s}"
-                f" z{s.zoom_from:.2f}>{s.zoom_to:.2f} {s.scene:9s}{sp}{place}{tag}"
+                f" z{s.zoom_from:.2f}>{s.zoom_to:.2f} {s.scene:9s}{sp}{extra_txt}{place}{tag}"
             )
         return "\n".join(lines)
 
@@ -110,7 +133,7 @@ def _pick(pool: list[Candidate], need_src: float, used: dict[Path, float],
     best, best_val = None, -1e9
     for c in pool:
         if after is not None and \
-                _moment(c.clip, c.window(need_src)[0]) < _moment_back(after, 0.25):
+                _moment(c.clip, c.window(need_src)[0]) < _moment_back(after, 0.05):
             continue
         span = c.shot_end - c.shot_start
         if span < need_src * 0.85:
@@ -226,7 +249,7 @@ def _assign_transitions(segments: list[Segment], style: Style, *, enabled: bool)
         seg, prev = segments[i], segments[i - 1]
         if seg.new_place:
             continue                      # location changes keep their whip
-        if seg.transition != "cut":
+        if seg.trans_locked or seg.trans_dur > 0:
             continue                      # an explicit choice (shot list) is never overwritten
         if i % style.xfade_every != 0:
             continue
@@ -249,8 +272,15 @@ def _blend(prev: Segment, seg: Segment, name: str, want: float) -> bool:
     in_speed = motion.keyframes(seg.ramp, seg.duration)[0][1] if seg.ramp is not None else seg.speed
     tail_room = max(0.0, min(prev.shot_end, prev.src_duration) - prev.src_out) / max(out_speed, 1e-6)
     lead_room = max(0.0, seg.src_in - max(seg.shot_start, 0.0)) / max(in_speed, 1e-6)
+    # A photo is the same frame for as long as it is needed: it can lend any amount.
+    if prev.is_still:
+        tail_room = float("inf")
+    if seg.is_still:
+        lead_room = float("inf")
     half = min(half, tail_room - prev.tail_out, lead_room - seg.lead_in)
-    if half < 0.08:
+    # Too brief to read below 0.16 s - unless the style asks for that short a
+    # blend (hype's 0.12 s), which then plays at its full length.
+    if half < min(0.08, want / 2) - 1e-9:
         return False
     seg.transition = name
     seg.trans_dur = half * 2
@@ -262,17 +292,35 @@ def _blend(prev: Segment, seg: Segment, name: str, want: float) -> bool:
 def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style,
                *, duration: float, seed: int = 0, hook_clip: Path | None = None,
                order: str = "score", xfade: bool = True,
-               hook_at: float | None = None) -> EditPlan:
+               hook_at: float | None = None,
+               music_start: float | None = None) -> EditPlan:
+    """music_start: where in the track the reel's music begins. Given, the plan is
+    built in played time - cuts, downbeat flashes and slow-motion slots follow the
+    part of the song that plays. None keeps the old behaviour: the reel opens on
+    the track's first detected beat, which only lines up when the music is later
+    started on a beat."""
     rng = random.Random(seed)
 
     if grid is None or grid.beats.size < 4:
         empty = np.zeros(0)
         grid_for_cuts = BeatGrid(110.0, empty, empty, empty, empty, empty, duration)
+        beat_grid = grid
+    elif music_start is not None:
+        # Shift the whole grid so 0 is the first played moment of the music.
+        grid_for_cuts = replace(
+            grid, beats=grid.beats - music_start, downbeats=grid.downbeats - music_start,
+            env_times=grid.env_times - music_start, sections=grid.sections - music_start)
+        beat_grid = grid_for_cuts
     else:
-        grid_for_cuts = grid
+        grid_for_cuts = beat_grid = grid
     slots = cut_plan(grid_for_cuts, duration, beats_per_cut=style.beats_per_cut)
     if not slots:
         raise SystemExit("Could not build a cut plan - check the music track and duration.")
+    if music_start is not None and slots[0][0] > 0:
+        # The opening shot starts with the music, before its first beat; every
+        # later cut stays on a beat of the music as heard.
+        slots[0] = (0.0, slots[0][1])
+    origin = slots[0][0]          # grid time of the plan's 0 s
 
     rhythm = slots[:-1] if len(slots) > 1 else slots
     MIN_SLOT = max(0.30, 0.55 * min(e - s for s, e in rhythm))
@@ -286,10 +334,22 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
 
     s0, e0 = slots[0]
     if style.hold_first > 0 and len(slots) > 1:
-        shift = min(style.hold_first, slots[1][1] - slots[1][0] - 0.25)
-        if shift > 0:
-            slots[0] = (s0, e0 + shift)
-            slots[1] = (slots[1][0] + shift, slots[1][1])
+        # Hold the hook by whole beats: a fixed number of seconds moved the
+        # first cut off the beat (0.2 s at 120 BPM put it between two kicks).
+        # The shot after the hook must keep at least MIN_SLOT, or the merge
+        # below folds it into the hook and the hold doubles; hold fewer beats
+        # (none at all if even one does not fit) instead.
+        period = grid_for_cuts.beat_period
+        for k in range(max(1, int(round(style.hold_first / period))), 0, -1):
+            new_e = e0 + k * period
+            if grid_for_cuts.beats.size:
+                new_e = grid_for_cuts.snap(new_e)
+            rest = [(s, e) for s, e in slots[1:] if e > new_e + 0.05]
+            if rest and new_e > e0 and (rest[0][1] - new_e >= MIN_SLOT
+                                        or abs(rest[0][0] - new_e) < 0.05):
+                rest[0] = (new_e, rest[0][1])
+                slots = [(s0, new_e)] + rest
+                break
 
     merged: list[tuple[float, float]] = []
     for s, e in slots:
@@ -392,7 +452,7 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
     slow_slots: set[int] = set()
     if style.slowmo_count and len(slots) > 3:
         ranked = sorted(range(1, len(slots)),
-                        key=lambda i: (grid.strength_at(slots[i][0]) if grid else 0.0, i),
+                        key=lambda i: (beat_grid.strength_at(slots[i][0]) if beat_grid else 0.0, i),
                         reverse=True)
         slow_slots = set(ranked[: style.slowmo_count])
 
@@ -400,7 +460,18 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
     trans_margin = (style.xfade_dur / 2 if (xfade and style.xfade_pool
                                             and style.xfade_every > 0) else 0.0)
 
-    time_cursor: dict[int, tuple[float, str, float]] = {}
+    # One forward cursor for the whole reel, plus how far each take has played.
+    # A cursor per band let the next band (or a window sliding inside its shot)
+    # replay an earlier moment of a take already on screen.
+    journey_at: tuple[float, str, float] | None = None
+    reached_in: dict[Path, float] = {}
+
+    def no_rewind(cands: list[Candidate], want: float) -> list[Candidate]:
+        if not slot_scope:
+            return cands
+        return [c for c in cands if c.clip.is_still
+                or c.window(want)[0] >= reached_in.get(c.clip.path, -1.0) - 0.05]
+
     segments: list[Segment] = []
     used: dict[Path, float] = {}
     taken: list[tuple[Path, float, float]] = []
@@ -416,8 +487,8 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
         # Which part of the footage may this slot draw from?
         if slot_scope:
             scoped, forward = slot_scope[idx], slot_chain[idx]
-            # Within one clip, keep moving forward through it.
-            cursor = time_cursor.get(id(scoped))
+            # Keep moving forward through the journey.
+            cursor = journey_at
         else:
             scoped, forward, cursor = pool, [], None
 
@@ -432,17 +503,25 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
                 chosen = min(pick_from, key=lambda c: abs(c.shot_start - hook_at))
             elif forced:
                 chosen = _pick(forced, need_src, used, None, taken, clip_budget)
+                if chosen is None:
+                    # No shot in it fills the opening slot: open on its longest
+                    # one, cut to whole beats, rather than quietly on another clip.
+                    chosen = max(forced, key=lambda c: c.shot_end - c.shot_start)
+                    print(f"  note: --hook-clip {hook_clip.name}: its longest shot is "
+                          f"{chosen.shot_end - chosen.shot_start:.2f}s, shorter than the "
+                          f"{slot_len:.2f}s opening; the hook is shortened", file=sys.stderr)
         if chosen is None:
             chosen = _pick(scoped, need_src, used, last_src, taken, clip_budget,
                            margin=trans_margin, after=cursor)
             if chosen is None and cursor is not None:
-                chosen = _pick(scoped, need_src, used, last_src, taken,
+                chosen = _pick(no_rewind(scoped, need_src), need_src, used, last_src, taken,
                                clip_budget, margin=trans_margin)
         if chosen is None and scoped:
             # Nothing long enough here: take a shorter piece of this place rather
             # than jumping to another one and breaking the journey.
             for shrink in (0.75, 0.5, 0.35):
-                chosen = _pick(scoped, max(MIN_SLOT, need_src * shrink), used,
+                want_src = max(MIN_SLOT, need_src * shrink)
+                chosen = _pick(no_rewind(scoped, want_src), want_src, used,
                                last_src, taken, clip_budget)
                 if chosen is not None:
                     src_try = chosen.window(max(MIN_SLOT, need_src * shrink))
@@ -450,7 +529,7 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
                     break
         if chosen is None and forward:
             for nxt in forward[1:]:
-                chosen = _pick(nxt, need_src, used, last_src, taken, clip_budget)
+                chosen = _pick(no_rewind(nxt, need_src), need_src, used, last_src, taken, clip_budget)
                 if chosen is not None:
                     break
         if chosen is None and not slot_scope and style.speedup_rate > 1.0:
@@ -472,6 +551,13 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
             src_out = min(src_in + need_src, hi)
         else:
             src_in, src_out = chosen.window(need_src)
+        if src_out - src_in < need_src - 0.01 and grid_for_cuts.beats.size:
+            # A shot shorter than its slot moves every later cut by what it gave
+            # up; give up whole beats so those cuts stay on the beat.
+            period = grid_for_cuts.beat_period
+            whole = np.floor((src_out - src_in) / speed / period + 1e-6) * period
+            if whole >= max(period, MIN_SLOT * 0.9):
+                src_out = src_in + whole * speed
         if src_out - src_in <= 0.05:
             continue
 
@@ -508,13 +594,14 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
             trans = style.transition
         if idx == 0:
             trans = "cut"
-        elif grid is not None and grid.is_downbeat(slot_start) and style.transition != "cut":
-            trans = "flash"
+        elif beat_grid is not None and beat_grid.is_downbeat(slot_start) \
+                and style.transition in ("flash", "mixed"):
+            trans = "flash"       # a dip style keeps its dip: a white flash is not its grammar
         if new_place:
             trans = "whip"        # the location change is the thing to signpost
 
         shake = 0.0
-        if style.shake and grid is not None and grid.strength_at(slot_start) > 0.55:
+        if style.shake and beat_grid is not None and beat_grid.strength_at(slot_start) > 0.55:
             shake = style.shake * rng.uniform(0.7, 1.0)
         if chosen.clip.is_still:
             shake = 0.0
@@ -527,7 +614,9 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
         used[chosen.clip.path] = used.get(chosen.clip.path, 0.0) + segments[-1].duration
         taken.append((chosen.clip.path, src_in, src_out))
         if slot_scope:
-            time_cursor[id(slot_scope[idx])] = _moment(chosen.clip, src_out)
+            here = _moment(chosen.clip, src_out)
+            journey_at = here if journey_at is None else max(journey_at, here)
+            reached_in[chosen.clip.path] = max(reached_in.get(chosen.clip.path, 0.0), src_out)
         last_src = chosen.clip.path
         place_run = place_run + 1 if place == last_place else 1
         last_place = place or last_place
@@ -551,6 +640,19 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
 
     # Top up to the target length if the rhythm could not fill it.
     filled = sum(seg.duration for seg in segments)
+    trim_undo = None
+    if filled < duration - 0.35 and segments and grid_for_cuts.beats.size:
+        # The last slot ends at the reel's length, not on a beat; once shots
+        # came up short that end becomes a cut. End it on the beat before, so
+        # the top-up shot starts on the beat too.
+        last = segments[-1]
+        before = grid_for_cuts.beats[grid_for_cuts.beats <= origin + filled + 0.005]
+        cut = (origin + filled - before[-1]) if before.size else 0.0
+        if 0.005 < cut < grid_for_cuts.beat_period and last.duration - cut >= MIN_SLOT:
+            last.duration -= cut
+            last.src_out -= cut * last.speed
+            filled -= cut
+            trim_undo = (last, cut, len(segments))
     guard = 0
     while filled < duration - 0.35 and guard < 60:
         guard += 1
@@ -584,9 +686,24 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
             chosen = _pick(fallback_tail, MIN_SLOT, used, last_src, taken, 1e9)
         if chosen is None and tail_pool is not pool:
             chosen = _pick(fallback_pool, MIN_SLOT, used, last_src, taken, 1e9)
+        if chosen is None and trim_undo is not None and len(segments) == trim_undo[2]:
+            # The beat trim made the gap too long for any shot left: give the
+            # time back to the last shot and look again for the shorter gap.
+            last, cut, _ = trim_undo
+            last.duration += cut
+            last.src_out += cut * last.speed
+            filled += cut
+            trim_undo = None
+            continue
         if chosen is None:
             break
         src_in, src_out = chosen.window(need)
+        if order == "chronological" and not chosen.clip.is_still \
+                and src_in < reached.get(chosen.clip.path, -1.0) - 0.05:
+            # picked for a shorter window; the longer one slid back over a
+            # moment already played, so start where the take left off
+            src_in = reached[chosen.clip.path]
+            src_out = min(chosen.shot_end, chosen.clip.info.duration, src_in + need)
         if src_out - src_in < 0.2:
             break
         idx = len(segments)
@@ -629,26 +746,64 @@ def build_plan(analyses: list[ClipAnalysis], grid: BeatGrid | None, style: Style
 def add_loop_tail(plan: EditPlan, dur: float = 0.8) -> None:
     """Dissolve the end of the reel back into its opening frames.
 
-    The appended shot is exactly as long as the transition that consumes it, so
-    it adds nothing to the running time - the reel simply ends where it began.
+    The appended shot is all lead-in: it sits under the last `dur` seconds as
+    the blend's overlap (the renderer places a shot's lead-in before its
+    timeline position), so it adds nothing to the running time - the reel
+    simply ends where it began. Its own length is a token millisecond; with
+    the whole fade as its own length it was placed after the reel's end and
+    trimmed away, so --loop rendered no dissolve at all.
     """
     if not plan.segments or plan.duration <= dur * 2:
         return
     first = plan.segments[0]
     span = dur * first.speed
-    if not first.is_still and (first.src_in + span) > min(first.shot_end or 1e9,
-                                                          first.src_duration or 1e9):
-        span = max(0.0, min(first.shot_end or 1e9, first.src_duration or 1e9) - first.src_in)
-        dur = span / max(first.speed, 1e-6)
+    # Play the footage just before the opening, so the fade ends on the very
+    # frame the reel starts with. Playing it from the opening onwards ended the
+    # loop 0.8 s into the first shot, and the restart jumped back.
+    room = first.src_in - max(first.shot_start, 0.0)
+    tail_speed = first.speed
+    if first.is_still:
+        room = span
+    elif first.shot_start <= 1e-3 and room < span:
+        # The opening is near the clip's own start: the renderer holds the
+        # clip's first frame for the lead-in the file cannot supply, so the
+        # fade still ends on the opening frame.
+        room = span
+    elif 0.05 * first.speed <= room < 0.2 * first.speed:
+        # A sliver before the opening (it starts just after a camera cut):
+        # stretch it, down to quarter speed, rather than end the loop on a
+        # later frame than the one the reel opens with.
+        tail_speed = max(0.25 * first.speed, room / dur)
+        span = room
+        dur = room / tail_speed
+    if room >= min(span, 0.2 * first.speed) or tail_speed != first.speed:
+        span = min(span, room)
+        dur = span / max(tail_speed, 1e-6)
+        src_in, src_out = first.src_in - span, first.src_in
+        # the push and drift run into the opening values, not on from them
+        k = dur / max(first.duration, 1e-6)
+        zoom = (max(1.0, first.zoom_from - (first.zoom_to - first.zoom_from) * k), first.zoom_from)
+        pan = (min(1.0, max(-1.0, first.pan_from - (first.pan_to - first.pan_from) * k)), first.pan_from)
+    else:
+        # nothing before the opening in this shot: fade into it from its start
+        if not first.is_still and (first.src_in + span) > min(first.shot_end or 1e9,
+                                                              first.src_duration or 1e9):
+            span = max(0.0, min(first.shot_end or 1e9, first.src_duration or 1e9) - first.src_in)
+            dur = span / max(first.speed, 1e-6)
+        src_in, src_out = first.src_in, first.src_in + span
+        zoom = (first.zoom_from, first.zoom_to)
+        pan = (first.pan_from, first.pan_to)
     if dur < 0.2:
         return
+    token = 0.001
     tail = replace(
         first,
-        src_in=first.src_in, src_out=first.src_in + span,
-        timeline_start=plan.duration, duration=dur,
-        lead_in=0.0, tail_out=0.0,
+        src_in=src_out, src_out=src_out + token * tail_speed, speed=tail_speed,
+        timeline_start=plan.duration, duration=token,
+        zoom_from=zoom[0], zoom_to=zoom[1], pan_from=pan[0], pan_to=pan[1],
+        lead_in=dur, tail_out=0.0,
         transition="fade", trans_dur=dur,     # a crossfade; xfade's dissolve dithers
-        is_hook=False, new_place=False, shake=0.0, ramp=None,
+        is_hook=False, new_place=False, shake=0.0, ramp=None, trans_locked=True,
     )
     plan.segments.append(tail)
 
@@ -667,12 +822,36 @@ class ShotSpec:
     scale: float | None = None   # frame zoom: 1 = widest 9:16 window, 2 = half its width and height
     zoom: bool = True            # the style's slow push; off holds the frame still
     transition: str = "cut"      # into this shot
+    trans_set: bool = False      # trans= given: automatic transitions leave it alone
     ramp: object = None          # motion.Ramp
     fx: bool = True              # fx=off: no filters on this clip
     grade: str = "auto"          # grade=auto|off|custom
     gcustom: dict = field(default_factory=dict)   # gsat= gcon= gwarm= gbri=
     blur: str = "default"        # blur=auto|light|off
     line: int = 0
+
+
+# grade key -> (custom grade field, lowest, highest). The limits are ffmpeg's
+# (eq saturation/contrast/brightness, colorbalance), past which a render fails.
+GRADE_KEYS = {"gsat": ("saturation", 0.0, 3.0), "gcon": ("contrast", -1000.0, 1000.0),
+              "gwarm": ("warmth", -1.0, 1.0), "gbri": ("brightness", -1.0, 1.0)}
+
+
+def _transition_name(val: str, where: str, warn) -> str:
+    """A transition name from a shot list, checked against the catalogue."""
+    from . import vfx
+    name = val.lower()
+    if name == "dissolve":
+        # xfade's dissolve is a per-pixel dither, not a crossfade (see CLAUDE.md)
+        warn("trans=dissolve plays as fade, the real crossfade")
+        return "fade"
+    if name not in vfx.ALL_TRANSITIONS:
+        import difflib
+        near = difflib.get_close_matches(name, vfx.ALL_TRANSITIONS, n=3)
+        hint = f" - did you mean {' or '.join(near)}?" if near else ""
+        raise SystemExit(f"{where}: unknown transition {val!r}{hint} "
+                         f"(valid: {', '.join(vfx.ALL_TRANSITIONS)})")
+    return name
 
 
 def parse_shots(path: Path) -> list[ShotSpec]:
@@ -699,43 +878,82 @@ def parse_shots(path: Path) -> list[ShotSpec]:
         if len(parts) < 3:
             raise SystemExit(f"{path}:{n}: need `file in duration`, got {raw.strip()!r} "
                              '(a file name with spaces or # goes in double quotes)')
+        def warn(msg: str) -> None:
+            print(f"warning: {path}:{n}: {msg}", file=sys.stderr)
+
+        def num(text: str) -> float:
+            v = float(text)
+            if not math.isfinite(v):
+                raise ValueError(text)
+            return v
+
+        def clamped(key: str, v: float, lo: float, hi: float) -> float:
+            if not lo <= v <= hi:
+                warn(f"{key}={v:g} is outside {lo:g}..{hi:g}; using {min(hi, max(lo, v)):g}")
+            return min(hi, max(lo, v))
+
+        def onoff(key: str, val: str) -> bool:
+            v = val.lower()
+            if v in ("on", "1", "yes", "true"):
+                return True
+            if v in ("off", "0", "no", "false"):
+                return False
+            raise SystemExit(f"{path}:{n}: {key} must be on or off, got {val!r}")
+
         try:
-            spec = ShotSpec(parts[0], float(parts[1]), float(parts[2]), line=n)
+            spec = ShotSpec(parts[0], num(parts[1]), num(parts[2]), line=n)
         except ValueError:
             raise SystemExit(f"{path}:{n}: in and duration must be numbers: {raw.strip()!r} "
                              '(a file name with spaces or # goes in double quotes)')
+        seen: set[str] = set()
+        speed_set = False
         for kv in parts[3:]:
-            key, _, val = kv.partition("=")
+            key, eq, val = kv.partition("=")
             key = key.lower()
+            if not eq or not val:
+                raise SystemExit(f"{path}:{n}: {kv!r} needs a value: write {key}=...")
+            if key == "transition":
+                key = "trans"
+            if key in seen:
+                warn(f"{key} is given twice; the last one ({kv}) is used")
+            seen.add(key)
             try:
                 if key == "speed":
-                    spec.speed = float(val)
+                    spec.speed = num(val)
+                    speed_set = True
                 elif key == "x":
-                    spec.x = min(1.0, max(0.0, float(val)))
+                    spec.x = clamped("x", num(val), 0.0, 1.0)
                 elif key == "fx":
-                    spec.fx = val.lower() not in ("off", "0", "no", "false")
+                    spec.fx = onoff("fx", val)
                 elif key == "grade":
-                    if val not in ("auto", "off", "custom"):
-                        raise SystemExit(f"{path}:{n}: grade must be auto, off or custom")
-                    spec.grade = val
-                elif key in ("gsat", "gcon", "gwarm", "gbri"):
-                    spec.gcustom[{"gsat": "saturation", "gcon": "contrast", "gwarm": "warmth",
-                                  "gbri": "brightness"}[key]] = float(val)
+                    if val.lower() not in ("auto", "off", "custom"):
+                        raise SystemExit(f"{path}:{n}: grade must be auto, off or custom, got {val!r}")
+                    spec.grade = val.lower()
+                elif key in GRADE_KEYS:
+                    name, lo, hi = GRADE_KEYS[key]
+                    v = num(val)
+                    if not lo <= v <= hi:
+                        # ffmpeg's own limits: past them the render fails
+                        raise SystemExit(f"{path}:{n}: {key}={v:g} is out of range ({lo:g} to {hi:g})")
+                    spec.gcustom[name] = v
                 elif key == "blur":
-                    if val not in ("auto", "light", "off", "default"):
-                        raise SystemExit(f"{path}:{n}: blur must be auto, light or off")
-                    spec.blur = val
+                    if val.lower() not in ("auto", "light", "off", "default"):
+                        raise SystemExit(f"{path}:{n}: blur must be default, auto, light or off, got {val!r}")
+                    spec.blur = val.lower()
                 elif key == "y":
-                    spec.y = min(1.0, max(0.0, float(val)))
+                    spec.y = clamped("y", num(val), 0.0, 1.0)
                 elif key == "scale":
-                    spec.scale = min(4.0, max(1.0, float(val)))
+                    spec.scale = clamped("scale", num(val), 1.0, 4.0)
                 elif key == "zoom":
-                    spec.zoom = val.lower() not in ("off", "0", "no", "false")
+                    spec.zoom = onoff("zoom", val)
                 elif key == "ramp":
                     from .motion import parse_ramp
                     spec.ramp = parse_ramp(val)
-                elif key in ("trans", "transition"):
-                    spec.transition = val
+                    if spec.ramp.hit is not None and not math.isfinite(spec.ramp.hit):
+                        raise ValueError(val)
+                elif key == "trans":
+                    spec.transition = _transition_name(val, f"{path}:{n}", warn)
+                    spec.trans_set = True
                 else:
                     raise SystemExit(f"{path}:{n}: unknown key {key!r} "
                                      "(speed, x, y, scale, zoom, trans, ramp, fx, grade, gsat, gcon, gwarm, gbri, blur)")
@@ -743,6 +961,18 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                 raise SystemExit(f"{path}:{n}: bad value in {kv!r}")
         if spec.duration <= 0 or spec.speed <= 0 or spec.src_in < 0:
             raise SystemExit(f"{path}:{n}: in must be >= 0, duration and speed > 0")
+        if spec.gcustom and spec.grade != "custom":
+            keys = [k for k in GRADE_KEYS if GRADE_KEYS[k][0] in spec.gcustom]
+            warn(f"{', '.join(keys)} only appl{'ies' if len(keys) == 1 else 'y'} "
+                 "with grade=custom; ignored")
+        if spec.ramp is not None:
+            if speed_set and abs(spec.speed - 1.0) > 0.005:
+                warn(f"speed={spec.speed:g} is ignored: the ramp sets this shot's speed")
+            h = spec.ramp.hit
+            if h is not None and not 0.0 <= h <= spec.duration:
+                spec.ramp.hit = min(max(h, 0.0), spec.duration)
+                warn(f"ramp hit @{h:g}s is outside the {spec.duration:g}s shot; "
+                     f"using @{spec.ramp.hit:g}s")
         specs.append(spec)
     if not specs:
         raise SystemExit(f"{path}: no shots")
@@ -772,16 +1002,24 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
             raise SystemExit(f"shot {idx + 1} (line {spec.line}): {spec.name!r} {why} "
                              f"of the {len(analyses)} input files")
         clip = hits[0]
+        if clip.is_still:
+            # A photo is one frame for as long as it is held: in= and speed= do
+            # nothing, and its nominal 10 s length is no limit.
+            if spec.src_in or abs(spec.speed - 1.0) > 0.005:
+                print(f"warning: shot {idx + 1} (line {spec.line}): {spec.name} is a photo; "
+                      "its in and speed are ignored", file=sys.stderr)
+            spec = replace(spec, src_in=0.0, speed=1.0)
         need = spec.duration * spec.speed
         end = spec.src_in + need
         # A ramped shot's source span depends on where its hit lands, which needs
         # the music offset; motion.resolve_ramps checks it once that is known.
-        if spec.ramp is None and end > clip.info.duration + 0.05:
+        if spec.ramp is None and not clip.is_still and end > clip.info.duration + 0.05:
             raise SystemExit(f"shot {idx + 1} (line {spec.line}): {spec.name} is "
                              f"{clip.info.duration:.2f}s long; {spec.src_in:.2f}+{need:.2f}s "
                              "runs past its end")
-        end = min(end, clip.info.duration)
-        sx, sy = clip.subject_at(spec.src_in, end)
+        if not clip.is_still:
+            end = min(end, clip.info.duration)
+        sx, sy = clip.subject_at(spec.src_in, min(end, clip.info.duration))
         if spec.x is not None:
             sx = spec.x
         cand = Candidate(clip, spec.src_in, end, 0.0, 0.0, 0.0, sx, sy,
@@ -807,6 +1045,8 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
             zoom=(zf, zt), transition="cut" if idx == 0 else spec.transition,
             shake=0.0, style=style, is_hook=(idx == 0), pan=pan,
         ))
+        segments[-1].trans_locked = spec.trans_set
+        segments[-1].frame_x = spec.x
         # The duration asked for is the duration played, not src span / speed
         # rounded through a float trip.
         segments[-1].duration = spec.duration

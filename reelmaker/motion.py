@@ -143,7 +143,7 @@ def _beats_in(grid, music_start: float, a: float, b: float) -> np.ndarray:
 
 
 def drops(grid, *, rise_db: float = 4.0, rise_wide_db: float = 3.0,
-          attack: float = 1.8) -> np.ndarray:
+          attack: float = 1.8, lift_db: float = 4.5, lift_attack: float = 1.2) -> np.ndarray:
     """Downbeats where the track comes in hard after something quieter.
 
     Three tests, all needed. The bar after must be louder than the bar before
@@ -156,6 +156,13 @@ def drops(grid, *, rise_db: float = 4.0, rise_wide_db: float = 3.0,
     found; breakdown gaps and the gradual bass return at 3:59 not), and the
     portrait-folder nature track (the +6 dB lift at 32.0 s found; onset blips at
     16 s and 24 s, where it actually gets quieter, not).
+
+    A drop after a build that is already busy passes neither the one-bar rise
+    nor `attack`: the reel song's drops at 104.5 s and 184.6 s rise +6.6 and
+    +5.0 dB over the four bars before, but only 1.3x and 1.6x in onset strength.
+    So a sustained lift also counts - `lift_db` over the four bars before, held
+    for two bars, hitting at least `lift_attack` harder. One drop per build: of
+    candidates within three bars, the strongest is kept.
     """
     if grid is None or grid.downbeats.size == 0 or getattr(grid, "power", None) is None:
         return np.zeros(0)
@@ -166,7 +173,7 @@ def drops(grid, *, rise_db: float = 4.0, rise_wide_db: float = 3.0,
         m = (et >= a) & (et < b)
         return float(env[m].mean()) if m.any() else None
 
-    out = []
+    found = []
     for d in grid.downbeats:
         if d < bar * 4:
             continue
@@ -175,10 +182,18 @@ def drops(grid, *, rise_db: float = 4.0, rise_wide_db: float = 3.0,
         oa, o4 = onset(d, d + bar), onset(d - 4 * bar, d)
         if None in (after, b1, b4, oa, o4):
             continue
-        if after - b1 >= rise_db and after - b4 >= rise_wide_db \
-                and oa >= attack * max(o4, 1e-6):
-            out.append(float(d))
-    return np.array(out)
+        hit = oa / max(o4, 1e-6)
+        sharp = after - b1 >= rise_db and after - b4 >= rise_wide_db and hit >= attack
+        held = grid.level_db(d, d + 2 * bar)
+        lift = (after - b4 >= lift_db and held is not None and held - b4 >= lift_db
+                and hit >= lift_attack)
+        if sharp or lift:
+            found.append((float(d), (after - b4) * hit))
+    out: list[float] = []
+    for d, _ in sorted(found, key=lambda f: -f[1]):
+        if all(abs(d - o) > 3 * bar - 1e-6 for o in out):
+            out.append(d)
+    return np.array(sorted(out))
 
 
 MIN_AUTO_SHOT = 1.4    # a ramp needs room: fast, ease, then slow long enough to see
@@ -211,7 +226,12 @@ def resolve_ramps(plan, grid, music_start: float, *, auto: int = 0,
     def fit(seg, ramp: Ramp) -> float | None:
         kf = keyframes(ramp, seg.duration)
         span = source_span(kf, seg.duration)
-        avail = (seg.src_duration or 1e9) - seg.src_in - seg.tail_out * kf[-1][1]
+        # Up to the end of the detected shot, not just the file: a ramp that
+        # ran on past a camera cut played the next scene at the fast speed.
+        end = min(seg.src_duration or 1e9, seg.shot_end or 1e9)
+        if seg.is_still:
+            end = seg.src_duration or 1e9
+        avail = end - seg.src_in - seg.tail_out * kf[-1][1]
         return span if span <= avail + 1e-3 else None
 
     def pick_hit(seg) -> float:
