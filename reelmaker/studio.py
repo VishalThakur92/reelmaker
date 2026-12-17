@@ -268,6 +268,9 @@ def kill_tree(proc: subprocess.Popen) -> None:
 _look_lock = threading.Lock()
 
 
+LOOK_REPORT_VERSION = 2   # 2: glow_damp and bloom for the preview; no blur on ramps
+
+
 def look_auto(root: Path) -> tuple[int, dict]:
     """Each shot's automatic grade and the style's look defaults (see LOOK_FORMAT).
     Building it needs the edit plan (cached clip analysis), so it is cached per
@@ -276,7 +279,7 @@ def look_auto(root: Path) -> tuple[int, dict]:
     sh = m.get("shots") or {}
     if not sh.get("shots"):
         return 404, {"error": "no shot list in the master yet"}
-    key = hashlib.sha1(json.dumps([sh.get("shots"), sh.get("look"), sh.get("style")], sort_keys=True)
+    key = hashlib.sha1(json.dumps([LOOK_REPORT_VERSION, sh.get("shots"), sh.get("look"), sh.get("style")], sort_keys=True)
                        .encode("utf-8")).hexdigest()[:16]
     cache = root / "look_auto.json"
     with _look_lock:

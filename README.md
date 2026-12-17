@@ -489,7 +489,9 @@ python -m pip install -r requirements.txt
   you iterate, then leave it on for the final render.
 - Effects that composite (halation, bloom, light leaks, LUT blending) run in RGB. Left in
   YUV, ffmpeg's `blend` screens the *chroma* planes and throws the picture magenta — worth
-  knowing if you add your own.
+  knowing if you add your own. The YUV→RGB→YUV round trip uses swscale's accurate
+  rounding (`sws_flags` on every graph); the default fast path darkened real footage by
+  3.5 levels.
 - Stabilisation is opt-in per clip and removed 52% of known synthetic shake in
   testing — useful, not transformative. There is no automatic detection of which
   clips need it.

@@ -114,14 +114,15 @@ def halation(strength: float, *, threshold: float = 0.80, sigma: float = 26.0,
     if strength <= 0.01:
         return []
     s = min(1.0, strength)
-    # blend weights its FIRST input by all_opacity, so applying an effect at
-    # strength S needs opacity 1-S. Reversing this silently applies full force.
+    # In screen mode all_opacity is the amount of the effect (0 = picture
+    # untouched, 1 = full screen blend). Only mode=normal weights the first
+    # input by it. Measured: 0x40 screen 0xA0 gives 0x40 at 0, 0x5e at 0.25.
     # Must run in RGB. Left in YUV, screen-blending operates on the chroma
     # planes and throws the whole picture magenta.
     return [
         f"format=gbrp,split[hl_a][hl_b];[hl_b]curves=all='0/0 {threshold:.2f}/0 1/1',"
         f"gblur=sigma={max(1.0, sigma * scale):.1f}[hl_blur];"
-        f"[hl_a][hl_blur]blend=all_mode=screen:all_opacity={1.0 - 0.45 * s:.3f}"
+        f"[hl_a][hl_blur]blend=all_mode=screen:all_opacity={0.45 * s:.3f}"
     ]
 
 

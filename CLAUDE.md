@@ -36,10 +36,15 @@ Useful checks:
 
 ## ffmpeg gotchas already paid for
 
-- `blend`'s `all_opacity` weights the **first** input. An effect at strength S
-  needs `all_opacity = 1 - S`.
+- `blend`'s `all_opacity` depends on the mode. In `normal` it weights the
+  **first** input, so an overlay at strength S needs `all_opacity = 1 - S`. In
+  `screen` (and the other effect modes) it is the amount of the effect: use S.
+  Getting this backwards made Glow and light leaks work in reverse.
 - `blend` in screen mode must run in RGB (`format=gbrp`). In YUV it blends the
   chroma planes and the picture goes magenta.
+- Auto-inserted YUV↔RGB conversions use swscale's fast path, which darkens a
+  4:2:0 → gbrp → 4:2:0 round trip by ~3.5 levels on real footage. Every graph starts with
+  `sws_flags=accurate_rnd+full_chroma_int;` (render.SWS_PREFIX) — keep it.
 - `xfade=transition=dissolve` is a random per-pixel dither, not a crossfade: at its
   midpoint every pixel is wholly one input or the other. Use `fade` to blend.
 - `xfade` refuses inputs with different timebases; `concat` emits its own. Pin

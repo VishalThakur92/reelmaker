@@ -152,7 +152,9 @@ def _clip_on(seg: Segment, L: dict) -> bool:
 
 def _blur_frames(seg: Segment, L: dict, opts: RenderOptions) -> int | None:
     """How many frames motion blur blends on this clip: 0 = none, None = automatic."""
-    if not opts.motion_blur or not _clip_on(seg, L):
+    # Motion blur is its own setting: switching a clip's filters off does not
+    # remove it. It never applies to ramps (vfx.retime handles constant speed).
+    if not opts.motion_blur or seg.ramp is not None:
         return 0
     mode = seg.blur_mode if seg.blur_mode != "default" else L["motion_blur"]
     return {"off": 0, "light": 2}.get(mode)
@@ -186,11 +188,16 @@ def _look_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: 
            .replace("[hl_blur]", f"[hl{idx}blur]") for g in glow]
     if L["fringe_on"]:
         f += vfx.chroma_fringe(style.fringe * look, scale=px)
+    grain = vfx.grain(L["grain"] * look)
+    if not f and not grain and opts.lut is None:
+        # every look filter is off: leave the picture alone (no hidden
+        # roll-off, no RGB round trip)
+        return []
     f += vfx.highlight_rolloff(0.25 * look)
     if opts.lut is not None:
         f += vfx.lut_filters(Path(opts.lut), opts.lut_strength)
     f.append("format=yuv420p")
-    f += vfx.grain(L["grain"] * look)
+    f += grain
     return f
 
 
@@ -622,7 +629,7 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
                       .filters(opts.out_w, opts.out_h, plan.duration) + "[leak]")
         chains.append(f"[{cur}]format=gbrp[leak_base];"
                       f"[leak_base][leak]blend=all_mode=screen:"
-                      f"all_opacity={1.0 - opts.light_leaks:.3f}[leaked]")
+                      f"all_opacity={min(1.0, opts.light_leaks):.3f}[leaked]")  # screen: opacity = strength
         cur = "leaked"
 
     tail: list[str] = []
@@ -728,7 +735,13 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
 # chain and source are unchanged is reused, so a re-render after an edit only
 # renders the shots that changed.
 
-SHOT_CACHE_VERSION = "3"   # 2: the look moved into each shot; 3: exact frame counts
+SHOT_CACHE_VERSION = "4"   # 2: the look moved into each shot; 3: exact frame counts; 4: accurate RGB round trip
+
+# Format conversions ffmpeg inserts on its own (YUV <-> RGB around glow, light
+# leaks, LUT blends) use swscale's fast path by default, which rounds with a
+# bias: a 4:2:0 -> gbrp -> 4:2:0 round trip lost 3.5 levels of luma on real
+# footage and 3.7 on testsrc2. These flags make the round trip exact (measured).
+SWS_PREFIX = "sws_flags=accurate_rnd+full_chroma_int;"
 
 
 def _progress(**fields) -> None:
@@ -825,7 +838,7 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
         tmp = out.with_name(out.stem + ".part.mkv")
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, dir=str(root),
                                          encoding="utf-8") as fh:
-            fh.write(chain)
+            fh.write(SWS_PREFIX + chain)
             gfile = Path(fh.name)
         args = [FFMPEG, "-hide_banner", "-v", "error", "-nostats", "-y", "-progress", "pipe:1", *src,
                 "-filter_complex_script", gfile.name, "-map", "[o]",
@@ -935,7 +948,7 @@ def render(plan: EditPlan, out_path: Path, opts: RenderOptions, *,
         inputs, graph, has_audio = build_graph(plan, opts)
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
                                      dir=str(workdir), encoding="utf-8") as fh:
-        fh.write(graph)
+        fh.write(SWS_PREFIX + graph)
         graph_file = Path(fh.name)
 
     args = [FFMPEG, "-hide_banner", "-v", "error", "-stats" if verbose else "-nostats", "-y"]
@@ -1062,7 +1075,7 @@ def look_report(plan: EditPlan, style: Style, look: dict | None, args=None) -> d
     for n, seg in enumerate(plan.segments, 1):
         g = SCENE_GRADE.get(seg.scene) or {"sat": 1.0, "con": 1.0, "gamma": 1.0, "warm": 0.0}
         speed = seg.speed if seg.ramp is None else max(v for _, v in motion.keyframes(seg.ramp, seg.duration))
-        auto_blur = max(2, min(5, int(round(speed * 2)))) if speed > 1.05 else 0
+        auto_blur = max(2, min(5, int(round(speed * 2)))) if speed > 1.05 and seg.ramp is None else 0
         shots.append({
             "n": n, "file": seg.src.name, "scene": seg.scene, "hdr": bool(seg.is_hdr),
             "speed": round(float(seg.speed), 3), "ramp": seg.ramp is not None,
@@ -1074,6 +1087,8 @@ def look_report(plan: EditPlan, style: Style, look: dict | None, args=None) -> d
         })
     d = style_look(style)
     return {"style": style.name, "defaults": {k: round(v, 3) for k, v in d.items()},
+            # for the preview: the reel-wide glow back-off and the style's bloom
+            "glow_damp": round(reel_damp(plan), 3), "bloom": round(style.bloom, 3),
             "effective": {k: L[k] for k in ("enabled", "auto_grade", "motion_blur", *LOOK_KEYS)},
             "shots": shots}
 

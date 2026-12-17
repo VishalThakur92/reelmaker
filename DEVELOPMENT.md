@@ -20,7 +20,7 @@ Recorded because several were silent — the output looked plausible and was wro
 | Bug | Why it mattered |
 |---|---|
 | Tempo read 80 BPM on a 120 BPM track | The onset baseline window was longer than a beat, so the median filter treated the beat itself as baseline and erased it |
-| `blend` opacity weights the **first** input | Backwards from the assumption; halation, bloom and light leaks all ran at near-full strength while reporting a gentle setting |
+| `blend` opacity depends on the mode | In `normal` it weights the first input; in `screen` it is the effect amount. An earlier "fix" applied the normal-mode rule to screen blends, so halation, bloom and light leaks ran in reverse: the smallest setting gave almost full strength and 1.0 the weakest. Measured and corrected in Dec 2026 (0x40 screen 0xA0: opacity 0 → 0x40, 0.25 → 0x5e, 1 → 0xb8) |
 | `blend` in screen mode ran on YUV | It screen-blended the chroma planes and threw the picture magenta. Compositing effects must run in RGB |
 | `xfade` rejects mismatched timebases | `concat` emits its own; every shot and join now pins to the output frame rate |
 | Beat grid quantised to integer lags | ~5 BPM per step at reel tempos; parabolic interpolation added, plus harmonic reinforcement to separate beat from bar |
@@ -81,7 +81,8 @@ Known limits:
   still be chosen; set `ramp=` by hand when it matters.
 - Optical-flow interpolation for the slow half is slow on 4K sources: the 22 s reel
   took 6.5 min against 75 s without ramps. `--no-smooth-slowmo` skips it (judders).
-- With a clip's own sound kept, a ramped shot's audio plays at the average speed.
+- With a clip's own sound kept, a ramped shot's audio follows the ramp by resampling,
+  so its pitch rises and falls with the speed (tape-style).
 
 ## A note on the overbright report
 
