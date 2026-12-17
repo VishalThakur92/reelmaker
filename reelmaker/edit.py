@@ -680,20 +680,30 @@ def parse_shots(path: Path) -> list[ShotSpec]:
 
     Keys: speed, x (crop centre 0..1), zoom (on/off), ramp (smash|bounce|rush,
     optionally @seconds into the shot for the hit), trans (transition into
-    the shot). Blank lines and anything after # are ignored.
+    the shot). Blank lines and anything after # are ignored. A file name with
+    spaces or # in it goes in double quotes: "My Clip (1).MOV"  0.5  2.0
     """
     specs: list[ShotSpec] = []
     for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
-        text = raw.split("#", 1)[0].strip()
-        if not text:
-            continue
-        parts = text.split()
+        line = raw.strip()
+        if line.startswith('"'):
+            end = line.find('"', 1)
+            if end < 2 or (line[end + 1:] and not line[end + 1].isspace()):
+                raise SystemExit(f"{path}:{n}: bad quoted file name in {line!r}")
+            parts = [line[1:end]] + line[end + 1:].split("#", 1)[0].split()
+        else:
+            text = line.split("#", 1)[0].strip()
+            if not text:
+                continue
+            parts = text.split()
         if len(parts) < 3:
-            raise SystemExit(f"{path}:{n}: need `file in duration`, got {raw.strip()!r}")
+            raise SystemExit(f"{path}:{n}: need `file in duration`, got {raw.strip()!r} "
+                             '(a file name with spaces or # goes in double quotes)')
         try:
             spec = ShotSpec(parts[0], float(parts[1]), float(parts[2]), line=n)
         except ValueError:
-            raise SystemExit(f"{path}:{n}: in and duration must be numbers: {raw.strip()!r}")
+            raise SystemExit(f"{path}:{n}: in and duration must be numbers: {raw.strip()!r} "
+                             '(a file name with spaces or # goes in double quotes)')
         for kv in parts[3:]:
             key, _, val = kv.partition("=")
             key = key.lower()

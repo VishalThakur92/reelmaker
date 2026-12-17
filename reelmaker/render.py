@@ -892,6 +892,15 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
 
 
 def _prune_cache(root: Path, budget_gb: float, keep: set[Path]) -> None:
+    # A killed render (Studio cancel, a closed window) leaves half-written shots and
+    # their filter graphs; nothing else ever removes them. Hours old is never live.
+    import time
+    for f in list(root.glob("*.part.mkv")) + list(root.glob("tmp*.txt")):
+        try:
+            if time.time() - f.stat().st_mtime > 6 * 3600:
+                f.unlink()
+        except OSError:
+            pass
     files = sorted((f for f in root.glob("*.mkv") if not f.name.endswith(".part.mkv")),
                    key=lambda f: f.stat().st_mtime)
     total = sum(f.stat().st_size for f in files)
