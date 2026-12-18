@@ -34,7 +34,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 MASTER = "master.json"
-SECTIONS = ("picks", "music", "transitions", "shots")
+SECTIONS = ("picks", "music", "transitions", "shots", "post")
 
 
 # One lock for every read and write of master.json. The server handles requests on
@@ -126,6 +126,20 @@ def _check_payload(section: str, payload) -> None:
             ok = False
         if not ok:
             raise ValueError("picks.state.picks must be a JSON object in a string")
+    if section == "post":
+        if state and state.get("post_state") is not None:
+            try:
+                ok = isinstance(state["post_state"], str) and isinstance(json.loads(state["post_state"]), dict)
+            except ValueError:
+                ok = False
+            if not ok:
+                raise ValueError("post.state.post_state must be a JSON object in a string")
+        hook = payload.get("hook")
+        if hook is not None:
+            if not isinstance(hook, dict) or not isinstance(hook.get("text", ""), str):
+                raise ValueError("post.hook must be {on, text, dur}")
+            if len(hook.get("text", "")) > 120:
+                raise ValueError("the hook text is too long for the screen (120 characters at most)")
     if section == "shots":
         if payload.get("shots") is not None and not (isinstance(payload["shots"], list)
                                                      and all(isinstance(s, dict) and s.get("file") for s in payload["shots"])):
@@ -1243,6 +1257,25 @@ FILM_LOOKS = [
 FILM_IDS = {f["id"] for f in FILM_LOOKS}
 
 
+def hook_args(post: dict | None) -> list[str]:
+    """The Post console's on-screen hook text: post.hook = {on, text, dur}, burned
+    into the opening of the reel (captions style "hook")."""
+    hook = (post or {}).get("hook") if isinstance(post, dict) else None
+    if not isinstance(hook, dict) or hook.get("on") is not True:
+        return []
+    # the caption font has no emoji: drop them rather than burn in empty boxes
+    text = re.sub("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]", "", str(hook.get("text") or ""))
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return []
+    try:
+        dur = float(hook.get("dur", 2.2))
+    except (TypeError, ValueError):
+        dur = 2.2
+    dur = min(5.0, max(0.8, dur)) if dur == dur else 2.2
+    return ["--hook", text[:120], "--hook-dur", f"{dur:.2f}"]
+
+
 def film_look_args(look: dict | None) -> list[str]:
     """CLI arguments for the reel's film look: look.film = {on, name, value}."""
     film = (look or {}).get("film") or {}
@@ -1338,6 +1371,7 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
         no_filters["motion_blur"] = look["motion_blur"]
     cmd += ["--look", json.dumps(no_filters, separators=(",", ":"))]
     cmd += film_look_args(look)
+    cmd += hook_args(m.get("post"))
     if dry:
         cmd.append("--dry-run")
     cmd += extra

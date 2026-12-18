@@ -232,6 +232,9 @@ python -m reelmaker ./trip -m track.mp3 --lut mylook.cube --lut-strength 0.7
 Any `.cube` LUT, at any strength. Five film looks ship with reelmaker in
 `reelmaker/luts/` (Velvia, Kodachrome, Astia, Provia, Portra; MIT, from t3mujinpack, with
 measurements in that folder's README); the Studio's Look console offers them as "Film look", for the whole reel or per clip.
+The Studio's Post console keeps what goes on Instagram (hook text, caption versions, at most
+5 hashtags, location, alt text) with Copy buttons; its hook text, when switched on, is burned
+into the opening as `--hook` (emoji are dropped: the caption font has none).
 The Studio has no other filters: its builds render with the look filters and automatic
 grade off (motion blur and HDR-to-SDR conversion still apply). If you already grade your photography, this is how the
 reel comes out matching your stills — no amount of auto-grading will guess your look.
