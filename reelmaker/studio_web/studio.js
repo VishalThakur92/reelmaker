@@ -27,6 +27,32 @@
   const page = PAGES.find(p => p[0] === file) || PAGES[0];
   const section = page[1];
   window.STUDIO = { section, master: null };
+  // Graphite: pages that opt in (<html data-theme="graphite">) get the step rail and the new top bar.
+  // Pages not converted yet keep the old bar, so the Studio can move over one page at a time.
+  const GRAPHITE = document.documentElement.dataset.theme === "graphite";
+  const ICON = {
+    home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
+    film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+    music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+    swap: '<path d="M4 8h14l-3-3"/><path d="M20 16H6l3 3"/>',
+    shots: '<rect x="3" y="5" width="5" height="14" rx="1"/><rect x="10" y="5" width="5" height="14" rx="1"/><rect x="17" y="5" width="4" height="14" rx="1"/>',
+    look: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/>',
+    send: '<path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/>',
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    play: '<path d="M7 4l13 8-13 8z"/>',
+    up: '<path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+    chev: '<path d="M6 9l6 6 6-6"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17.5v.01"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    heart: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>',
+    check: '<path d="M5 12l5 5 9-10"/>',
+    alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.01"/>',
+  };
+  const ico = n => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n] || ""}</svg>`;
+  window.STUDIO.icon = ico;
+  window.STUDIO.graphite = GRAPHITE;
+  const RAIL = { "index.html": ["Overview", "home"], "picks.html": ["Clips", "film"], "storyboard.html": ["Music", "music"],
+    "transitions.html": ["Transitions", "swap"], "shots.html": ["Shots", "shots"], "look.html": ["Look", "look"], "post.html": ["Post", "send"] };
   // The project the server had open when this page loaded (it names it on every answer). Another
   // tab, or `studio new`, can open another project later: this page then stops (staleProject).
   let pageProject = null;
@@ -278,7 +304,7 @@
     } catch (e) {
       alert("Could not save: " + e.message + "\nIs the Studio window still open?");
     }
-    btn.disabled = false; btn.textContent = "💾 Save to master";
+    btn.disabled = false; btn.textContent = GRAPHITE ? "Save" : "💾 Save to master";
   }
   // Reload any section the server changed after a save (it keeps the reel in line with the picks).
   // Returns the sections that changed here (a new save, or state that differed).
@@ -382,7 +408,7 @@
   let lastVersion = null, pollTimer = null;
   // One label for the Watch chip, whatever the last job was (a render, or an export since).
   const watchLabel = st => { const l = st.watch_label || "", w = [/Quick/.test(l) ? "quick preview" : /Best/.test(l) ? "best quality" : "", (st.finished || "").slice(11, 16)].filter(Boolean);
-    return `\u25B6 Watch reel` + (w.length ? ` <span style="opacity:.7">(${w.join(", ")})</span>` : ""); };
+    return (GRAPHITE ? ico("play") + " Watch reel" : `\u25B6 Watch reel`) + (w.length ? ` <span style="opacity:.7">(${w.join(", ")})</span>` : ""); };
   async function pollRender(soon) {
     clearTimeout(pollTimer);
     let st = null;
@@ -410,7 +436,7 @@
         if (lastVersion !== null && st.version !== lastVersion) toast("Your reel has been re-rendered with the latest save. <a href='#' onclick='STUDIO.watch();return false' style='color:#45b3e0'>Watch it</a>");
       } else if (st.state === "error") {
         // the failed job's video was not made, but the previous reel is still there to watch
-        el.innerHTML = `\u26A0 ${st.kind === "export" ? "Export" : "Render"} failed` + (st.file ? ` <span style="opacity:.8">\u00B7 \u25B6 watch the previous reel</span>` : "");
+        el.innerHTML = `${GRAPHITE ? ico("alert") : "\u26A0"} ${st.kind === "export" ? "Export" : "Render"} failed` + (st.file ? ` <span style="opacity:.8">\u00B7 ${GRAPHITE ? "" : "\u25B6 "}watch the previous reel</span>` : "");
         el.className = "err" + (st.file ? " watch" : ""); el.title = st.message || "";
       } else { el.innerHTML = "No render yet"; el.className = ""; el.title = ""; }
       lastVersion = st.version;
@@ -418,7 +444,8 @@
     const busy = st && (st.state === "queued" || st.state === "rendering");
     const rb = document.getElementById("studioRenderBtn");
     const bk = st && st.kind === "export" ? "export" : "render";
-    if (rb) { rb.dataset.busy = busy ? "1" : ""; rb.dataset.kind = bk; rb.innerHTML = busy ? `\u2716 Cancel ${bk}` : "\uD83C\uDFAC Render \u25BE"; rb.style.background = busy ? "#555" : "#e0457b"; }
+    if (rb && GRAPHITE) { rb.dataset.busy = busy ? "1" : ""; rb.dataset.kind = bk; rb.innerHTML = busy ? `${ico("x")} Cancel ${bk}` : `${ico("play")} Render ${ico("chev")}`; }
+    else if (rb) { rb.dataset.busy = busy ? "1" : ""; rb.dataset.kind = bk; rb.innerHTML = busy ? `\u2716 Cancel ${bk}` : "\uD83C\uDFAC Render \u25BE"; rb.style.background = busy ? "#555" : "#e0457b"; }
     if (el && st && st.state === "done" && st.message === "render cancelled") el.title = "The last render was cancelled; this is the previous video.";
     pollTimer = setTimeout(pollRender, busy || soon ? 2500 : 10000);
   }
@@ -451,8 +478,8 @@
     closePop();
     const m = document.createElement("div"); m.id = "studioPop"; m.className = "menu";
     m.innerHTML = `<div class="h">Render your reel</div>
-      <button data-p="preview"><b>\u26A1 Quick preview</b><span>Low resolution, fast encode. Look and timing are final; sharpness is not. For checking the edit.</span></button>
-      <button data-p="best"><b>\u2728 Best quality</b><span>Exactly the Instagram best export: 1440 \u00D7 2560 (2K), 60 fps, two-pass, 23 Mbps. How the reel really looks.</span></button>`;
+      <button data-p="preview"><b>${GRAPHITE ? "" : "\u26A1 "}Quick preview</b><span>Low resolution, fast encode. Look and timing are final; sharpness is not. For checking the edit.</span></button>
+      <button data-p="best"><b>${GRAPHITE ? "" : "\u2728 "}Best quality</b><span>Exactly the Instagram best export: 1440 \u00D7 2560 (2K), 60 fps, two-pass, 23 Mbps. How the reel really looks.</span></button>`;
     const r = anchor.getBoundingClientRect();
     m.style.top = (r.bottom + 6) + "px"; m.style.right = Math.max(8, innerWidth - r.right) + "px";
     m.querySelectorAll("button").forEach(btn => btn.onclick = () => { closePop(); startJob("/api/render", { profile: btn.dataset.p }); });
@@ -498,7 +525,7 @@
         <label>Audio <select id="xAudio"><option value="128">128 kbps</option><option value="192" selected>192 kbps</option><option value="320">320 kbps</option></select></label>
       </div>
       <div class="note">Before posting: in Instagram, turn on <i>Settings \u2192 Data usage and media quality \u2192 Upload at highest quality</i>, and move the file to your phone without re-compressing it (USB, AirDrop or Drive, not WhatsApp).</div>
-      <div class="row"><button class="go">\u2B06 Export</button><button class="x">Close</button></div>
+      <div class="row">${GRAPHITE ? '<button class="x">Close</button><button class="go">Export</button>' : '<button class="go">\u2B06 Export</button><button class="x">Close</button>'}</div>
       <div class="recent"><div class="h2">Recent exports</div><div id="xList" class="mut">loading\u2026</div></div></div>`;
     w.onclick = e => { if (e.target === w) closePop(); };
     document.body.appendChild(w);
@@ -532,6 +559,13 @@
     if (!s) return;
     const d = window.STUDIO.dirty();
     const names = { picks: "clips", music: "music", transitions: "transitions", shots: "reel", post: "post" };
+    if (GRAPHITE) paintRail(d);
+    if (GRAPHITE) {
+      const m = window.STUDIO.master && section && window.STUDIO.master[section];
+      s.className = d.length ? "dirty" : "";
+      s.textContent = d.length ? "Unsaved: " + d.map(x => names[x]).join(", ") : m && m.saved ? "Saved " + m.saved.slice(11, 16) : (section ? "Not saved yet" : "All saved");
+      return;
+    }
     if (d.length) { s.textContent = "Unsaved: " + d.map(x => names[x]).join(", "); s.style.color = "#f3c37a"; }
     else {
       const m = window.STUDIO.master && section && window.STUDIO.master[section];
@@ -539,10 +573,49 @@
       s.style.color = m && m.saved || !section ? "#7fd18b" : "#999";
     }
   }
+  // Graphite rail: a dot per step. Filled grey = saved to the master, accent = unsaved edits, empty = not saved yet.
+  function paintRail(d) {
+    document.querySelectorAll("#studioRail a.step[data-s]").forEach(a => {
+      const s = a.dataset.s, dot = a.querySelector(".dot"), m = window.STUDIO.master && window.STUDIO.master[s];
+      const st = d.includes(s) ? "dirty" : m ? "saved" : "";
+      dot.className = "dot " + st;
+      const nm = (RAIL[a.getAttribute("href")] || [""])[0];
+      a.title = nm + " \u00B7 " + RAIL_TIP[st]; a.setAttribute("aria-label", a.title);
+    });
+  }
+  const RAIL_TIP = { dirty: "Unsaved edits", saved: "Saved to the master", "": "Not saved yet" };
   window.STUDIO.paint = paint;
   window.STUDIO.save = save;
 
+  // Graphite chrome: the step rail on the left, a quiet top bar with one main button.
+  function graphiteChrome() {
+    const rail = document.createElement("nav");
+    rail.id = "studioRail"; rail.setAttribute("aria-label", "Studio steps");
+    rail.innerHTML = `<a class="proj" href="index.html" title="This reel's overview">${ico("home")}<span class="k">Reel</span><span class="v" id="studioReelName">&nbsp;</span></a>` +
+      PAGES.filter(p => p[0] !== "index.html").map((p, i) => `<a class="step${p === page ? " on" : ""}" href="${p[0]}" data-s="${p[1] || ""}"${p === page ? ' aria-current="page"' : ""}>${ico(RAIL[p[0]][1])}<span class="lbl">${RAIL[p[0]][0]}</span><span class="dot"></span></a>`).join("") +
+      `<span class="grow"></span><a class="step" href="projects.html" title="All your reels: open another one or start a new one">${ico("grid")}<span class="lbl">All reels</span></a>`;
+    document.body.prepend(rail);
+    const bar = document.createElement("div");
+    bar.id = "studioBar";
+    const help = document.querySelector(".help");
+    bar.innerHTML = (help ? `<button class="btn ghost icon" id="studioHelp" title="How this page works" aria-label="How this page works" aria-expanded="false">${ico("help")}</button>` : "") +
+      `<span class="sp"></span><span id="studioRender" role="button" tabindex="0">...</span><span id="studioStatus"></span>` +
+      `<button class="btn ghost" id="studioSave" title="Saves every unsaved change, on every console (Ctrl+S)">Save</button>` +
+      `<button class="btn" id="studioExportBtn" title="Export files for Instagram or for keeping">${ico("up")} Export</button>` +
+      `<button class="btn primary" id="studioRenderBtn" title="Render the reel to watch here: quick preview or best quality">${ico("play")} Render ${ico("chev")}</button>`;
+    document.body.prepend(bar);
+    if (help) {
+      const hb = document.getElementById("studioHelp");
+      const show = on => { document.querySelectorAll(".help").forEach(h => h.hidden = !on); hb.setAttribute("aria-expanded", on ? "true" : "false"); hb.classList.toggle("on", on); };
+      show(sessionStorage.getItem("studio_help") === "1");
+      hb.onclick = () => { const on = hb.getAttribute("aria-expanded") !== "true"; sessionStorage.setItem("studio_help", on ? "1" : ""); show(on); };
+    }
+    const nm = document.getElementById("studioReelName");
+    fetch("/api/project", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(p => { if (p && p.name) { nm.textContent = p.name; nm.title = p.name; } }).catch(() => {});
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
+    if (GRAPHITE) graphiteChrome(); else {
     const bar = document.createElement("div");
     bar.id = "studioBar";
     bar.innerHTML = `<style>
@@ -585,6 +658,7 @@
       PAGES.map(p => `<a href="${p[0]}" class="${p === page ? "on" : ""}">${p[2]}</a>`).join("") +
       `<span class="sp"></span><span id="studioRender" role="button" tabindex="0">...</span><span id="studioStatus"></span><button id="studioSave" title="Saves every unsaved change, on every console (Ctrl+S)">💾 Save to master</button><button id="studioRenderBtn" title="Render the reel to watch here: quick preview or best quality" style="background:#e0457b;margin-left:6px">🎬 Render \u25BE</button><button id="studioExportBtn" title="Export files for Instagram or for keeping" style="background:#45b3e0;color:#000;margin-left:6px">\u2B06 Export \u25BE</button>`;
     document.body.prepend(bar);
+    }
     document.getElementById("studioSave").onclick = save;
     document.getElementById("studioRenderBtn").onclick = e => { e.stopPropagation(); render(); };
     document.getElementById("studioExportBtn").onclick = e => { e.stopPropagation(); exportDialog(); };

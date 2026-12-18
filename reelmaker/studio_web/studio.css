@@ -1,0 +1,201 @@
+/* Studio — Graphite theme. One stylesheet for every console.
+   The footage is the only colour: the chrome is neutral graphite, with one warm accent
+   used for what is selected and for the main button. Pages opt in with
+   <html data-theme="graphite"> and <link rel="stylesheet" href="studio.css">. */
+
+:root {
+  --bg: #141414;        /* page */
+  --rail: #0e0e0e;      /* step rail, top bar */
+  --panel: #1b1b1b;     /* raised boxes */
+  --panel-2: #232323;   /* hover, inputs */
+  --line: #2a2a2a;      /* hairlines */
+  --line-2: #3a3a3a;    /* stronger lines, hover borders */
+  --tx: #ececec;        /* text */
+  --tx-2: #a6a6a6;      /* supporting text */
+  --mu: #8a8a8a;        /* hints, metadata (4.6:1 or better on every surface) */
+  --ac: #e8b04a;        /* the one accent: selection, main button */
+  --ac-soft: rgba(232, 176, 74, .14);
+  --on-ac: #1a1204;     /* text on the accent */
+  --bad: #e5645a;       /* errors only */
+  --bad-soft: rgba(229, 100, 90, .12);
+  --r: 8px;
+  --rail-w: 196px;
+  --bar-h: 52px;
+  --font: system-ui, "Segoe UI", -apple-system, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box }
+html[data-theme=graphite] body {
+  margin: 0; background: var(--bg); color: var(--tx);
+  font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased;
+  padding: calc(var(--bar-h) + 24px) 32px 48px calc(var(--rail-w) + 32px) !important;
+}
+
+/* ---------- type ---------- */
+html[data-theme=graphite] h1 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; margin: 0 }
+html[data-theme=graphite] h2 { font-size: 13px; font-weight: 600; color: var(--tx-2); margin: 32px 0 12px; border: 0; padding: 0 }
+html[data-theme=graphite] h2 .n { color: var(--mu); font-weight: 400; margin-left: 6px }
+html[data-theme=graphite] a { color: var(--tx); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px }
+html[data-theme=graphite] a:hover { text-decoration-color: var(--tx) }
+html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; background: var(--panel-2); padding: 1px 6px; border-radius: 4px; color: var(--tx) }
+.mut { color: var(--mu) }
+.sec-tx { color: var(--tx-2) }
+
+/* ---------- page header ---------- */
+.ph { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px }
+.ph .sub { color: var(--tx-2); margin-top: 4px }
+.ph .tools { display: flex; align-items: center; gap: 8px }
+
+/* ---------- buttons ---------- */
+.btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  background: transparent; color: var(--tx); border: 1px solid var(--line-2); border-radius: var(--r);
+  font: 500 13px var(--font); cursor: pointer; white-space: nowrap; text-decoration: none
+}
+.btn:hover { background: var(--panel-2); border-color: #4a4a4a }
+.btn:active { transform: translateY(1px) }
+.btn:disabled { opacity: .5; cursor: default }
+.btn.primary { background: var(--ac); border-color: var(--ac); color: var(--on-ac) }
+.btn.primary:hover { background: #f0bd5c; border-color: #f0bd5c }
+.btn.ghost { border-color: transparent; color: var(--tx-2) }
+.btn.ghost:hover { background: var(--panel-2); color: var(--tx) }
+.btn.icon { width: 32px; padding: 0; justify-content: center }
+.btn.on { background: var(--panel-2); color: var(--tx) }
+.btn svg, .ico { width: 16px; height: 16px; flex: 0 0 16px }
+:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px }
+
+/* ---------- boxes, notes ---------- */
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 12px 0 }
+.box.err { border-color: rgba(229, 100, 90, .5); background: var(--bad-soft) }
+.help { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 0 0 20px; color: var(--tx-2); max-width: 760px }
+.help b { color: var(--tx); font-weight: 600 }
+.help[hidden] { display: none }
+.pbar { height: 4px; background: var(--panel-2); border-radius: 2px; overflow: hidden; margin-top: 10px }
+.pbar i { display: block; height: 100%; background: var(--tx-2); transition: width .4s }
+.empty { padding: 48px 24px; text-align: center; color: var(--tx-2); border: 1px dashed var(--line-2); border-radius: 12px; margin-top: 16px }
+
+/* ---------- chips (filters, toggles) ---------- */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px }
+.chips:empty { display: none }
+.chip {
+  height: 28px; display: inline-flex; align-items: center; padding: 0 11px; border-radius: 14px;
+  background: transparent; border: 1px solid #4a4a4a; color: var(--tx); font: 12px var(--font);
+  cursor: pointer; user-select: none
+}
+.chip:hover { border-color: #666 }
+.chip.off { color: var(--mu); border-style: dashed; text-decoration: line-through; text-decoration-color: var(--mu) }
+
+/* ---------- step rail ---------- */
+#studioRail {
+  position: fixed; top: 0; left: 0; bottom: 0; width: var(--rail-w); z-index: 9998;
+  background: var(--rail); border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; padding: 14px 10px; font: 13px var(--font)
+}
+#studioRail .proj { display: block; padding: 6px 10px 14px; text-decoration: none; color: var(--tx); border-bottom: 1px solid var(--line); margin-bottom: 10px }
+#studioRail .proj .k { display: block; font-size: 11px; color: var(--mu); letter-spacing: .02em }
+#studioRail .proj .v { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#studioRail .proj:hover .k { color: var(--tx-2) }
+#studioRail a.step {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r);
+  color: var(--tx-2); text-decoration: none; white-space: nowrap
+}
+#studioRail a.step:hover { background: var(--panel); color: var(--tx) }
+#studioRail a.step.on { background: var(--panel-2); color: var(--tx) }
+#studioRail a.step .num { width: 14px; color: var(--mu); font-size: 12px; text-align: right }
+#studioRail a.step .lbl { flex: 1; overflow: hidden; text-overflow: ellipsis }
+#studioRail .dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--line-2); flex: 0 0 7px }
+#studioRail .dot.saved { background: var(--tx-2); border-color: var(--tx-2) }
+#studioRail .dot.dirty { background: var(--ac); border-color: var(--ac) }
+#studioRail .grow { flex: 1 }
+#studioRail .foot { padding: 10px; font-size: 11px; color: var(--mu); line-height: 1.6 }
+#studioRail .foot span { display: block }
+
+/* ---------- top bar ---------- */
+#studioBar {
+  position: fixed; top: 0; left: var(--rail-w); right: 0; height: var(--bar-h); z-index: 9999;
+  background: rgba(20, 20, 20, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 8px; padding: 0 20px 0 24px; font: 13px var(--font)
+}
+#studioBar .sp { flex: 1 }
+#studioStatus { color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4em; flex-shrink: 2; margin-right: 6px }
+#studioStatus.dirty { color: var(--ac) }
+#studioRender {
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: var(--r);
+  color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 6em; flex-shrink: 3; cursor: default
+}
+#studioRender.ready, #studioRender.err.watch { color: var(--tx); cursor: pointer }
+#studioRender.ready:hover, #studioRender.err.watch:hover { background: var(--panel-2) }
+#studioRender.busy { color: var(--tx) }
+#studioRender.err { color: var(--bad); cursor: help }
+#studioRender span[style] { opacity: 1 !important; color: var(--mu) }
+#studioRender .pbar { display: inline-block; width: 72px; height: 4px; margin: 0 0 0 4px; vertical-align: middle }
+#studioRender .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--tx-2); border-right-color: transparent; border-radius: 50%; animation: studioSpin .9s linear infinite }
+@keyframes studioSpin { to { transform: rotate(360deg) } }
+#studioBar .btn[data-busy="1"] { background: var(--panel-2); border-color: var(--line-2); color: var(--tx) }
+
+/* ---------- floating: toast, conflict, menu, dialog, stale, player ---------- */
+#studioToast {
+  position: fixed; top: calc(var(--bar-h) + 10px); right: 16px; max-width: 400px; z-index: 10000;
+  background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px;
+  font: 13px/1.5 var(--font); color: var(--tx); box-shadow: 0 12px 40px rgba(0, 0, 0, .5)
+}
+#studioToast a, #studioWatch a, #studioPop a, #studioStale a { color: var(--tx) !important }
+#studioConflict { position: fixed; top: calc(var(--bar-h) + 10px); left: calc(50% + var(--rail-w) / 2); transform: translateX(-50%); width: max-content; max-width: min(520px, 90vw); z-index: 10002; display: flex; flex-direction: column; gap: 8px }
+#studioConflict .c { background: var(--panel); border: 1px solid var(--ac); border-radius: 12px; padding: 12px 14px; font: 13px/1.5 var(--font); color: var(--tx); box-shadow: 0 12px 40px rgba(0, 0, 0, .5) }
+#studioToast button, #studioWatch button, #studioConflict button, #studioStale button, #studioPop.dialog .x, #studioPop.dialog .go {
+  height: 30px; padding: 0 12px; border-radius: var(--r); border: 1px solid var(--line-2); background: transparent; color: var(--tx);
+  font: 500 13px var(--font); cursor: pointer
+}
+#studioToast button:hover, #studioWatch button:hover, #studioConflict button:hover, #studioPop.dialog .x:hover { background: var(--panel-2) }
+#studioConflict button[data-a=load], #studioStale button, #studioPop.dialog .go { background: var(--ac); border-color: var(--ac); color: var(--on-ac) }
+#studioPop.menu {
+  position: fixed; z-index: 10003; width: 340px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px;
+  padding: 6px; box-shadow: 0 16px 48px rgba(0, 0, 0, .55); font: 13px var(--font); color: var(--tx)
+}
+#studioPop .h { font-weight: 600; margin: 6px 8px 6px }
+#studioPop.menu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; color: var(--tx); border-radius: var(--r); padding: 9px 10px; margin: 0; cursor: pointer; font: 13px var(--font) }
+#studioPop.menu button:hover { background: var(--panel-2) }
+#studioPop.menu button b { display: block; font-size: 13px; font-weight: 600 }
+#studioPop.menu button span { color: var(--tx-2); font-size: 12px }
+#studioPop.dialog { position: fixed; inset: 0; z-index: 10003; background: rgba(0, 0, 0, .66); display: flex; align-items: center; justify-content: center; font: 13px var(--font); color: var(--tx) }
+#studioPop.dialog .box { width: min(560px, 94vw); max-height: 90vh; overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 18px; margin: 0 }
+#studioPop.dialog .opt { display: block; background: transparent; border: 1px solid var(--line); border-radius: var(--r); padding: 9px 10px 9px 34px; margin-top: 6px; cursor: pointer; position: relative }
+#studioPop.dialog .opt:hover { border-color: var(--line-2) }
+#studioPop.dialog .opt:has(input:checked) { border-color: var(--ac); background: var(--ac-soft) }
+#studioPop.dialog .opt input { position: absolute; left: 11px; top: 12px; accent-color: var(--ac) }
+#studioPop.dialog .opt b { display: block; font-size: 13px; font-weight: 600 }
+#studioPop.dialog .opt span { color: var(--tx-2); font-size: 12px }
+#studioPop.dialog .custom { grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; background: var(--bg); border-radius: var(--r); padding: 10px }
+#studioPop.dialog .custom select, #studioPop.dialog .custom input { background: var(--panel-2); color: var(--tx); border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 6px; margin-left: 4px; font: 13px var(--font) }
+#studioPop.dialog .custom input { width: 64px }
+#studioPop.dialog .note { margin-top: 10px; color: var(--tx-2); font-size: 12px }
+#studioPop.dialog .row { display: flex; gap: 8px; margin-top: 14px; justify-content: flex-end }
+#studioPop.dialog .recent { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px }
+#studioPop.dialog .h2 { font-weight: 600; margin-bottom: 6px }
+#studioPop.dialog .xf { display: flex; gap: 10px; align-items: center; padding: 3px 0 }
+#studioPop.dialog .xf span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#studioStale { position: fixed; inset: 0; background: rgba(0, 0, 0, .8); z-index: 10010; display: flex; align-items: center; justify-content: center; font: 14px/1.5 var(--font); color: var(--tx) }
+#studioStale .box { width: min(520px, 94vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 18px 20px }
+#studioStale .h { font-weight: 600; font-size: 16px; color: var(--tx) }
+#studioStale .row { display: flex; gap: 14px; align-items: center; margin-top: 14px }
+#studioWatch { position: fixed; inset: 0; background: rgba(0, 0, 0, .85); z-index: 10001; display: flex; align-items: center; justify-content: center }
+#studioWatch .box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 0 }
+#studioWatch video { height: min(80vh, 860px); aspect-ratio: 9/16; background: #000; border-radius: 8px; display: block }
+#studioWatch .row { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font: 13px var(--font); color: var(--tx-2) }
+
+/* ---------- narrow windows: the rail folds to icons ---------- */
+@media (max-width: 1000px) {
+  :root { --rail-w: 60px }
+  html[data-theme=graphite] body { padding-left: calc(var(--rail-w) + 20px) !important; padding-right: 20px !important }
+  #studioRail { padding: 14px 8px }
+  #studioRail .proj { padding: 6px 4px 12px; text-align: center }
+  #studioRail .proj .k, #studioRail .proj .v, #studioRail .foot { display: none }
+  #studioRail .proj .ico { display: inline-block }
+  #studioRail a.step { justify-content: center; padding: 9px 0; position: relative }
+  #studioRail a.step .lbl { display: none }
+  #studioRail a.step .dot { position: absolute; top: 6px; right: 8px }
+  #studioBar #studioStatus { display: none }
+}
+@media (min-width: 1001px) { #studioRail .proj .ico { display: none } }
