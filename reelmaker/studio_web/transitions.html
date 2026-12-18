@@ -1,0 +1,134 @@
+<!DOCTYPE html><html><head><script src="studio.js"></script><meta charset="utf-8"><title>Transitions</title><style>
+*{box-sizing:border-box}body{margin:0;background:#111;color:#eee;font:14px/1.4 system-ui,Segoe UI,sans-serif;padding:16px 16px 110px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:26px 0 4px}.mut{color:#999}.how{background:#1a1a1a;border:1px solid #333;border-radius:8px;padding:10px 14px;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:10px}
+.card{background:#1c1c1c;border-radius:8px;overflow:hidden;border:3px solid transparent;cursor:pointer;position:relative}
+.card.on{border-color:#e0457b}.card video{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000}
+.card .t{padding:6px 8px 2px;font-weight:700}.card .d{padding:0 8px 8px;font-size:12px;color:#bbb}
+.card .chk{position:absolute;top:6px;right:6px;background:#000c;border-radius:12px;padding:1px 8px;font-size:13px}
+.card.on .chk{background:#e0457b}.tag{display:inline-block;font-size:10px;padding:1px 6px;border-radius:8px;background:#173a4a;color:#8fd6f3;margin-left:4px;font-weight:600}
+.use{margin:0 8px 8px;width:calc(100% - 16px);background:#000;color:#eee;border:1px solid #444;border-radius:6px;padding:4px;font-size:12px;display:none}.card.on .use{display:block}
+.snd{display:block;margin:0 8px 8px;width:calc(100% - 16px);background:#45b3e0;color:#000;border:0;border-radius:6px;padding:6px;font-weight:700;cursor:pointer}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#000e;border-top:1px solid #333;padding:10px 16px}
+.bar button{background:#e0457b;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer}.card .nodemo{width:100%;aspect-ratio:9/16;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;background:#161616;color:#777;font-size:12px}
+</style></head><body>
+<h1>Transitions and pacing for your reel</h1>
+<div class="mut">Every demo uses clips from this trip. Each one loops. Click a card to choose it.</div>
+<div class="how"><b>1. Pacing:</b> how often the shots switch. Press <b>&#128266; Play with music</b> to hear each one with a section of your song. Choose one.
+<b>2. Transitions:</b> how one shot turns into the next. Pick as many as you like, and for each choose where it goes: every cut, only the strongest hits, or only once or twice.
+<b>3. Motion:</b> optional extras on top. Then press <b>Apply to reel</b> to place them in your reel, and <b>&#128190; Save to master</b> (or Ctrl+S) to keep your choices.</div>
+<div class="how" id="reelbox"></div>
+<h2>1. Pacing <span class="mut" style="font-size:13px;font-weight:400">&middot; for reference: your reel's cuts are set in Music &amp; storyboard and the Shot console</span></h2><div class="grid" id="pace"></div>
+<h2>2a. Cut effects <span class="tag">cut stays exactly on the beat</span></h2><div class="mut">Applied to the first frames of the new shot, so the switch itself lands on the beat. Best for fast pacing.</div><div class="grid" id="head"></div>
+<h2>2b. Blends <span class="tag" style="background:#4a3417;color:#f3c37a"><span class="xflen">0.30 s</span> overlap</span></h2><div class="mut">The two shots overlap for <span class="xflen">0.30 s</span> (your reel style's blend length), centred on the beat, so each shot needs spare footage in its clip beyond the part you chose: before the new shot's in-point and after the old shot's end. Where there is none the render plays a hard cut, so Apply leaves a hard cut there and tells you. Works best at 2 beats or slower: at every beat, over half of each shot is spent blending.</div><div class="grid" id="xf"></div>
+<h2>3. Motion <span class="mut" style="font-size:13px;font-weight:400">&middot; optional extras</span></h2><div class="grid" id="motion"></div>
+<div class="bar"><button onclick="applyToReel()" style="background:#3fa66b">Apply to reel</button> <span class="mut" id="sum"></span></div>
+<script>
+const D={"pace": [["every_beat", "Every beat", "A new shot on every beat. Fast and punchy; a lot of footage in a short time."], ["every_2_beats", "Every 2 beats", "A new shot on every second beat. Lively but readable."], ["every_bar", "Every bar", "Calm. Each shot gets time to breathe."], ["mixed", "Mixed: build up", "Starts at 2 beats per shot, then speeds up to every beat. Builds energy."]], "head": [["cut", "Hard cut", "The plain switch. Cleanest, and every cut lands exactly on the beat."], ["flash", "White flash", "A 0.07 s white flash on the cut. Great on the strongest hits."], ["glitch", "Glitch", "RGB split and digital noise for 3 frames. Edgy, energetic."], ["whip", "Whip blur", "Motion blur on the first frames, like a whip pan. Smooth and fast."], ["shutter", "Shutter blink", "2 black frames, like a camera shutter. Subtle rhythm."], ["dip", "Dip from black", "The new shot fades up from black over 0.13 s. Softer."]], "xf": [["slideup", "Slide up", "The new shot pushes the old one up. Feels like a swipe."], ["slideleft", "Slide left", "Sideways push, like scrolling through a story."], ["smoothleft", "Smooth wipe", "A soft-edged wipe from the right."], ["circleopen", "Circle open", "The new shot opens from the centre in a circle."], ["pixelize", "Pixelate", "Pixels out of one shot and into the next. Playful, digital."], ["hblur", "Blur swap", "Horizontal smear between the shots. Dreamy."], ["radial", "Clock wipe", "A radial sweep like a clock hand."], ["squeezev", "Squeeze", "The old shot squeezes in from both sides to a thin strip in the middle."], ["vertopen", "Barn doors", "The new shot opens from a vertical centre line."], ["diagtl", "Diagonal wipe", "A corner-to-corner wipe."], ["fadewhite", "Fade through white", "A bright blink through white. Dreamy, airy."]], "motion": [["punch", "Punch-in on beats", "A quick zoom pulse on each beat, settling in 0.3 s. Makes even calm shots feel like they hit the music."], ["ramp", "Speed ramp", "Fast, slow through the key moment, then fast again. Shot length and cut points stay fixed."]]};const st=JSON.parse(localStorage.getItem("fx_choice")||'{"pace":null,"fx":{},"motion":{}}');
+const save=()=>{localStorage.setItem("fx_choice",JSON.stringify(st));sum()};
+// the song's tempo labels the pace options in seconds (a beat is 60/bpm s); the pace demos need the song
+// FX: the demo files setup has made (null: unknown, try them all); a missing one is not asked for (a 404 per card)
+let SONG=null,FX=null;const FXP=fetch("/api/files?dir=fx",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j&&j.files)FX=new Set(j.files)}).catch(()=>{});
+const SONGP=fetch("/api/song",{cache:"no-store"}).then(r=>{if(!r.ok)throw r.status;return r.json()}).then(j=>{SONG=j||false}).catch(()=>{SONG=false}).then(()=>FXP).then(()=>render());
+const BEATS={every_beat:1,every_2_beats:2,every_bar:4};
+const paceTitle=(k,t)=>{const b=SONG&&SONG.grid&&SONG.grid.bpm,n=BEATS[k];if(!b||!n)return t;const bar=SONG.bar&&n==4?SONG.bar:n*60/b;return `${t} (${bar.toFixed(2)} s)`};
+const USE=[["all","on every cut"],["accents","on the strongest hits only"],["rare","once or twice, as a surprise"]];
+function card(box,file,title,desc,on,click,extra){const c=document.createElement("div");c.className="card"+(on?" on":"");
+ c.innerHTML=`<video src="fx/${file}" muted loop autoplay playsinline></video><span class="chk">${on?"&#10003; chosen":"choose"}</span><div class="t">${title}</div><div class="d">${desc}</div>`;
+ c.onclick=e=>{if(e.target.tagName=="SELECT"||e.target.tagName=="BUTTON")return;click()};if(extra)extra(c);document.getElementById(box).appendChild(c);
+ // no demo file (setup has not made it yet): the card stays, without the video
+ const v=c.querySelector("video"),none=()=>{const d=document.createElement("div");d.className="nodemo";
+  d.textContent=/^pace_/.test(file)&&SONG===false?"demo made once a song is chosen":"demo not made yet";v.replaceWith(d);const b=c.querySelector(".snd");if(b)b.remove()};
+ if(FX&&!FX.has(file)){v.removeAttribute("src");none()}else v.addEventListener("error",none);return c}
+function render(){["pace","head","xf","motion"].forEach(b=>document.getElementById(b).innerHTML="");
+ D.pace.forEach(([k,t,d])=>card("pace",`pace_${k}.mp4`,paceTitle(k,t),d,st.pace==k,()=>{st.pace=st.pace==k?null:k;save();render()},c=>{const v=c.querySelector("video");
+  const b=document.createElement("button");b.className="snd";b.innerHTML="&#128266; Play with music";b.onclick=e=>{e.stopPropagation();document.querySelectorAll("video").forEach(x=>{if(x!==v)x.muted=true});
+  document.querySelectorAll(".snd").forEach(x=>{if(x!==b)x.innerHTML="&#128266; Play with music"});   // the other cards were just muted
+  if(v.muted){v.muted=false;v.currentTime=0;v.play();b.innerHTML="&#128264; Mute"}else{v.muted=true;b.innerHTML="&#128266; Play with music"}};c.appendChild(b)}));
+ const fxCard=(box,pre)=>([k,t,d])=>card(box,`${pre}_${k}.mp4`,t,d,!!st.fx[k],()=>{st.fx[k]?delete st.fx[k]:st.fx[k]="accents";save();render()},c=>{
+  const s=document.createElement("select");s.className="use";s.innerHTML=USE.map(([v,l])=>`<option value="${v}" ${st.fx[k]==v?"selected":""}>Use it ${l}</option>`).join("");
+  s.onchange=()=>{st.fx[k]=s.value;save()};c.appendChild(s)});
+ D.head.forEach(fxCard("head","head"));D.xf.forEach(fxCard("xf","xf"));
+ D.motion.forEach(([k,t,d])=>card("motion",`mo_${k}.mp4`,t,d,!!st.motion[k],()=>{st.motion[k]?delete st.motion[k]:st.motion[k]=1;save();render()}));sum()}
+const name=k=>{for(const g of [D.pace,D.head,D.xf,D.motion])for(const x of g)if(x[0]==k)return x[1];return k};
+function sum(){const n=Object.keys(st.fx).length;document.getElementById("sum").textContent=` Pacing: ${st.pace?name(st.pace):"not chosen"} · ${n} transition${n==1?"":"s"} chosen · ${Object.keys(st.motion).length} motion extra${Object.keys(st.motion).length==1?"":"s"}`}
+// ---------- the reel these choices apply to (shared with the storyboard and the shot console)
+let HITS=null;SONGP.then(()=>{if(!SONG)throw 404;return fetch("audio/hits.json")}).then(r=>{if(!r.ok)throw r.status;return r.json()}).then(h=>{HITS=h;reelBox()}).catch(()=>{HITS=false;reelBox()});   // false: missing
+let DUR=null;fetch("clips.json").then(r=>{if(!r.ok)throw r.status;return r.json()}).then(c=>{DUR={};c.forEach(i=>DUR[i.file]=i.dur);reelBox()}).catch(()=>{DUR=false;reelBox()});
+function reel(){return window.STUDIO.reel()}
+function hitAt(t){if(!HITS)return 0;const i=Math.round((t-HITS.t0)/HITS.step);let m=0;for(let k=i-4;k<=i+4;k++)if(HITS.v[k]>m)m=HITS.v[k];return m}
+// The renderer's rules, mirrored so Apply only places what will play (reelmaker/motion.py keyframes + source_span, edit.py _blend)
+const XFD={punchy:0.18,hype:0.12,cinematic:0.55,vlog:0.30,story:0.60}[((window.STUDIO.master||{}).shots||{}).style||"vlog"]||0.30;
+document.querySelectorAll(".xflen").forEach(e=>e.textContent=XFD.toFixed(2)+" s");
+const HEADS=new Set(["cut","flash","dip","whip","glitch","shutter"]),isBlend=k=>!!k&&!HEADS.has(k);
+function kfs(rp,d){const h=Math.min(Math.max(rp.hit!=null?rp.hit:d*0.45,0),d),e=Math.min(0.28,Math.max(0.05,h*0.6)),f=rp.fast||2.2,s=rp.slow||0.4;let k;
+ if(rp.preset=="smash")k=[[0,f],[h-e,f],[h,s],[d,s]];else if(rp.preset=="bounce"){const hold=Math.min(0.45,(d-h)*0.4),back=Math.min(0.28,Math.max(0.05,(d-h-hold)*0.8));k=[[0,f],[h-e,f],[h,s],[h+hold,s],[h+hold+back,f],[d,f]]}else k=[[0,1],[h,1],[d,f]];
+ const o=[];for(let[t,v]of k){t=Math.min(Math.max(t,0),d);if(o.length&&t<=o[o.length-1][0]+1e-6)o[o.length-1]=[o[o.length-1][0],v];else o.push([t,v])}return o}
+function rampSpan(rp,d){const k=kfs(rp,d),n=Math.max(2,Math.ceil(d*1200)+1);let x=0,pv=null;   // source seconds a ramp consumes
+ for(let i=0;i<n;i++){const t=d*i/(n-1);let v=k[k.length-1][1];if(t<=k[0][0])v=k[0][1];else for(let q=0;q+1<k.length;q++){const[t0,v0]=k[q],[t1,v1]=k[q+1];if(t>=t0&&t<=t1){const u=(t-t0)/Math.max(t1-t0,1e-9);v=v0+(v1-v0)*u*u*(3-2*u);break}}
+  if(pv!=null)x+=(v+pv)/2*d/(n-1);pv=v}return x}
+const clipDur=f=>DUR&&DUR[f]?DUR[f]-0.02:0;   // a hair under clips.json's rounded length; 0 = unknown
+function blendLen(sh,i){const p=sh[i-1],s=sh[i];if(!p||!s)return 0;let half=Math.min(XFD,0.6*p.dur,0.6*s.dur)/2;   // edit._blend
+ const outSp=p.ramp?kfs(p.ramp,p.dur).slice(-1)[0][1]:(p.speed||1),inSp=s.ramp?kfs(s.ramp,s.dur)[0][1]:(s.speed||1),pd=clipDur(p.file);
+ const tail=pd?Math.max(0,pd-Math.min((p.in||0)+p.dur*(p.speed||1),pd))/outSp:1e9,lead=Math.max(0,s.in||0)/inSp;half=Math.min(half,tail,lead);return half>=0.08?half*2:0}
+let NOTE="";
+function reelBox(){const r=reel(),b=document.getElementById("reelbox");if(!r||!r.shots){b.innerHTML="No reel yet.";return}
+ const c={};r.shots.forEach((x,i)=>{if(i>0&&x.trans&&x.trans!="cut")c[x.trans]=(c[x.trans]||0)+1});const ramps=r.shots.map((x,i)=>x.ramp?i+1:0).filter(Boolean);
+ const asCut=DUR?r.shots.map((x,i)=>i>0&&isBlend(x.trans)&&!blendLen(r.shots,i)?i+1:0).filter(Boolean):[];
+ b.innerHTML=`<b>In your reel now</b> (${r.shots.length} shots): `+(Object.keys(c).length?Object.entries(c).map(([k,n])=>`${name(k)} &times;${n}`).join(", "):"hard cuts only")+(ramps.length?` &middot; speed ramp on shot ${ramps.join(", ")}`:"")+
+  (asCut.length?`<br><span style="color:#f3c37a">The blend on shot ${asCut.join(", ")} will render as a hard cut: no spare footage in the clip for the overlap.</span>`:"")+
+  (HITS===false?`<br><span style="color:#f3c37a">The music's hit data (audio/hits.json) is missing, so "strongest hits" cannot follow the music.</span>`:"")+
+  (NOTE?`<br><span style="color:#f3c37a">Last Apply: ${NOTE}</span>`:"")+
+  `<br><span class="mut">Choose transitions below and press <b>Apply to reel</b> to place them: "strongest hits" uses the music's hit strength at each cut. You can still change any single shot in the Shot console.</span>`}
+const BLENDS=new Set(D.xf.map(x=>x[0]));
+function applyToReel(){const r=reel();if(!r){alert("No reel to apply to yet.");return}const fx=Object.entries(st.fx);
+ if(HITS===null||DUR===null){alert("Still loading the music's hits and the clip lengths. Try again in a moment.");return}
+ const byHit=fx.some(([k,u])=>u!="all");
+ if(!fx.length){if(!confirm("No transitions chosen: set every cut in the reel to a hard cut?"))return}
+ else if(byHit&&HITS===false){if(!confirm("The music's hit data (audio/hits.json) is missing, so the strongest hits cannot be found.\nApply anyway, with the 'strongest hits' and 'once or twice' effects spread evenly through the reel? This saves the reel."))return}
+ else if(!confirm("Replace the transitions in your reel with these choices? This saves the reel; press Render when you want a new video."))return;
+ const notes=[],last=r.shots[r.shots.length-1];
+ // speed ramp first: a ramped shot lends its blend overlap at the ramp's edge speed. Apply owns only ramps it marked auto.
+ // an auto ramp the Shot console has since tuned (preset or hit) is the user's now; its from_in is restored only if the shot still has the clip and in-point Apply set
+ r.shots.forEach(x=>{const p=x.ramp;if(p&&p.auto&&(p.preset!="bounce"||p.hit!==(p.at_hit!=null?p.at_hit:+(x.dur*0.45).toFixed(2)))){x.ramp={preset:p.preset,hit:p.hit}}});
+ const gone=[],kept=st.motion.ramp&&r.shots.some(x=>x.ramp&&!x.ramp.auto);   // a ramp of the user's elsewhere: leave Apply's own one as it is
+ if(!kept)r.shots.forEach((x,i)=>{const p=x.ramp;if(p&&p.auto){if(p.from_in!=null&&p.at_in!=null&&p.at_file===x.file&&Math.abs((x.in||0)-p.at_in)<1e-6)x.in=p.from_in;x.ramp=null;gone.push(i+1)}});
+ if(!st.motion.ramp&&gone.length)notes.push(`speed ramp removed from shot ${gone.join(", ")} (Speed ramp is no longer chosen)`);
+ const own=r.shots.map((x,i)=>x.ramp?i+1:0).filter(Boolean);
+ if(!st.motion.ramp&&own.length&&confirm(`Speed ramp is not chosen, but shot ${own.join(", ")} has a speed ramp (set in the Shot console or by an earlier Apply). Remove it?`)){own.forEach(n=>r.shots[n-1].ramp=null);notes.push(`speed ramp removed from shot ${own.join(", ")}`)}
+ if(st.motion.ramp&&!r.shots.some(x=>x.ramp)){const n=r.shots.length,cd=clipDur(last.file);
+  if(last.dur<1.4)notes.push(`speed ramp not added: the last shot is ${last.dur.toFixed(2)} s, a ramp needs 1.4 s`);
+  else if(/\.(jpe?g|png|heic|dng|tiff?)$/i.test(last.file))notes.push("speed ramp not added: the last shot is a photo");
+  else{const rp={preset:"bounce",hit:+(last.dur*0.45).toFixed(2),auto:true},need=rampSpan(rp,last.dur),in0=last.in||0;
+   if(!cd)notes.push(`speed ramp not added: the length of ${last.file} is unknown`);
+   else if(in0+need<=cd){last.ramp=Object.assign(rp,{at_hit:rp.hit,at_file:last.file,at_in:in0})}
+   else if(cd-need>=0){rp.from_in=in0;last.in=+Math.max(0,cd-need-0.01).toFixed(3);last.ramp=Object.assign(rp,{at_hit:rp.hit,at_file:last.file,at_in:last.in});notes.push(`speed ramp on shot ${n}: it needs ${need.toFixed(2)} s of footage, so the shot now starts at ${last.in.toFixed(2)} s in ${last.file} instead of ${in0.toFixed(2)} s`)}
+   else notes.push(`speed ramp not added: shot ${n} needs ${need.toFixed(2)} s of footage for the ramp; ${last.file} is only ${cd.toFixed(2)} s long`)}}
+ const S0=+(r.music&&r.music.start||0);let t=0;const cuts=r.shots.map((x,i)=>{const c={i,t:S0+t,prev:i?r.shots[i-1].dur:0,dur:x.dur};t+=x.dur;return c}).slice(1);
+ cuts.forEach((c,j)=>{c.hit=HITS?hitAt(c.t):1-((j+1)*0.6180339887)%1;c.long=c.prev>=0.9&&c.dur>=0.9;c.room=c.long&&blendLen(r.shots,c.i)>0});   // no hits: spread evenly
+ r.shots.forEach((x,i)=>{if(i>0)x.trans="cut"});
+ const fits=(k,c)=>!BLENDS.has(k)||c.room;           // a blend needs time on both sides and spare footage to overlap
+ const all=fx.filter(([k,u])=>u=="all").map(([k])=>k),acc=fx.filter(([k,u])=>u=="accents").map(([k])=>k),rare=fx.filter(([k,u])=>u=="rare").map(([k])=>k);
+ // 'every cut': blends take the few cuts that can hold one, cut effects the rest
+ const holder={},cnt={};let nb=0,nh=0;const allB=all.filter(k=>BLENDS.has(k)),allH=all.filter(k=>!BLENDS.has(k));
+ cuts.forEach(c=>{const ok=allB.filter(k=>fits(k,c));const k=ok.length?ok[nb++%ok.length]:allH.length?allH[nh++%allH.length]:null;if(k){r.shots[c.i].trans=k;holder[c.i]=k;cnt[k]=(cnt[k]||0)+1}});
+ const keep={};for(const k in cnt)keep[k]=Math.ceil(cnt[k]/2);   // accents and rare may take at most half of an 'every cut' effect's places
+ const free=c=>{const h=holder[c.i];if(!h)return true;if(cnt[h]-1<keep[h])return false;cnt[h]--;delete holder[c.i];return true};
+ const ranked=[...cuts].sort((a,b)=>b.hit-a.hit),taken=new Set(),order=[...ranked.filter(c=>!holder[c.i]),...ranked.filter(c=>holder[c.i])];
+ const nAcc=Math.max(acc.length,Math.round(cuts.length*0.35));let j=0;
+ for(const c of order){if(taken.size>=nAcc||!acc.length)break;const k=acc.find((k,q)=>fits(k,c)&&q==j%acc.length)||acc.find(k=>fits(k,c));if(!k||!free(c))continue;r.shots[c.i].trans=k;taken.add(c.i);j++}
+ let nr=0;const rc={};for(const c of order){if(nr>=2*rare.length)break;if(taken.has(c.i))continue;   // up to twice each; a blend that does not fit here waits for a cut it fits
+  const k=[...rare.slice(nr%rare.length),...rare.slice(0,nr%rare.length)].find(k=>(rc[k]||0)<2&&fits(k,c));if(!k||!free(c))continue;r.shots[c.i].trans=k;rc[k]=(rc[k]||0)+1;taken.add(c.i);nr++}
+ // tell the user what did not go where they asked
+ const got={};r.shots.forEach((x,i)=>{if(i>0&&x.trans!="cut")got[x.trans]=(got[x.trans]||0)+1});
+ const nLong=cuts.filter(c=>c.long).length,nRoom=cuts.filter(c=>c.room).length;
+ for(const[k,u]of fx){if(k=="cut")continue;const g=got[k]||0;
+  if(BLENDS.has(k)&&(!g||(u=="all"&&g<cuts.length)))notes.push(`${name(k)}: on ${g} of ${cuts.length} cuts. A blend needs shots of 0.9 s or more on both sides (${nLong} cuts) and spare footage in both clips to overlap (${nRoom} of those)${nRoom&&!g?"; the other effects took them":""}`);
+  else if(!g)notes.push(`${name(k)}: placed nowhere; the other effects took every cut it could go on`)}
+ if(byHit&&HITS===false)notes.push("no hit data (audio/hits.json missing): 'strongest hits' and 'once or twice' were spread evenly");
+ NOTE=notes.join("; ");window.STUDIO.setReel(r);reelBox();window.STUDIO.save();   // Apply saves at once; rendering waits for the Render button
+ if(notes.length)alert("Applied, with notes:\n- "+notes.join("\n- "))}
+window.studioRefresh=k=>{if(k=="shots_state")reelBox()};
+if(SONG!==null)render();reelBox();   // else rendered once the song and the demo list are known
+window.studioExport=()=>({pacing:st.pace,transitions:Object.entries(st.fx).map(([k,u])=>({name:k,label:name(k),use:u})),motion:Object.keys(st.motion)});
+</script></body></html>

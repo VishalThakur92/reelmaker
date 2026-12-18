@@ -1,0 +1,116 @@
+<!DOCTYPE html><html><head><script src="studio.js"></script><meta charset="utf-8"><title>Pick your shots</title>
+<style>
+:root{--bg:#111;--card:#1c1c1c;--fg:#eee;--mut:#999;--love:#e0457b;--ok:#3fa66b;--no:#555}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,Segoe UI,sans-serif;padding:16px 16px 90px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 10px;border-bottom:1px solid #333;padding-bottom:6px}
+.mut{color:var(--mut)}.how{background:#1a1a1a;border:1px solid #333;border-radius:8px;padding:10px 14px;margin:10px 0}
+.song svg{width:100%;height:150px;background:#161616;border-radius:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.chip{padding:5px 10px;border-radius:14px;background:#262626;cursor:pointer;user-select:none;border:1px solid #333}
+.chip.off{opacity:.35;text-decoration:line-through}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.card{background:var(--card);border-radius:8px;overflow:hidden;cursor:pointer;border:3px solid transparent;position:relative}
+.card video{width:100%;aspect-ratio:9/16;display:block;background:#000;object-fit:cover}
+.card.love{border-color:var(--love)}.card.ok{border-color:var(--ok)}.card.no{opacity:.3}
+.badge{position:absolute;top:6px;left:6px;background:#000c;padding:2px 7px;border-radius:10px;font-weight:700;font-size:15px}
+.state{position:absolute;top:6px;right:6px;font-size:20px;text-shadow:0 0 4px #000}
+.meta{padding:6px 8px;font-size:12px}.meta b{font-size:12px}.tags{display:flex;flex-wrap:wrap;gap:3px;margin:4px 0}
+.tag{font-size:10px;padding:1px 6px;border-radius:8px;background:#2c2c2c;color:#ccc}.tag.warn{background:#4a3417;color:#f3c37a}.tag.sun{background:#173a4a;color:#8fd6f3}
+.sub{color:#bbb}.iss{color:#c98a8a;font-size:11px;margin-top:3px}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#000e;border-top:1px solid #333;padding:10px 16px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.bar button{background:#e0457b;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer}
+.bar button.sec{background:#333}
+.setup{border-color:#45b3e0}.setup.err{border-color:#e0457b}.pbar{height:6px;background:#000;border-radius:3px;overflow:hidden;margin-top:6px}.pbar i{display:block;height:100%;background:#45b3e0}
+.empty{padding:30px;text-align:center;background:#161616;border-radius:8px;margin-top:14px}
+</style></head><body>
+<h1>Pick your shots</h1>
+<div class="mut" id="sum">Loading the clips&hellip;</div>
+<div class="how setup" id="setup" style="display:none"></div>
+<div class="how"><b>How to pick:</b> click a clip to cycle <span style="color:var(--love)">&#9829; Love</span> &rarr; <span style="color:var(--ok)">&#10003; Maybe</span> &rarr; <span class="mut">&#10005; No</span> &rarr; clear.
+Use the chips to hide groups. When you're done, press <b>&#128190; Save to master</b> (or Ctrl+S) at the top; the other consoles use your Love and Maybe clips. Your picks are kept in this browser if you close the page.</div>
+<h2>Filter</h2><div class="chips" id="cats"></div><div class="chips" id="lights"></div><div class="chips" id="other"></div>
+<div id="groups"></div>
+<div class="bar"><span id="count"></span><button class="sec" onclick="clearAll()">Clear all</button></div>
+<script>
+// The catalogue is the project's clips.json (written by setup, progressively while it runs).
+let ITEMS=[];
+const NAMES={"road-drive":"On the road","valley-river":"Valleys & rivers","mountain-landscape":"Mountains","lake":"The lake","detail-close":"Close-ups & details","sky-clouds":"Sky & light","camp-tents":"Camp","people":"People","night-stars":"Night","village-town":"Towns","detail-closeup":"Close-ups & details"};
+const ORDER=["road-drive","valley-river","mountain-landscape","lake","detail-closeup","sky-clouds","camp-tents","people","village-town","night-stars"];
+const LIGHTS={daylight:"Daylight",overcast:"Overcast",golden:"Golden hour",blue:"Blue hour",night:"Night"}, LORDER=Object.keys(LIGHTS);
+const titleCase=s=>String(s).replace(/[-_]+/g," ").replace(/\b\w/g,c=>c.toUpperCase());
+const knownLight=l=>l&&l!=="unknown";
+const tripLabel=t=>/^T\d+$/.test(t)?"Trip "+t.slice(1):t;
+const st=JSON.parse(localStorage.getItem("picks")||"{}"), hidden=new Set(JSON.parse(localStorage.getItem("hidden")||"[]"));
+const CYC=["","love","ok","no"], ICON={love:"\u2665",ok:"\u2713",no:"\u2715","":""};
+// Groups: the clips' categories if they have any, else their light, else one group.
+let BY="all", groups=[], lights=[];
+const gk=it=>BY==="cat"?(it.cat||"other"):BY==="light"?(knownLight(it.light)?it.light:"other"):"all";
+const gname=g=>BY==="cat"?(g==="other"?"Other":NAMES[g]||titleCase(g)):BY==="light"?(LIGHTS[g]||(g==="other"?"Light unknown":titleCase(g))):"Your clips";
+const rank=(o,x)=>{const i=o.indexOf(x);return x==="other"?1e4:i<0?99:i};
+function plan(){BY=ITEMS.some(i=>i.cat)?"cat":ITEMS.some(i=>knownLight(i.light))?"light":"all";
+ groups=[...new Set(ITEMS.map(gk))].sort((a,b)=>rank(BY==="cat"?ORDER:LORDER,a)-rank(BY==="cat"?ORDER:LORDER,b)||String(a).localeCompare(b));
+ lights=[...new Set(ITEMS.map(i=>i.light).filter(knownLight))].sort((a,b)=>rank(LORDER,a)-rank(LORDER,b))}
+// filters: only for facts the catalogue has
+function chip(box,key,label){const c=document.createElement("span");c.className="chip"+(hidden.has(key)?" off":"");c.textContent=label;
+ c.onclick=()=>{hidden.has(key)?hidden.delete(key):hidden.add(key);c.classList.toggle("off");localStorage.setItem("hidden",JSON.stringify([...hidden]));apply()};document.getElementById(box).appendChild(c)}
+function chips(){document.querySelectorAll(".chip").forEach(c=>c.remove());
+ if(BY==="cat")groups.forEach(c=>chip("cats","c:"+c,`${gname(c)} (${ITEMS.filter(i=>gk(i)==c).length})`));
+ if(lights.length>1||BY!=="light"&&lights.length)lights.forEach(l=>chip("lights","l:"+l,`light: ${LIGHTS[l]||l} (${ITEMS.filter(i=>i.light==l).length})`));
+ if(ITEMS.some(i=>i.vertical===false))chip("other","o:land","cropped from landscape");
+ if(ITEMS.some(i=>i.lowres))chip("other","o:lowres","low-res");
+ chip("other","o:no","clips marked No")}
+// cards
+// HAVE: the loops made so far while setup runs (null: all of them); a loop not made yet waits (no 404)
+let HAVE=null;const ready=v=>!HAVE||HAVE.has(v.dataset.src.replace(/^clips\//,""));
+const obs=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting){if(!v.getAttribute("src")){if(!ready(v)){v.dataset.wait="1";return}v.src=v.dataset.src}v.play().catch(()=>{})}else v.pause()}),{rootMargin:"200px"});
+const G=document.getElementById("groups");let cards=[];
+const esc=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
+function build(){obs.disconnect();G.innerHTML="";cards=[];plan();chips();
+ const files=new Set(ITEMS.map(i=>i.file)).size;
+ document.getElementById("sum").textContent=ITEMS.length?`${ITEMS.length} preview${ITEMS.length>1?"s":""} from ${files} video${files>1?"s":""}. Each one loops the exact moment the reel would use, cropped to 9:16 as it would appear in the reel.`:"No clips yet.";
+ if(!ITEMS.length){G.innerHTML=`<div class="empty mut">${SETUP&&SETUP.state==="running"?"The clips appear here as setup finds and analyses them.":"No clips in the catalogue. Run setup from the Studio page, or check the footage folder."}</div>`}
+ groups.forEach(c=>{const sec=document.createElement("section");sec.dataset.cat=c;sec.innerHTML=`<h2>${esc(gname(c))}</h2><div class="grid"></div>`;G.appendChild(sec);
+  ITEMS.filter(i=>gk(i)==c).forEach(it=>{const d=document.createElement("div");d.className="card";d.dataset.id=it.id;
+   const tags=[it.when?`<span class="tag">${esc(it.when)}</span>`:"",it.trip?`<span class="tag">${esc(tripLabel(it.trip))}</span>`:"",
+    knownLight(it.light)?`<span class="tag ${/sun|clear|golden|blue/.test(it.light)?"sun":""}">${esc(it.light)}</span>`:"",
+    it.hdr?`<span class="tag">HDR</span>`:"",it.vertical?`<span class="tag">vertical</span>`:it.vertical===false?`<span class="tag warn">cropped from landscape</span>`:"",
+    it.lowres?`<span class="tag warn">low-res</span>`:""].join("");
+   d.innerHTML=`<video muted loop playsinline preload="none" data-src="${esc(it.clip)}"></video><span class="badge">#${it.id}</span><span class="state"></span>
+   <div class="meta"><b>${esc(it.file)}</b> <span class="mut">${it.start}-${it.end}s of ${it.dur}s</span><div class="tags">${tags}</div>${it.subject?`<div class="sub">${esc(it.subject)}</div>`:""}${it.issues?`<div class="iss">${esc(it.issues)}</div>`:""}</div>`;
+   const v=d.querySelector("video");v.onerror=()=>{v.dataset.err="1"};   // its loop is not made yet: tried again while setup runs
+   d.onclick=()=>{reloadPicks();const cur=st[it.id]||"";st[it.id]=CYC[(CYC.indexOf(cur)+1)%4];if(!st[it.id])delete st[it.id];localStorage.setItem("picks",JSON.stringify(st));paint(d,it);apply()};
+   sec.querySelector(".grid").appendChild(d);obs.observe(v);paint(d,it);cards.push([d,it])})});
+ apply()}
+// Another tab (or a load from the master) changed the picks: take them over and repaint.
+function reloadPicks(){let s={};try{s=JSON.parse(localStorage.getItem("picks")||"{}")}catch(e){}for(const k in st)delete st[k];Object.assign(st,s)}
+// Either key counts as the whole picks section: a pull from the master that drops a key (nothing hidden) only reports the other.
+window.studioRefresh=k=>{if(k!=="picks"&&k!=="hidden")return;reloadPicks();cards.forEach(([d,it])=>paint(d,it));
+ {let h=[];try{h=JSON.parse(localStorage.getItem("hidden")||"[]")}catch(e){}hidden.clear();h.forEach(x=>hidden.add(x));chips();apply()}};
+function paint(d,it){const s=st[it.id]||"";d.className="card "+s;d.querySelector(".state").textContent=ICON[s]}
+function apply(){cards.forEach(([d,it])=>{const hide=(BY==="cat"&&hidden.has("c:"+gk(it)))||hidden.has("l:"+it.light)||(hidden.has("o:land")&&it.vertical===false)||(hidden.has("o:lowres")&&it.lowres)||(hidden.has("o:no")&&st[it.id]=="no");d.style.display=hide?"none":""});
+ document.querySelectorAll("section").forEach(s=>s.style.display=[...s.querySelectorAll(".card")].some(c=>c.style.display!="none")?"":"none");
+ const n=k=>Object.values(st).filter(v=>v==k).length;document.getElementById("count").innerHTML=`<span style="color:var(--love)">&#9829; ${n("love")}</span> &nbsp; <span style="color:var(--ok)">&#10003; ${n("ok")}</span> &nbsp; <span class="mut">&#10005; ${n("no")}</span>`}
+function clearAll(){if(confirm("Clear all picks?")){for(const k in st)delete st[k];localStorage.setItem("picks","{}");cards.forEach(([d,it])=>paint(d,it));apply()}}
+// load the catalogue; while setup runs, show its progress and take in new clips as they come
+let SETUP=null, sig="";
+async function loadItems(){try{const r=await fetch("clips.json",{cache:"no-store"});if(!r.ok)return false;const j=await r.json();if(!Array.isArray(j))return false;
+  const s=JSON.stringify(j.map(i=>[i.id,i.file,i.clip,i.start,i.cat,i.light,i.subject,i.issues]));if(s===sig)return false;sig=s;ITEMS=j;
+  // the export needs the catalogue: before it loads, studio.js rebuilds the picks summary itself
+  window.studioExport=()=>{const L=k=>ITEMS.filter(i=>st[i.id]==k).map(i=>({id:i.id,file:i.file,start:i.start,end:i.end}));return {love:L("love"),maybe:L("ok"),no:L("no")}};
+  return true}catch(e){return false}}
+const STEP={scan:"Finding your videos",analyse:"Analysing the clips",loops:"Making preview loops",demos:"Making the transition demos",song:"Analysing the song"};
+async function poll(){let j=null;try{const r=await fetch("/api/setup",{cache:"no-store"});if(r.ok)j=await r.json()}catch(e){}
+ const was=SETUP&&SETUP.state==="running";SETUP=j;const el=document.getElementById("setup"),run=j&&j.state==="running";
+ if(run){const pct=j.total?Math.round(100*j.done/j.total):0;el.style.display="";el.className="how setup";
+  el.innerHTML=`<b>Setting up: ${STEP[j.step]||j.step||"starting"}</b>${j.total?` <span class="mut">${j.done} of ${j.total}</span>`:""} <span class="mut">${esc(j.message||"")}</span><div class="pbar"><i style="width:${pct}%"></i></div>`}
+ else if(j&&j.state==="error"&&!ITEMS.length){el.style.display="";el.className="how setup err";el.innerHTML=`<b>Setup stopped</b> <span class="mut">${esc(j.error||j.message||"")}</span> &middot; <a href="index.html" style="color:#45b3e0">Studio page</a>`}
+ else el.style.display="none";
+ if(run){try{HAVE=new Set((await (await fetch("/api/files?dir=clips",{cache:"no-store"})).json()).files)}catch(e){HAVE=null}}else HAVE=null;
+ if(run||was){if(await loadItems())build();
+  document.querySelectorAll("video[data-wait]").forEach(v=>{if(ready(v)){delete v.dataset.wait;v.src=v.dataset.src;v.play().catch(()=>{})}});
+  document.querySelectorAll("video[data-err]").forEach(v=>{delete v.dataset.err;if(v.getAttribute("src")){v.src=v.dataset.src+"?t="+Date.now();v.play().catch(()=>{})}})}
+ if(run)setTimeout(poll,2500)}
+(async()=>{try{const j=await (await fetch("/api/setup",{cache:"no-store"})).json();if(j&&j.state==="running")HAVE=new Set((await (await fetch("/api/files?dir=clips",{cache:"no-store"})).json()).files)}catch(e){}
+ await loadItems();build();
+ try{const p=await (await fetch("/api/project",{cache:"no-store"})).json();if(p&&p.name){document.querySelector("h1").textContent=p.name+": pick your shots";document.title=p.name+" - pick your shots"}}catch(e){}
+ poll()})();
+</script></body></html>

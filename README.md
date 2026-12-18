@@ -317,13 +317,29 @@ Kept clip sound now ramps over 15 ms at every cut, so hard cuts do not click.
 
 ## Studio: browser consoles and a master file
 
-`reelmaker.studio` serves a project's browser consoles and keeps every decision in
-one file:
+`reelmaker.studio` serves the browser consoles for any reel and keeps every decision
+in one file per reel. Double-click **Reelmaker Studio.bat** (repo root) for the
+Projects page: open a reel, or **New reel** with a name and a footage folder (and
+optionally a song). Or from a terminal:
 
 ```
-python -m reelmaker.studio serve <project>/picker     # opens http://127.0.0.1:8765/
-python -m reelmaker.studio build <project>/picker/master.json [--dry-run]
+python -m reelmaker.studio new D:/Trips/Ladakh --name Ladakh [--music song.mp3]
+python -m reelmaker.studio serve [<project folder>]      # opens http://127.0.0.1:8765/
+python -m reelmaker.studio setup <project folder>        # (re)run setup in the terminal
+python -m reelmaker.studio build <project>/studio/master.json [--dry-run]
 ```
+
+A new reel goes to `Documents/Reels/<name>/` (`project.json` plus a `studio/` data
+folder; footage is only read, never written). Setup (`reelmaker/studio_setup.py`)
+runs in the background with progress on the page: it scans the footage (videos),
+analyses each clip to pick its best 3 s windows, makes the picker's 270x480 preview
+loops and the transition demos from your own clips, and, once a song is chosen in
+Music & storyboard, its waveform, beat grid, sections, drops and hit map. Measured on
+6 clips (8 s, 4K, two HDR): about 40 s in total, 20 s once the analysis is cached;
+analysis is about 4 s per 4K clip, one clip at a time at below-normal priority. The
+pages themselves live in `reelmaker/studio_web/` and are the same for every reel; a
+reel's own data (catalogue, loops, proxies, song files, master) stays in its folder.
+Clip descriptions (subject, rating) are optional: ask Claude to describe the clips.
 
 Each console page loads `studio.js`, which adds a top bar linking all of them and a
 **Save to master** button (Ctrl+S). Save posts that console's section (`picks`,
@@ -341,8 +357,7 @@ clip the first time it is asked for; `POST /api/render` renders the master in th
 background (a second press restarts it from the latest save), `/api/render` reports
 progress and `/render/latest.mp4` serves the result. Saving picks keeps the reel in
 step: a shot whose clip is no longer picked takes a picked clip the reel does not
-use yet, keeping its timing. Saving never renders by itself. The consoles themselves are project pages; the
-server and the build step are generic.
+use yet, keeping its timing. Saving never renders by itself.
 
 ## Render speed: shots in parallel, and a shot cache
 

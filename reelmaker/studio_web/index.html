@@ -1,0 +1,60 @@
+<!DOCTYPE html><html><head><script src="studio.js"></script><meta charset="utf-8"><title>Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111;color:#eee;font:15px/1.45 system-ui,Segoe UI,sans-serif;padding:20px}
+h1{font-size:26px;margin:0 0 4px}.mut{color:#999}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin-top:18px}
+.card{background:#1a1a1a;border:1px solid #2c2c2c;border-radius:12px;padding:16px;text-decoration:none;color:#eee;display:block}
+.card:hover{border-color:#e0457b}.card h2{margin:0 0 6px;font-size:18px}.card .d{color:#bbb;font-size:14px}
+.card .st{margin-top:10px;font-size:13px}.ok{color:#7fd18b}.no{color:#999}
+.box{background:#161616;border:1px solid #2c2c2c;border-radius:12px;padding:14px 16px;margin-top:18px}
+code{background:#000;padding:2px 6px;border-radius:4px;color:#ddd}pre{background:#000;padding:10px;border-radius:8px;overflow:auto;color:#ddd}
+.setup{border-color:#45b3e0}.setup.err{border-color:#e0457b}.pbar{height:8px;background:#000;border-radius:4px;overflow:hidden;margin-top:8px}.pbar i{display:block;height:100%;background:#45b3e0;transition:width .4s}
+.cta{border-color:#f3c37a}.cta a,.box a{color:#45b3e0}button.b{background:#45b3e0;color:#000;border:0;border-radius:6px;padding:6px 12px;font-weight:700;cursor:pointer;margin-top:8px}
+</style></head><body>
+<h1>Studio</h1>
+<div class="mut" id="foot"></div>
+<div class="mut">All your consoles in one place. Work through them in order, or jump to any one. Each has a <b>&#128190; Save to master</b> button (or <b>Ctrl+S</b>) that writes your choices to one master file.</div>
+<div class="box setup" id="setup" style="display:none"></div>
+<div class="box cta" id="song" style="display:none"><b>&#127925; Choose a song</b><div style="margin-top:6px">This reel has no song yet. Open <a href="storyboard.html">2. Music &amp; storyboard</a> and pick one: from the footage folder, or paste the path of any audio file. The storyboard, the pace demos and the reel's timing all come from it.</div></div>
+<div class="cards" id="cards"></div>
+<div class="box"><b>The master file</b><div class="mut" id="mpath"></div>
+<div style="margin-top:8px"><b>&#127916; Render</b> and <b>&#11014; Export</b> in the top bar build the reel from exactly what it says. Every save also keeps the previous version in the <code>history</code> folder next to it.</div></div>
+<div class="box"><b>Opening the Studio later</b><div style="margin-top:6px">Double-click the <code>Reelmaker Studio</code> shortcut (or <code>Reelmaker Studio.bat</code> in the reelmaker folder). It opens the <a href="projects.html">Projects</a> page in your browser, where every reel you made is listed. Keep its window open while you work; closing it stops the Studio.</div></div>
+<script>
+const M=(window.STUDIO&&window.STUDIO.master)||{};
+const C=[["picks.html","picks","1. Clips","Every usable video as a looping preview. Mark Love, Maybe or No.",m=>`${(m.maybe||[]).length} maybe, ${(m.love||[]).length} love, ${(m.no||[]).length} no`],
+ ["storyboard.html","music","2. Music & storyboard","Choose the exact part of the song on the waveform, then fill the slots with your clips.",m=>m.start!=null?`song ${(+m.start).toFixed(3)} to ${(+m.end).toFixed(3)} s`:""],
+ ["transitions.html","transitions","3. Transitions","Pacing, cut effects, blends and motion, each shown on your own footage.",m=>(m.transitions||[]).map(t=>t.label||t.name).join(", ")+(m.motion&&m.motion.length?" + "+m.motion.join(", "):"")],
+ ["shots.html","shots","4. Shot console","Every shot of the reel: clip, moment, crop, speed, push-in, transition and ramp. Plays the reel with music.",m=>m.shots?`${m.shots.length} shots`:""],
+ ["look.html","shots","5. Look","Film look and motion blur: one film look for the reel, and per clip its own look, its own strength or none.",m=>{const f=m.look&&m.look.film,L=(m.shots||[]).map(s=>s&&s.fx&&s.fx.lut),n=L.filter(l=>l&&typeof l==="object"&&typeof l.name==="string"&&l.name).length,o=L.filter(l=>l===false).length;return (f&&f.on!==false&&f.name?`film look ${f.name}`:"no film look")+(n?`, ${n} clip${n>1?"s":""} with their own`:"")+(o?`, ${o} off`:"")}],
+ ["post.html","post","6. Post","What goes on Instagram: the hook text burned into the opening, caption versions, 5 hashtags, location, alt text and tips. Every piece has a Copy button.",m=>{const h=m.hook;return (h&&h.on&&h.text?`hook "${h.text}"`:"no hook text")+` · ${(m.hashtags||[]).length} hashtags`}]];
+document.getElementById("cards").innerHTML=C.map(([href,sec,t,d,f])=>{const m=M[sec];
+ return `<a class="card" href="${href}"><h2>${t}</h2><div class="d">${d}</div><div class="st">${m?`<span class="ok">Saved ${m.saved||""}</span><br><span class="mut">${f(m)}</span>`:'<span class="no">Not saved yet</span>'}</div></a>`}).join("");
+// the project's name: project.json, else the footage folder's name
+const P={};
+const baseName=p=>String(p||"").replace(/[\\/]+$/,"").split(/[\\/]/).pop();
+function title(){const n=P.name||baseName((M.shots&&M.shots.source)||M.source||P.footage);
+ document.querySelector("h1").textContent=n?"Studio: "+n:"Studio";document.title=n?"Studio - "+n:"Studio";
+ document.getElementById("foot").textContent=P.footage?"Footage: "+P.footage:"";
+ const mp=P.path?String(P.path).replace(/[\\/]+$/,"")+"\\"+(P.data||"studio")+"\\master.json":"";
+ document.getElementById("mpath").textContent=(window.STUDIO&&window.STUDIO.master?(mp||"master.json in the project's data folder"):"No master file yet: the Studio server is not running, or nothing has been saved")+(M.updated?"  (last saved "+M.updated+")":"");}
+title();
+fetch("/api/project",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j){Object.assign(P,j);title()}}).catch(()=>{});
+// no song yet: say where to choose one (the storyboard has the chooser)
+function songCheck(){fetch("/api/song",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{document.getElementById("song").style.display=j?"none":""}).catch(()=>{})}
+songCheck();
+// setup (catalogue, previews, demos, song): show its progress while it runs
+const STEP={scan:"Finding your videos",analyse:"Analysing the clips",loops:"Making preview loops",demos:"Making the transition demos",song:"Analysing the song"};
+let wasRunning=false;
+async function setup(){let j=null;try{const r=await fetch("/api/setup",{cache:"no-store"});if(r.ok)j=await r.json()}catch(e){}
+ const el=document.getElementById("setup");
+ if(!j||!j.state||j.state==="idle"||(j.state==="done"&&!wasRunning)){el.style.display="none";return}
+ el.style.display="";el.className="box setup"+(j.state==="error"?" err":"");
+ if(j.state==="running"){wasRunning=true;const pct=j.total?Math.round(100*j.done/j.total):0;
+  el.innerHTML=`<b>Setting up this reel: ${STEP[j.step]||j.step||"starting"}</b>${j.total?` <span class="mut">${j.done} of ${j.total}</span>`:""}<div class="mut">${j.message||""}</div><div class="pbar"><i style="width:${pct}%"></i></div><div class="mut" style="margin-top:6px">You can start on <a href="picks.html">1. Clips</a> now: clips appear as they are ready.</div>`;
+  setTimeout(setup,2000)}
+ else if(j.state==="error"){el.innerHTML=`<b>Setup stopped: ${STEP[j.step]||j.step||""}</b><div class="mut">${String(j.error||j.message||"").replace(/</g,"&lt;")}</div><button class="b" id="retry">Try again</button>`;
+  document.getElementById("retry").onclick=async()=>{try{await fetch("/api/setup/run",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})}catch(e){}wasRunning=true;setTimeout(setup,800)}}
+ else{el.innerHTML=`<b>&#10003; Setup finished</b> <span class="mut">${j.message||""}</span>`;songCheck();wasRunning=false}}
+setup();
+</script></body></html>

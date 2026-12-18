@@ -1,0 +1,612 @@
+// Shared by every Studio console: the top bar, one shared state, and Save to the master file.
+// Loaded in <head>, before the page's own script, so saved choices are in place when the page starts.
+//
+// All consoles share the same browser storage, so an edit in one is seen by the others as soon as
+// they are opened. The reel itself (the shot list plus its music start) lives in ONE key,
+// "shots_state", which both the storyboard and the shot console read and write.
+(function () {
+  const PAGES = [
+    ["index.html", null, "Studio"],
+    ["picks.html", "picks", "1 Clips"],
+    ["storyboard.html", "music", "2 Music & storyboard"],
+    ["transitions.html", "transitions", "3 Transitions"],
+    ["shots.html", "shots", "4 Shot console"],
+    ["look.html", "shots", "5 Look"],            // the look is part of the reel, saved with it
+    ["post.html", "post", "6 Post"],             // hook text, caption, hashtags: what goes on Instagram
+  ];
+  const KEYS = {                       // which browser-storage keys belong to each master section
+    picks: k => k === "picks" || k === "hidden",
+    music: k => k === "music_sec" || k.startsWith("mal4_"),   // "mal4_sec" in masters saved before the Studio was generic
+    transitions: k => k === "fx_choice",
+    shots: k => k === "shots_state",
+    post: k => k === "post_state",
+  };
+  const SECTIONS = Object.keys(KEYS);
+  const sectionOf = k => SECTIONS.find(s => KEYS[s](k));
+  const file = (location.pathname.split("/").pop() || "index.html");
+  const page = PAGES.find(p => p[0] === file) || PAGES[0];
+  const section = page[1];
+  window.STUDIO = { section, master: null };
+  // The project the server had open when this page loaded (it names it on every answer). Another
+  // tab, or `studio new`, can open another project later: this page then stops (staleProject).
+  let pageProject = null;
+
+  // ---- load the master synchronously so the page script sees the saved state
+  try {
+    const x = new XMLHttpRequest();
+    x.open("GET", "/api/master", false);
+    x.send();
+    if (x.status === 200) { window.STUDIO.master = JSON.parse(x.responseText); pageProject = x.getResponseHeader("X-Studio-Project"); }
+  } catch (e) { /* opened without the Studio server: work from browser storage only */ }
+  window.STUDIO.project = pageProject;
+  // Every POST from a console names that project, so the server refuses a save (or a render) meant for
+  // a project that is no longer the open one instead of writing it into the other project's master.
+  const origFetch = window.fetch;
+  window.fetch = function (u, o) {
+    if (pageProject && o && String(o.method || "").toUpperCase() === "POST") {
+      const h = new Headers(o.headers || {}); h.set("X-Studio-Project", pageProject);
+      o = Object.assign({}, o, { headers: h });
+    }
+    return origFetch.call(this, u, o);
+  };
+  const M = window.STUDIO.master || {};
+  const dirtyKey = s => "studio_dirty_" + s;
+  // A section's version: its unique save id (rev), or its save time for masters saved before
+  // revs existed. The time alone is to the second, so the server's automatic reel fix right after
+  // your save looked identical to your save, and the console kept (and re-sent) the old reel.
+  const stamp = x => x ? String(x.rev || x.saved || "") : "";
+  // Does browser storage hold exactly this saved state? A section with no unsaved edits must, so a
+  // difference means the master was changed outside the Studio (its stamp alone can miss that).
+  const sameState = (s, saved) => { const ks = Object.keys(localStorage).filter(KEYS[s]), o = saved || {};
+    return ks.length === Object.keys(o).length && ks.every(k => k in o && String(o[k]) === localStorage.getItem(k)); };
+  const clearSection = s => { Object.keys(localStorage).filter(KEYS[s]).forEach(k => localStorage.removeItem(k));
+    localStorage.removeItem(dirtyKey(s)); localStorage.removeItem("studio_loaded_" + s); };
+  // Browser storage belongs to the address (127.0.0.1:port), not to the project, so another project
+  // served on the same port inherited this one's reel and saved it into its own master. Tie the
+  // stored state to the project: the server's project id if it sends one, else the picker's catalogue.
+  let myPid = "", restored = [];
+  const explicit = id => !!id && !id.startsWith("clips:");    // a project id, not the catalogue-size guess
+  if (window.STUDIO.master) {
+    let pid = M.project ? String(M.project) : "";
+    if (!pid) try { const x = new XMLHttpRequest(); x.open("HEAD", "clips.json", false); x.send();
+      pid = x.status === 200 && x.getResponseHeader("Content-Length") ? "clips:" + x.getResponseHeader("Content-Length") : ""; } catch (e) {}
+    const had = localStorage.getItem("studio_project"), kept = [];   // no catalogue = unknown, not another project
+    if (pid && had && had !== pid && explicit(pid) && explicit(had)) {
+      // Another project. Its unsaved edits (clip ids, a music section: all about ITS footage and song)
+      // must not become this one's: they are put aside for it and come back when it is opened again.
+      const d = SECTIONS.filter(s => localStorage.getItem(dirtyKey(s)));
+      if (d.length) {
+        const st = {};
+        d.forEach(s => st[s] = { state: state(s), loaded: localStorage.getItem("studio_loaded_" + s) });
+        localStorage.setItem("studio_stash_" + had, JSON.stringify({ put: new Date().toISOString(), sections: st }));
+      }
+      SECTIONS.forEach(clearSection);
+      let back = null;
+      try { back = JSON.parse(localStorage.getItem("studio_stash_" + pid) || "null"); } catch (e) {}
+      if (back && back.sections) {
+        for (const [s, v] of Object.entries(back.sections)) {
+          if (!KEYS[s]) continue;
+          for (const [k, val] of Object.entries(v.state || {})) if (KEYS[s](k)) localStorage.setItem(k, val);
+          localStorage.setItem(dirtyKey(s), "1");
+          if (v.loaded != null) localStorage.setItem("studio_loaded_" + s, v.loaded);   // so a newer save of the master still shows as a clash
+          kept.push(s); restored.push(s);
+        }
+      }
+      localStorage.removeItem("studio_stash_" + pid);
+    } else if (pid && had && had !== pid) {
+      // The catalogue-size id also changes inside one project (catalogue rebuilt), so unsaved edits are asked about.
+      const d = SECTIONS.filter(s => localStorage.getItem(dirtyKey(s)));
+      const keep = d.length && confirm("This looks like a different project (or its clip catalogue changed) since this browser last opened the Studio.\n\nUnsaved edits in: " + d.join(", ") + ".\n\nOK keeps them for this project; Cancel discards them and loads this project's master file.");
+      SECTIONS.forEach(s => { if (keep && d.includes(s)) kept.push(s); else clearSection(s); });
+    }
+    if (pid) localStorage.setItem("studio_project", pid);
+    myPid = pid;
+    // A section this browser loaded or saved that the master does not have came from another master.
+    for (const s of SECTIONS) if (!M[s] && !kept.includes(s) && localStorage.getItem("studio_loaded_" + s)) clearSection(s);
+  }
+  // Every section (not only this page's) is refreshed from the master unless it has unsaved edits,
+  // so a save made on another page or another browser shows up here.
+  for (const s of SECTIONS) {
+    if (!M[s] || localStorage.getItem(dirtyKey(s))) continue;
+    const saved = M[s].state || {};
+    if (localStorage.getItem("studio_loaded_" + s) === stamp(M[s]) && sameState(s, saved)) continue;   // already in sync
+    Object.keys(localStorage).filter(KEYS[s]).forEach(k => localStorage.removeItem(k));
+    for (const [k, v] of Object.entries(saved)) localStorage.setItem(k, v);
+    localStorage.setItem("studio_loaded_" + s, stamp(M[s]));
+  }
+
+  // mark a section dirty whenever any page writes one of its keys
+  const orig = Storage.prototype.setItem;
+  // Browser storage is shared by every tab. Once a page of another project has loaded (it put this
+  // project's edits aside), an edit made here would become that project's: refuse it.
+  const takenOver = () => explicit(myPid) && explicit(localStorage.getItem("studio_project") || "") && localStorage.getItem("studio_project") !== myPid;
+  Storage.prototype.setItem = function (k, v) {
+    if (this === localStorage && sectionOf(k) && (window.STUDIO.stale || takenOver())) { staleProject(); return; }
+    const same = this.getItem(k) === String(v);        // writing the same value is not an edit
+    orig.call(this, k, v);
+    const s = !same && this === localStorage && sectionOf(k);
+    if (s) { orig.call(this, dirtyKey(s), "1"); window.STUDIO.paint && window.STUDIO.paint(); }
+  };
+  const origRemove = Storage.prototype.removeItem;
+  Storage.prototype.removeItem = function (k) {
+    if (this === localStorage && sectionOf(k) && (window.STUDIO.stale || takenOver())) { staleProject(); return; }
+    const had = this.getItem(k) !== null;
+    origRemove.call(this, k);
+    const s = had && this === localStorage && sectionOf(k);
+    if (s) { orig.call(this, dirtyKey(s), "1"); window.STUDIO.paint && window.STUDIO.paint(); }
+  };
+
+  // ---- the shared reel, for pages that want it
+  window.STUDIO.reel = function () {
+    const sh = (window.STUDIO.master || {}).shots;      // the master as last read, not as at page load
+    // The reel's music start follows the master's if the reel has none of its own yet. (Done here,
+    // not by rewriting browser storage, which would then differ from the saved state.)
+    try { const r = JSON.parse(localStorage.getItem("shots_state") || "null"); if (r) { if (!r.music && sh && sh.music) r.music = sh.music; return r; } } catch (e) {}
+    return sh ? { shots: JSON.parse(JSON.stringify(sh.shots || [])), music: sh.music,
+                  look: sh.look ? JSON.parse(JSON.stringify(sh.look)) : undefined } : null;
+  };
+  window.STUDIO.setReel = function (r) { localStorage.setItem("shots_state", JSON.stringify(r)); };
+  window.STUDIO.dirty = () => SECTIONS.filter(s => localStorage.getItem(dirtyKey(s)));
+  // The clips marked Love or Maybe in the picker (saved or not), one entry per file.
+  // Every console builds its clip choices from this, so changing picks reaches all of them.
+  // Make sure every picked clip has a browser preview copy; the server makes missing ones on request.
+  // Runs one at a time in the background and reports progress to an optional callback.
+  window.STUDIO.warmProxies = async function (clips, onProgress) {
+    const missing = [], failed = [];
+    let have = null;            // one question for the lot (a HEAD per missing copy shows up as a console error)
+    try { const r = await fetch("/api/files?dir=proxy", { cache: "no-store" }); if (r.ok) have = new Set((await r.json()).files); } catch (e) {}
+    for (const c of clips) {
+      if (have) { if (!have.has(c.proxy.replace(/^proxy\//, ""))) missing.push(c); continue; }
+      try { const r = await fetch(c.proxy, { method: "HEAD" }); if (!r.ok) missing.push(c); } catch (e) {}
+    }
+    for (let i = 0; i < missing.length; i++) {
+      onProgress && onProgress(missing[i], i, missing.length);
+      try { const r = await fetch(missing[i].proxy, { headers: { Range: "bytes=0-0" } }); if (!r.ok) failed.push(missing[i]); }
+      catch (e) { failed.push(missing[i]); }
+    }
+    onProgress && onProgress(null, missing.length, missing.length);
+    // say which clips have no preview, instead of leaving their players black with no reason
+    if (failed.length) toast(`Could not prepare a preview of <b>${failed.map(c => c.file).join(", ")}</b>: the source clip is missing or unreadable. Those shots stay black here; check the footage folder.`);
+    return missing.length;
+  };
+  // The browser copy of a catalogue file: proxy/<file minus extension>.mp4, or proxy/<file>.mp4 when
+  // another file shares the stem (A.MOV and A.MP4), so each has its own. Same rule as studio.py proxy_name.
+  const stemOf = f => String(f).replace(/\.[^./]+$/, "");
+  window.STUDIO.proxyOf = function (file, catalogue) {
+    const s = stemOf(file).toLowerCase();
+    const clash = (catalogue || []).some(i => i.file !== file && stemOf(i.file).toLowerCase() === s);
+    return "proxy/" + (clash ? file : stemOf(file)) + ".mp4";
+  };
+  window.STUDIO.pickedClips = function (catalogue) {
+    let st = {};
+    try { st = JSON.parse(localStorage.getItem("picks") || "{}"); } catch (e) {}
+    const by = {};
+    for (const it of catalogue) {
+      const mark = st[it.id];
+      if (mark !== "love" && mark !== "ok") continue;
+      const d = by[it.file] || (by[it.file] = { file: it.file, proxy: window.STUDIO.proxyOf(it.file, catalogue), dur: it.dur,
+        vertical: it.vertical, hdr: it.hdr, light: it.light, subject: it.subject, ids: [], windows: [], previews: [], love: false });
+      d.ids.push(it.id); d.windows.push([it.start, it.end]); d.previews.push(it.clip); d.love = d.love || mark === "love";
+    }
+    return Object.values(by).sort((a, b) => (b.love - a.love) || (a.ids[0] - b.ids[0]));
+  };
+
+  function state(s) {
+    const o = {};
+    Object.keys(localStorage).filter(KEYS[s]).forEach(k => o[k] = localStorage.getItem(k));
+    return o;
+  }
+  // What each section writes besides its raw state. Pages can add to their own section with
+  // window.studioExport; the reel is always exported the same way, whichever page saves it.
+  async function payload(s) {
+    const body = { state: state(s) };
+    const cur = (window.STUDIO.master || {})[s] || {};    // the master as last read, not as at page load
+    if (s !== section || !window.studioExport) {
+      // Saved from another console: keep the section's summary fields (song, moments, ...) rather
+      // than drop them; the picks summary is rebuilt from the picks themselves.
+      for (const [k, v] of Object.entries(cur)) if (!["state", "saved", "rev"].includes(k)) body[k] = v;
+      if (s === "picks") try {
+        const cat = await (await fetch("clips.json")).json(), st = JSON.parse(body.state.picks || "{}");
+        const L = k => cat.filter(i => st[i.id] == k).map(i => ({ id: i.id, file: i.file, start: i.start, end: i.end }));
+        Object.assign(body, { love: L("love"), maybe: L("ok"), no: L("no") });
+      } catch (e) {}
+      // Fields that restate the state are rebuilt from it, so a stale copy cannot outvote the edit
+      // being saved (the build reads transitions.motion for punch-in, music.start for the song).
+      if (s === "transitions") try {
+        const st = JSON.parse(body.state.fx_choice || "{}"), lab = {};
+        (cur.transitions || []).forEach(t => lab[t.name] = t.label);
+        Object.assign(body, { pacing: st.pace == null ? null : st.pace, motion: Object.keys(st.motion || {}),
+          transitions: Object.entries(st.fx || {}).map(([k, u]) => ({ name: k, label: lab[k] || k, use: u })) });
+      } catch (e) {}
+      if (s === "music") try {
+        const S = JSON.parse(body.state.music_sec || body.state.mal4_sec || "null");
+        if (S && isFinite(S.start) && isFinite(S.len)) Object.assign(body, { start: +(+S.start).toFixed(3),
+          end: +(+S.start + +S.len).toFixed(3), length: +(+S.len).toFixed(3), snap: S.snap });
+      } catch (e) {}
+    }
+    if (s === "shots") {
+      const r = window.STUDIO.reel() || { shots: [] };
+      const base = Object.assign({}, cur);
+      delete base.state; delete base.saved; delete base.rev;
+      // the reel's music keeps the master's song file if the reel's copy has none (a reel stored before a song was chosen)
+      Object.assign(body, base, { shots: r.shots, music: r.music ? Object.assign({}, base.music || {}, r.music) : base.music });
+      if (r.look && Object.keys(r.look).length) body.look = r.look; else delete body.look;   // see LOOK_FORMAT.md
+    }
+    if (s === "post") try {                              // the post texts, readable by the build (hook text)
+      Object.assign(body, JSON.parse(body.state.post_state || "{}"));
+    } catch (e) {}
+    if (s === section && window.studioExport) {
+      try { Object.assign(body, window.studioExport() || {}); } catch (e) { console.log(e); }
+      body.state = state(s);
+    }
+    return body;
+  }
+  // Saves run one at a time: Ctrl+S, Apply, Render and Export all call save(), and two
+  // overlapping saves used to race on the server. A save asked for while one runs waits for it.
+  let saveChain = Promise.resolve(), saveGen = 0;
+  function save() {
+    saveGen++;
+    saveChain = saveChain.then(saveNow, saveNow).finally(() => saveGen++);
+    return saveChain;
+  }
+  async function saveNow() {
+    const btn = document.getElementById("studioSave");
+    window.STUDIO.lastChanges = [];
+    // Only sections with unsaved edits are written (plus this page's, the first time it is saved):
+    // a Save with nothing changed used to rewrite the master, add a history copy and, on a page
+    // that owns a section, revert an outside edit to it.
+    if (window.STUDIO.stale || takenOver()) { staleProject(); return; }
+    const todo = window.STUDIO.dirty().concat(section && !(window.STUDIO.master || {})[section] && !window.STUDIO.dirty().includes(section) && Object.keys(state(section)).length ? [section] : []);
+    if (!todo.length) { paint(); return; }
+    btn.disabled = true; btn.textContent = "Saving...";
+    try {
+      for (const s of todo) {
+        const body = await payload(s);
+        const r = await fetch("/api/master/" + s, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const j = await r.json();
+        if (j.project_changed) { staleProject(); throw new Error(j.error); }
+        if (!r.ok) throw new Error(j.error || r.status);
+        if (j.changes && j.changes.length) window.STUDIO.lastChanges = (window.STUDIO.lastChanges || []).concat(j.changes);
+        localStorage.removeItem(dirtyKey(s));
+        window.STUDIO.master = window.STUDIO.master || {};
+        window.STUDIO.master[s] = Object.assign(body, { saved: j.saved, rev: j.rev });
+        orig.call(localStorage, "studio_loaded_" + s, stamp(j));
+      }
+      await pullFromMaster();
+      paint();
+      if (window.STUDIO.lastChanges && window.STUDIO.lastChanges.length) toast(window.STUDIO.lastChanges.join("<br>"));
+    } catch (e) {
+      alert("Could not save: " + e.message + "\nIs the Studio window still open?");
+    }
+    btn.disabled = false; btn.textContent = "💾 Save to master";
+  }
+  // Reload any section the server changed after a save (it keeps the reel in line with the picks).
+  // Returns the sections that changed here (a new save, or state that differed).
+  async function pullFromMaster(m) {
+    const upd = [];
+    try {
+      if (!m) {
+        const r = await fetch("/api/master", { cache: "no-store" });
+        if (otherProject(r)) return upd;
+        m = await r.json();
+      }
+      if (window.STUDIO.stale) return upd;
+      window.STUDIO.master = m;
+      for (const s of SECTIONS) {
+        if (!m[s] || localStorage.getItem(dirtyKey(s))) continue;
+        const saved = m[s].state || {}, same = sameState(s, saved);
+        if (localStorage.getItem("studio_loaded_" + s) === stamp(m[s]) && same) continue;
+        upd.push(s);
+        orig.call(localStorage, "studio_loaded_" + s, stamp(m[s]));
+        if (same) continue;                              // a new save of what this browser already has
+        Object.keys(localStorage).filter(KEYS[s]).forEach(k => origRemove.call(localStorage, k));
+        for (const [k, v] of Object.entries(saved)) orig.call(localStorage, k, v);
+        orig.call(localStorage, "studio_loaded_" + s, stamp(m[s]));
+        if (!window.studioRefresh && s === section) { window.STUDIO.navigating = true; location.reload(); return upd; }
+        for (const k of Object.keys(saved)) if (window.studioRefresh) try { window.studioRefresh(k); } catch (e) { console.log(e); }
+      }
+    } catch (e) { console.log(e); }
+    return upd;
+  }
+  window.STUDIO.pull = pullFromMaster;
+  // Keep every open console current: check the master every few seconds. A section that changed
+  // in the master (a save from another tab or browser, or an update made for you) reloads by itself;
+  // if you have unsaved edits to that section, you are asked which version to keep.
+  const NAMES = { picks: "clip picks", music: "music section", transitions: "transitions", shots: "reel", post: "post texts" };
+  let asked = {};
+  async function watchMaster() {
+    try {
+      const gen = saveGen;
+      const r = await fetch("/api/master", { cache: "no-store" });
+      if (otherProject(r)) { setTimeout(watchMaster, 4000); return; }
+      const m = await r.json();
+      // A save started or finished while this was in flight: what came back may predate it.
+      if (gen !== saveGen) { setTimeout(watchMaster, 4000); return; }
+      // Changed: a new save (its rev), or different content under the same stamp (an outside edit).
+      const prev = window.STUDIO.master || {}, ck = x => JSON.stringify(x || null);
+      const changed = SECTIONS.filter(s => m[s] && (localStorage.getItem("studio_loaded_" + s) !== stamp(m[s]) || ck(m[s]) !== ck(prev[s])));
+      const clash = changed.filter(s => localStorage.getItem(dirtyKey(s)) && asked[s] !== ck(m[s]));
+      // Always keep the latest master, so 'All saved HH:MM' follows a save made in another tab.
+      const upd = await pullFromMaster(m);
+      paint();
+      if (upd.length) toast("Updated from the master: " + upd.map(s => NAMES[s]).join(", ") + ".");
+      for (const s of clash) { asked[s] = ck(m[s]); conflict(s, m[s].saved); }   // one prompt per section
+    } catch (e) {}
+    setTimeout(watchMaster, 4000);
+  }
+  // Is this answer from another project than the one this page loaded? Then the page stops: it
+  // must not pull that project's sections into the shared storage, show them under this one's
+  // catalogue, or save into its master. (If the first project is opened again, the page carries on.)
+  function otherProject(r) {
+    const sp = r.headers.get("X-Studio-Project");
+    if (!pageProject || !sp) return false;
+    if (sp !== pageProject) { staleProject(); return true; }
+    if (window.STUDIO.stale && !takenOver()) { window.STUDIO.stale = false; const o = document.getElementById("studioStale"); if (o) o.remove(); }
+    return !!window.STUDIO.stale;
+  }
+  function staleProject() {
+    window.STUDIO.stale = true;
+    if (document.getElementById("studioStale") || !document.body) return;
+    const o = document.createElement("div"); o.id = "studioStale";
+    let d = window.STUDIO.dirty();
+    if (takenOver()) try { d = Object.keys((JSON.parse(localStorage.getItem("studio_stash_" + myPid) || "{}") || {}).sections || {}); } catch (e) { d = []; }   // already put aside by the other reel's page
+    const nm = window.STUDIO.projectName ? `<b>${String(window.STUDIO.projectName).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</b>` : "another reel";
+    o.innerHTML = `<div class="box"><div class="h">Another reel is open in the Studio now</div>
+      <p>This tab was showing ${nm}, but another reel has been opened since (in another tab, or from the command line). This page is stopped so nothing from it is saved into the other reel.</p>
+      ${d.length && explicit(myPid) ? `<p>Unsaved edits made here (${d.map(x => NAMES[x]).join(", ")}) stay in this browser for ${nm} and come back when you open it again.</p>` : ""}
+      <div class="row"><button data-a="here">Open the current reel here</button><a href="projects.html">Projects</a></div></div>`;
+    o.querySelector('[data-a="here"]').onclick = () => { window.STUDIO.navigating = true; location.reload(); };
+    o.querySelector("a").onclick = () => { window.STUDIO.navigating = true; };
+    document.body.appendChild(o);
+  }
+  function conflict(s, when) {
+    let box = document.getElementById("studioConflict");
+    if (!box) { box = document.createElement("div"); box.id = "studioConflict"; document.body.appendChild(box); }
+    let t = box.querySelector(`[data-s="${s}"]`);
+    if (t) t.remove();
+    t = document.createElement("div"); t.className = "c"; t.dataset.s = s;
+    t.innerHTML = `<b>The master has a newer ${NAMES[s]}</b> (saved ${String(when || "").slice(11, 16) || "outside the Studio"}), but this browser has unsaved edits to it.
+      <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end"><button data-a="load">Load the master's version</button><button data-a="keep">Keep my edits</button></div>`;
+    t.querySelector('[data-a="load"]').onclick = async () => { origRemove.call(localStorage, dirtyKey(s)); orig.call(localStorage, "studio_loaded_" + s, ""); await pullFromMaster(); paint(); t.remove(); };
+    t.querySelector('[data-a="keep"]').onclick = () => t.remove();
+    box.appendChild(t);
+  }
+  function toast(html) {
+    let t = document.getElementById("studioToast");
+    if (!t) { t = document.createElement("div"); t.id = "studioToast"; document.body.appendChild(t); }
+    t.innerHTML = html + '<div style="text-align:right;margin-top:6px"><button>OK</button></div>';
+    t.querySelector("button").onclick = () => t.remove();
+    clearTimeout(toast.h); if (/^Updated from the master/.test(html)) toast.h = setTimeout(() => t.remove(), 5000);
+  }
+  // ---- the rendered reel: status in the bar, and a player
+  let lastVersion = null, pollTimer = null;
+  // One label for the Watch chip, whatever the last job was (a render, or an export since).
+  const watchLabel = st => { const l = st.watch_label || "", w = [/Quick/.test(l) ? "quick preview" : /Best/.test(l) ? "best quality" : "", (st.finished || "").slice(11, 16)].filter(Boolean);
+    return `\u25B6 Watch reel` + (w.length ? ` <span style="opacity:.7">(${w.join(", ")})</span>` : ""); };
+  async function pollRender(soon) {
+    clearTimeout(pollTimer);
+    let st = null;
+    try { st = await (await fetch("/api/render")).json(); } catch (e) {}
+    const el = document.getElementById("studioRender");
+    if (el && st) {
+      if (st.state === "queued" || st.state === "rendering") {
+        // time left, from the render's own progress; a bar shows how far along it is
+        const left = st.seconds_left, el2 = st.elapsed || 0;
+        const fmtT = s => s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}` : `${Math.max(1, Math.round(s))} s`;
+        let what = (st.label ? (st.kind === "export" ? "export: " : "") + st.label.replace(/:.*| \(.*\)/, "") + " \u00B7 " : "") + (st.state === "queued" ? "starting" : st.stage === "shots" ? `shots ${st.shots_done}/${st.shots_total}` : st.stage === "join" ? `joining ${st.percent_joined || 0}%` : "preparing") + (n => n > 0 ? ` \u00B7 ${n} queued` : "")((st.queued || []).length - (st.state === "queued" ? 1 : 0));   // while queued, the list holds this job too
+        const pct = left != null ? Math.min(99, Math.round(100 * el2 / Math.max(1, el2 + left))) : null;
+        el.innerHTML = `<span class="spin"></span> Rendering your reel \u2014 <b>${left != null ? fmtT(left) + " left" : "estimating\u2026"}</b> <span style="opacity:.75">(${what})</span>` +
+          (pct != null ? `<span class="pbar"><i style="width:${pct}%"></i></span>` : "");
+        el.title = el.textContent.replace(/\s+/g, " ").trim() + ` \u00B7 running for ${fmtT(el2)}`;   // the full text, if the bar cuts it short
+        el.className = "busy";
+      } else if (st.state === "exported") {
+        el.innerHTML = st.file ? watchLabel(st) : "No render yet";
+        el.className = st.file ? "ready" : ""; el.title = "";
+        if (lastVersion !== null && st.version !== lastVersion && st.export)
+          toast(`Exported <b>${st.export.path.split(/[\\/]/).pop()}</b> (${st.export.size_mb} MB, ${st.export.seconds} s). <a href="#" onclick="STUDIO.reveal(${JSON.stringify(st.export.path).replace(/"/g, "&quot;")});return false" style="color:#45b3e0">Show in folder</a>`);
+      } else if (st.state === "done") {
+        el.innerHTML = watchLabel(st);
+        el.className = "ready"; el.title = "";
+        if (lastVersion !== null && st.version !== lastVersion) toast("Your reel has been re-rendered with the latest save. <a href='#' onclick='STUDIO.watch();return false' style='color:#45b3e0'>Watch it</a>");
+      } else if (st.state === "error") {
+        // the failed job's video was not made, but the previous reel is still there to watch
+        el.innerHTML = `\u26A0 ${st.kind === "export" ? "Export" : "Render"} failed` + (st.file ? ` <span style="opacity:.8">\u00B7 \u25B6 watch the previous reel</span>` : "");
+        el.className = "err" + (st.file ? " watch" : ""); el.title = st.message || "";
+      } else { el.innerHTML = "No render yet"; el.className = ""; el.title = ""; }
+      lastVersion = st.version;
+    }
+    const busy = st && (st.state === "queued" || st.state === "rendering");
+    const rb = document.getElementById("studioRenderBtn");
+    const bk = st && st.kind === "export" ? "export" : "render";
+    if (rb) { rb.dataset.busy = busy ? "1" : ""; rb.dataset.kind = bk; rb.innerHTML = busy ? `\u2716 Cancel ${bk}` : "\uD83C\uDFAC Render \u25BE"; rb.style.background = busy ? "#555" : "#e0457b"; }
+    if (el && st && st.state === "done" && st.message === "render cancelled") el.title = "The last render was cancelled; this is the previous video.";
+    pollTimer = setTimeout(pollRender, busy || soon ? 2500 : 10000);
+  }
+  window.STUDIO.watch = function () {
+    let w = document.getElementById("studioWatch");
+    if (w) w.remove();
+    w = document.createElement("div"); w.id = "studioWatch";
+    w.innerHTML = `<div class="box"><video src="/render/latest.mp4?v=${lastVersion || Date.now()}" controls autoplay playsinline></video>
+      <div class="row"><a href="/render/latest.mp4?v=${lastVersion || Date.now()}" target="_blank">Open full size</a><button>Close</button></div></div>`;
+    w.onclick = e => { if (e.target === w) w.remove(); };
+    w.querySelector("button").onclick = () => w.remove();
+    document.body.appendChild(w);
+  };
+  // Render: save anything unsaved first, so the video matches what you see, then ask the server.
+  async function render() {
+    const b = document.getElementById("studioRenderBtn");
+    if (b.dataset.busy) {                               // it's a Cancel button right now
+      const kind = b.dataset.kind || "render";           // cancel only this kind of job; the other kind keeps going
+      if (!confirm(kind === "export" ? "Cancel the export (and any exports queued after it)? Your render and earlier exports stay as they are." : "Cancel the render? Your previous video stays as it was.")) return;
+      b.disabled = true; let msg = "";
+      try { const r = await fetch("/api/render/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }) }); const j = await r.json(); const c = j && j.cancel;
+        msg = !c ? "" : !c.cancelled ? "Nothing to cancel: it had already finished." : c.message.charAt(0).toUpperCase() + c.message.slice(1) + (c.kind === "render" ? ". Your previous video is unchanged." : ".");
+      } catch (e) { msg = "Could not reach the Studio to cancel."; }
+      b.disabled = false; toast(msg || "Cancelled."); pollRender(true); return;
+    }
+    renderMenu(b);
+  }
+  // The Render pop-up: a quick look, or the reel at Instagram's best settings.
+  function renderMenu(anchor) {
+    closePop();
+    const m = document.createElement("div"); m.id = "studioPop"; m.className = "menu";
+    m.innerHTML = `<div class="h">Render your reel</div>
+      <button data-p="preview"><b>\u26A1 Quick preview</b><span>Low resolution, fast encode. Look and timing are final; sharpness is not. For checking the edit.</span></button>
+      <button data-p="best"><b>\u2728 Best quality</b><span>Exactly the Instagram best export: 1440 \u00D7 2560 (2K), 60 fps, two-pass, 23 Mbps. How the reel really looks.</span></button>`;
+    const r = anchor.getBoundingClientRect();
+    m.style.top = (r.bottom + 6) + "px"; m.style.right = Math.max(8, innerWidth - r.right) + "px";
+    m.querySelectorAll("button").forEach(btn => btn.onclick = () => { closePop(); startJob("/api/render", { profile: btn.dataset.p }); });
+    document.body.appendChild(m);
+    setTimeout(() => document.addEventListener("click", outside, { once: true }), 0);
+  }
+  function outside(e) { const p = document.getElementById("studioPop"); if (p && !p.contains(e.target)) closePop(); else if (p) document.addEventListener("click", outside, { once: true }); }
+  function closePop() { const p = document.getElementById("studioPop"); if (p) p.remove(); }
+  async function startJob(url, body) {
+    if (window.STUDIO.dirty().length) await save();
+    if (window.STUDIO.dirty().length) return;          // the save failed; save() already said why
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.status);
+      if (j.state !== "rendering" && j.queued && j.queued.length > 1) toast("Queued: it starts when the current job finishes.");
+    } catch (e) { alert("Could not start: " + e.message + "\nIs the Studio window still open?"); }
+    pollRender(true);
+  }
+  // The Export pop-up: presets for posting and keeping, or custom settings.
+  // [id, name, text, average Mbps of video + audio, for the size estimate]. The VBV buffer bounds the
+  // average, not every second: measured 1-second peaks run 30-34 Mbps on the 23 Mbps presets.
+  const PRESETS = [
+    ["instagram_best", "Instagram best (recommended)", "1440 \u00D7 2560 (2K), 60 fps, H.264, two-pass, 23 Mbps average (VBV 25 Mbps; single seconds can peak near 30), SDR. Instagram's own recommendation; plays everywhere.", 23.19],
+    ["instagram_best_hevc", "Instagram best, HEVC", "The same, encoded as HEVC (H.265) at the same 23 Mbps average: higher quality for the size (measured VMAF 97.1 vs 95.5). Takes several minutes longer to export.", 23.19],
+    ["instagram_best_nomusic", "Instagram best, no music", "The same as Instagram best but with no song in the file. Add the song from Instagram's music library when you post, so it is licensed there and cannot be muted for copyright. The Post page shows the start time to set.", 23.0],
+    ["instagram_standard", "Instagram standard", "1080 \u00D7 1920, 30 fps, H.264, two-pass, 14 Mbps average (VBV 16 Mbps). The classic Reels size; smaller file.", 14.19],
+    ["master_4k", "4K master", "2160 \u00D7 3840, 60 fps, H.264, two-pass, 60 Mbps. For keeping, or for finishing in Edits. Above Instagram's 25 Mbps / 1920-wide API limits, so not for direct upload.", 60.32],
+    ["phone", "Phone copy", "1080 \u00D7 1920, 30 fps, H.264, two-pass, 8 Mbps. Small and quick to send to your phone or share.", 8.16],
+    ["custom", "Custom", "Choose the size, frame rate, bitrate, codec and audio yourself (always two-pass)."]];
+  async function exportDialog() {
+    closePop();
+    const w = document.createElement("div"); w.id = "studioPop"; w.className = "dialog";
+    let secs = 0; try { secs = (window.STUDIO.reel() || { shots: [] }).shots.reduce((a, x) => a + (+x.dur || 0), 0); } catch (e) {}
+    const size = mb => secs ? ` About ${Math.max(1, Math.round(secs * mb / 8))} MB for this ${secs.toFixed(0)} s reel (estimate).` : "";
+    w.innerHTML = `<div class="box"><div class="h">Export your reel</div>
+      <div class="opts">${PRESETS.map((p, i) => `<label class="opt"><input type="radio" name="xp" value="${p[0]}" ${i ? "" : "checked"}><b>${p[1]}</b><span>${p[2]}${p[3] ? size(p[3]) : ""}</span></label>`).join("")}</div>
+      <div class="custom" style="display:none">
+        <label>Size <select id="xSize"><option value="1080x1920">1080 \u00D7 1920</option><option value="1440x2560" selected>1440 \u00D7 2560 (2K)</option><option value="2160x3840">2160 \u00D7 3840 (4K)</option><option value="720x1280">720 \u00D7 1280</option></select></label>
+        <label>Frame rate <select id="xFps"><option>24</option><option>25</option><option>30</option><option>50</option><option selected>60</option></select></label>
+        <label>Bitrate <input id="xMbps" type="number" min="2" max="150" step="1" value="25"> Mbps</label>
+        <label>Codec <select id="xCodec"><option value="h264" selected>H.264 (plays everywhere)</option><option value="hevc">HEVC / H.265 (smaller)</option></select></label>
+        <label>Audio <select id="xAudio"><option value="128">128 kbps</option><option value="192" selected>192 kbps</option><option value="320">320 kbps</option></select></label>
+      </div>
+      <div class="note">Before posting: in Instagram, turn on <i>Settings \u2192 Data usage and media quality \u2192 Upload at highest quality</i>, and move the file to your phone without re-compressing it (USB, AirDrop or Drive, not WhatsApp).</div>
+      <div class="row"><button class="go">\u2B06 Export</button><button class="x">Close</button></div>
+      <div class="recent"><div class="h2">Recent exports</div><div id="xList" class="mut">loading\u2026</div></div></div>`;
+    w.onclick = e => { if (e.target === w) closePop(); };
+    document.body.appendChild(w);
+    const radios = [...w.querySelectorAll("input[name=xp]")];
+    radios.forEach(r => r.onchange = () => { w.querySelector(".custom").style.display = r.value === "custom" && r.checked ? "grid" : (radios.find(x => x.checked).value === "custom" ? "grid" : "none"); });
+    w.querySelector(".x").onclick = closePop;
+    w.querySelector(".go").onclick = () => {
+      const preset = radios.find(x => x.checked).value;
+      const body = { preset };
+      if (preset === "custom") {
+        const [wd, ht] = w.querySelector("#xSize").value.split("x").map(Number);
+        body.custom = { width: wd, height: ht, fps: +w.querySelector("#xFps").value, mbps: +w.querySelector("#xMbps").value,
+          codec: w.querySelector("#xCodec").value, audio_kbps: +w.querySelector("#xAudio").value };
+      }
+      closePop(); startJob("/api/export", body);
+    };
+    try {
+      const j = await (await fetch("/api/exports")).json();
+      const el = w.querySelector("#xList");
+      el.innerHTML = j.exports.length ? j.exports.map(f => `<div class="xf"><span>${f.name}</span><span class="mut">${f.size_mb} MB \u00B7 ${f.made}</span><a href="#" data-path="${encodeURIComponent(f.path)}">Show in folder</a></div>`).join("") : "None yet.";
+      el.querySelectorAll("a[data-path]").forEach(a => a.onclick = ev => { ev.preventDefault(); reveal(decodeURIComponent(a.dataset.path)); });
+    } catch (e) {}
+  }
+  async function reveal(path) {
+    try { await fetch("/api/reveal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) }); } catch (e) {}
+  }
+  window.STUDIO.reveal = reveal;
+  window.STUDIO.render = render;
+  function paint() {
+    const s = document.getElementById("studioStatus");
+    if (!s) return;
+    const d = window.STUDIO.dirty();
+    const names = { picks: "clips", music: "music", transitions: "transitions", shots: "reel", post: "post" };
+    if (d.length) { s.textContent = "Unsaved: " + d.map(x => names[x]).join(", "); s.style.color = "#f3c37a"; }
+    else {
+      const m = window.STUDIO.master && section && window.STUDIO.master[section];
+      s.textContent = m && m.saved ? "All saved " + m.saved.slice(11, 16) + " ✓" : (section ? "Not saved yet" : "All saved ✓");
+      s.style.color = m && m.saved || !section ? "#7fd18b" : "#999";
+    }
+  }
+  window.STUDIO.paint = paint;
+  window.STUDIO.save = save;
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const bar = document.createElement("div");
+    bar.id = "studioBar";
+    bar.innerHTML = `<style>
+      #studioBar{position:fixed;top:0;left:0;right:0;height:42px;background:#0b0b0b;border-bottom:1px solid #333;display:flex;align-items:center;gap:4px;padding:0 10px;z-index:9999;font:13px system-ui,Segoe UI,sans-serif}
+      #studioBar a{color:#bbb;text-decoration:none;padding:6px 10px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:2.5em;flex-shrink:.2}#studioBar a:hover{background:#222;color:#fff}@media (max-width:1200px){#studioBar a{padding:6px 6px}}
+      #studioBar a.on{background:#eee;color:#111;font-weight:700}
+      #studioBar .sp{flex:1}#studioBar button{background:#3fa66b;color:#fff;border:0;border-radius:6px;padding:7px 12px;font-weight:700;cursor:pointer;white-space:nowrap;flex-shrink:0}
+      #studioStatus{margin-right:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:5.5em;flex-shrink:2}body{padding-top:54px!important}
+      #studioRender{margin-right:10px;padding:6px 10px;border-radius:6px;color:#bbb;cursor:default;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:9em;flex-shrink:3}
+      #studioRender.ready{background:#173a4a;color:#8fd6f3;cursor:pointer;font-weight:700}#studioRender.busy{background:#3a2f17;color:#f3c37a}#studioRender.err{background:#4a1717;color:#f39a9a;cursor:help}#studioRender.err.watch{cursor:pointer}
+      #studioRender .pbar{display:inline-block;width:70px;height:6px;background:#0006;border-radius:3px;margin-left:8px;vertical-align:1px;overflow:hidden}#studioRender .pbar i{display:block;height:100%;background:#f3c37a}
+      #studioRender .spin{display:inline-block;width:10px;height:10px;border:2px solid #f3c37a;border-right-color:transparent;border-radius:50%;animation:sp 0.9s linear infinite;vertical-align:-1px}
+      @keyframes sp{to{transform:rotate(360deg)}}
+      #studioToast{position:fixed;top:52px;right:12px;max-width:420px;background:#111;border:1px solid #45b3e0;border-radius:10px;padding:12px 14px;z-index:10000;font:13px system-ui;color:#eee;box-shadow:0 6px 30px #000}
+      #studioConflict{position:fixed;top:52px;left:50%;transform:translateX(-50%);width:max-content;max-width:min(520px,94vw);z-index:10002;display:flex;flex-direction:column;gap:8px}
+      #studioConflict .c{background:#2a1f0c;border:1px solid #f3c37a;border-radius:10px;padding:12px 14px;font:13px system-ui;color:#eee;box-shadow:0 6px 30px #000}
+      #studioConflict button{background:#f3c37a;color:#000;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;font-weight:700}#studioConflict button[data-a=keep]{background:#333;color:#eee}
+      #studioPop.menu{position:fixed;z-index:10003;width:340px;background:#141414;border:1px solid #444;border-radius:10px;padding:8px;box-shadow:0 10px 40px #000;font:13px system-ui;color:#eee}
+      #studioPop .h{font-weight:700;margin:2px 4px 8px}#studioPop.menu button{display:block;width:100%;text-align:left;background:#1e1e1e;border:1px solid #333;color:#eee;border-radius:8px;padding:9px 10px;margin-top:6px;cursor:pointer}
+      #studioPop.menu button:hover{border-color:#e0457b}#studioPop.menu button b{display:block;font-size:14px}#studioPop.menu button span{color:#aaa;font-size:12px}
+      #studioPop.dialog{position:fixed;inset:0;z-index:10003;background:#000b;display:flex;align-items:center;justify-content:center;font:13px system-ui;color:#eee}
+      #studioPop.dialog .box{width:min(560px,94vw);max-height:90vh;overflow:auto;background:#141414;border:1px solid #444;border-radius:12px;padding:16px}
+      #studioPop.dialog .opt{display:block;background:#1e1e1e;border:1px solid #333;border-radius:8px;padding:9px 10px 9px 34px;margin-top:6px;cursor:pointer;position:relative}
+      #studioPop.dialog .opt input{position:absolute;left:10px;top:11px}#studioPop.dialog .opt b{display:block;font-size:14px}#studioPop.dialog .opt span{color:#aaa;font-size:12px}
+      #studioPop.dialog .custom{grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;background:#1a1a1a;border-radius:8px;padding:10px}
+      #studioPop.dialog .custom select,#studioPop.dialog .custom input{background:#000;color:#eee;border:1px solid #555;border-radius:6px;padding:4px 6px;margin-left:4px}
+      #studioPop.dialog .custom input{width:64px}#studioPop.dialog .note{margin-top:10px;color:#aaa;font-size:12px}
+      #studioPop.dialog .row{display:flex;gap:8px;margin-top:12px}#studioPop.dialog .go{background:#45b3e0;color:#000;border:0;border-radius:6px;padding:8px 16px;font-weight:700;cursor:pointer}
+      #studioPop.dialog .x{background:#333;color:#eee;border:0;border-radius:6px;padding:8px 14px;cursor:pointer}
+      #studioPop.dialog .recent{margin-top:14px;border-top:1px solid #333;padding-top:8px}#studioPop.dialog .h2{font-weight:700;margin-bottom:6px}
+      #studioPop.dialog .xf{display:flex;gap:10px;align-items:center;padding:3px 0}#studioPop.dialog .xf span:first-child{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#studioPop.dialog .xf a{color:#45b3e0}
+      #studioToast button,#studioWatch button{background:#333;color:#eee;border:0;border-radius:6px;padding:5px 12px;cursor:pointer}
+      #studioStale{position:fixed;inset:0;background:#000d;z-index:10010;display:flex;align-items:center;justify-content:center;font:14px system-ui;color:#eee}
+      #studioStale .box{width:min(520px,94vw);background:#141414;border:1px solid #f3c37a;border-radius:12px;padding:16px 18px}#studioStale .h{font-weight:700;font-size:16px;color:#f3c37a}
+      #studioStale .row{display:flex;gap:14px;align-items:center;margin-top:12px}#studioStale button{background:#f3c37a;color:#000;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer}#studioStale a{color:#45b3e0}
+      #studioWatch{position:fixed;inset:0;background:#000c;z-index:10001;display:flex;align-items:center;justify-content:center}
+      #studioWatch .box{background:#111;border-radius:12px;padding:12px}#studioWatch video{height:min(80vh,860px);aspect-ratio:9/16;background:#000;border-radius:8px;display:block}
+      #studioWatch .row{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font:13px system-ui}#studioWatch a{color:#45b3e0}</style>` +
+      `<a href="projects.html" title="All your reels: open another one or start a new one">\u2630 Projects</a>` +
+      PAGES.map(p => `<a href="${p[0]}" class="${p === page ? "on" : ""}">${p[2]}</a>`).join("") +
+      `<span class="sp"></span><span id="studioRender" role="button" tabindex="0">...</span><span id="studioStatus"></span><button id="studioSave" title="Saves every unsaved change, on every console (Ctrl+S)">💾 Save to master</button><button id="studioRenderBtn" title="Render the reel to watch here: quick preview or best quality" style="background:#e0457b;margin-left:6px">🎬 Render \u25BE</button><button id="studioExportBtn" title="Export files for Instagram or for keeping" style="background:#45b3e0;color:#000;margin-left:6px">\u2B06 Export \u25BE</button>`;
+    document.body.prepend(bar);
+    document.getElementById("studioSave").onclick = save;
+    document.getElementById("studioRenderBtn").onclick = e => { e.stopPropagation(); render(); };
+    document.getElementById("studioExportBtn").onclick = e => { e.stopPropagation(); exportDialog(); };
+    const chip = document.getElementById("studioRender");
+    chip.onclick = () => { if (/\b(ready|watch)\b/.test(chip.className)) window.STUDIO.watch(); };
+    chip.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chip.click(); } };
+    pollRender();
+    setTimeout(watchMaster, 1500);
+    document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); } });
+    // Escape closes the Render menu, the Export dialog and the player (capture: before the page's own keys)
+    document.addEventListener("keydown", e => { if (e.key !== "Escape") return; const p = document.getElementById("studioPop"), w = document.getElementById("studioWatch");
+      if (p || w) { closePop(); if (w) w.remove(); e.stopPropagation(); } }, true);
+    window.addEventListener("beforeunload", e => { if (window.STUDIO.dirty().length && !window.STUDIO.navigating) { e.preventDefault(); e.returnValue = ""; } });
+    // moving between consoles keeps unsaved edits (they live in shared storage), so don't warn then
+    // (any link to another console, the bar's or the hub's cards)
+    document.addEventListener("click", e => { const a = e.target.closest && e.target.closest("a[href]");
+      if (a && !e.defaultPrevented && !a.target && !(e.ctrlKey || e.metaKey || e.shiftKey) && !a.getAttribute("href").startsWith("#") && a.origin === location.origin && (a.pathname.split("/").pop() === "projects.html" || PAGES.some(p => p[0] === a.pathname.split("/").pop()))) window.STUDIO.navigating = true; });
+    // another tab changed shared state: refresh this page's view if it can
+    window.addEventListener("storage", e => { if (window.STUDIO.stale || takenOver()) return; if (e.key && sectionOf(e.key) && window.studioRefresh) window.studioRefresh(e.key); paint(); });
+    if (window.STUDIO.stale) staleProject();            // stopped before the page had a body to show it in
+    fetch("/api/project", { cache: "no-store" }).then(r => !otherProject(r) && r.ok ? r.json() : null).then(p => { if (p) window.STUDIO.projectName = p.name; }).catch(() => {});
+    if (restored.length) toast("Brought back your unsaved edits to the " + restored.map(s => NAMES[s]).join(", ") + " of this reel, from when it was last open in this browser. Save them, or reload a section's saved version when asked.");
+    paint();
+  });
+})();

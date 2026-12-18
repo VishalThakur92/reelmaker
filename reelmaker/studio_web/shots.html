@@ -1,0 +1,303 @@
+<!DOCTYPE html><html><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Studio - shot console</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111;color:#eee;font:14px/1.4 system-ui,Segoe UI,sans-serif;padding:16px}
+h1{font-size:21px;margin:0 0 4px}h2{font-size:16px;margin:0 0 8px}.mut{color:#999}
+.top{display:flex;gap:16px;align-items:flex-start}
+.pv{flex:0 0 216px}.pv canvas{width:216px;height:384px;background:#000;border-radius:8px;display:block}
+.btn{background:#262626;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 10px;cursor:pointer;font-weight:600;font-size:13px;font-family:inherit}
+.btn:hover{border-color:#888}.btn.pri{background:#45b3e0;color:#000;border:0}.btn.on{background:#eee;color:#111}
+.pv .btn{width:100%;margin-top:8px}.clock{text-align:center;margin-top:4px;font:600 13px ui-monospace,Consolas,monospace;color:#aaa}
+.tl{flex:1;min-width:0}.strip{display:flex;gap:2px;margin-top:6px}.strip .s{position:relative;cursor:pointer;border-bottom:4px solid #444;min-width:0}
+.strip .s.sel{outline:3px solid #fff;outline-offset:1px;z-index:2}.strip .s.now{border-bottom-color:#e0457b}
+.strip img{width:100%;height:104px;object-fit:cover;display:block;background:#222;border-radius:3px}.strip .s{min-width:34px}
+.strip .n{position:absolute;top:2px;left:2px;font-size:10px;background:#000b;padding:0 4px;border-radius:5px}
+.strip .tr{position:absolute;top:2px;right:2px;font-size:9px;background:#e0457bcc;padding:0 4px;border-radius:5px}
+.times{display:flex;justify-content:space-between;font-size:11px;color:#888;margin-top:2px}
+.ed{display:flex;gap:16px;margin-top:16px;background:#181818;border-radius:10px;padding:14px;align-items:flex-start;flex-wrap:wrap}
+.src{flex:1 1 460px;min-width:340px;max-width:820px}.srcbox{position:relative;background:#000;border-radius:6px;overflow:hidden;user-select:none}
+.srcbox{display:flex;justify-content:center;background:#000}.vwrap{position:relative;display:inline-block;line-height:0}.srcbox video{display:block;max-width:100%;max-height:min(46vh,440px);width:auto;height:auto}.crop{position:absolute;top:0;bottom:0;border:3px solid #e0457b;box-shadow:0 0 0 9999px #000a;cursor:grab}
+.crop:active{cursor:grabbing}.crop span{position:absolute;top:4px;left:4px;background:#e0457b;color:#fff;font-size:11px;padding:0 5px;border-radius:4px}
+.res{flex:0 0 200px}.res canvas{width:200px;height:356px;background:#000;border-radius:8px;display:block}
+.ctl{flex:1 1 300px;min-width:280px}.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:7px 0}.row .l{color:#aaa;width:88px;flex:0 0 88px}
+select,input[type=text],input[type=number]{background:#000;color:#eee;border:1px solid #555;border-radius:6px;padding:5px 7px;font:13px system-ui}
+input[type=range]{flex:1;min-width:120px}.val{font:600 13px ui-monospace,Consolas,monospace;min-width:70px}
+.rangebox{margin-top:10px;background:#0d0d0d;border:1px solid #333;border-radius:8px;padding:8px 8px 4px}
+.rangehead{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#aaa;margin-bottom:6px}
+.rangehead b{color:#45b3e0;font:700 13px ui-monospace,Consolas,monospace}
+.film{display:flex;gap:1px;position:relative;cursor:crosshair;border-radius:4px;overflow:hidden;touch-action:none}
+.film canvas{flex:1;min-width:0;height:64px;background:#222;display:block;filter:brightness(.55)}
+.film .win{position:absolute;top:0;bottom:0;border:3px solid #45b3e0;background:#45b3e01f;cursor:grab;box-shadow:0 0 0 1px #000}
+.film .win:active{cursor:grabbing}.film .win .lbl{position:absolute;bottom:2px;left:50%;transform:translateX(-50%);background:#45b3e0;color:#000;font:700 10px system-ui;padding:0 5px;border-radius:4px;white-space:nowrap;pointer-events:none}
+.film .h{position:absolute;top:0;bottom:0;width:12px;cursor:ew-resize;background:#45b3e0}.film .h.l{left:-7px;border-radius:4px 0 0 4px}.film .h.r{right:-7px;border-radius:0 4px 4px 0}
+.film .h::after{content:"";position:absolute;top:50%;left:4px;width:3px;height:18px;margin-top:-9px;border-left:1px solid #000;border-right:1px solid #000}
+.film .ph{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none;box-shadow:0 0 3px #000}
+.film .win .clear{position:absolute;inset:0;backdrop-filter:brightness(1.8);pointer-events:none}
+.ruler{position:relative;height:16px;font-size:10px;color:#777}.ruler span{position:absolute;transform:translateX(-50%)}
+.warn{color:#f3c37a;font-size:12px}.keys{font-size:12px;color:#888;margin-top:6px}.keys kbd{background:#2a2a2a;border:1px solid #444;border-radius:4px;padding:0 5px;color:#ddd;font-size:11px}
+.fbox{margin-top:10px;padding:10px;border:1px solid #2c2c2c;border-radius:8px;background:#141414}.fbox .auto{font-size:12px;color:#9ab;margin-bottom:4px}
+.fsw{position:relative;display:inline-block;width:38px;height:20px;flex:0 0 38px}.fsw input{opacity:0;width:0;height:0}.fsw span{position:absolute;inset:0;background:#555;border-radius:10px;cursor:pointer}
+.fsw span:before{content:"";position:absolute;width:14px;height:14px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}.fsw input:checked+span{background:#3fa66b}.fsw input:checked+span:before{transform:translateX(18px)}
+</style></head><body>
+<h1>Shot console</h1>
+<div class="mut">Every shot in the reel. Pick a shot on the strip, then set exactly what gets rendered: the clip, which moment of it, the crop, speed, push-in, transition and speed ramp. <b>Play reel</b> previews it all with the music. Save writes it to the master file, and I build the reel from that.</div>
+<div class="top" style="margin-top:12px">
+ <div class="pv"><canvas id="pv" width="360" height="640"></canvas><button class="btn pri" id="bplay">&#9654; Play reel</button><button class="btn" id="bplayfrom">&#9654; Play from this shot</button><div class="clock" id="clock">0.000 s</div></div>
+ <div class="tl"><h2>Timeline <span class="mut" id="tlinfo" style="font-size:13px;font-weight:400"></span></h2><div class="strip" id="strip"></div><div class="times" id="times"></div>
+  <div class="mut" style="font-size:12px;margin-top:8px">The cut points come from the music and pacing you chose, so a shot's length is fixed here. A pink tag marks a transition into that shot. The preview shows the final look: transitions, flashes and whips, speed ramps, push-in, motion blur and each clip's film look.</div></div>
+</div>
+<div class="ed" id="ed">
+ <div class="src"><h2 id="edtitle">Shot</h2><div class="srcbox"><div class="vwrap" id="srcbox"><video id="sv" muted playsinline preload="auto"></video><div class="crop" id="crop"><span>9:16 crop</span></div></div></div>
+  <div class="rangebox"><div class="rangehead"><span><b id="rngtxt"></b> &middot; this part plays, on a loop</span><span>drag the blue box to choose the moment &middot; drag its edges to change speed</span></div>
+   <div class="film" id="film"></div><div class="ruler" id="ruler"></div></div>
+  <div class="row"><span class="l">Moment</span><button class="btn" data-m="-0.5">&minus;0.5 s</button><button class="btn" data-m="-0.1">&minus;0.1 s</button><button class="btn" data-m="-0.0333">&minus;1 frame</button>
+   <span class="val" id="inlbl"></span><button class="btn" data-m="0.0333">+1 frame</button><button class="btn" data-m="0.1">+0.1 s</button><button class="btn" data-m="0.5">+0.5 s</button></div>
+  <div class="row"><button class="btn" id="bshot">&#10073;&#10073; Pause loop</button><span class="mut" style="font-size:12px" id="spdtxt"></span><input type="range" id="inr" min="0" max="10" step="0.001" style="display:none"></div>
+  <div class="keys">Drag the pink box to move the crop (use Frame zoom to reframe vertical clips or go tighter). Drag the blue box on the clip's filmstrip to choose what plays; click anywhere on the strip to jump the box there. <kbd>&larr;</kbd><kbd>&rarr;</kbd> nudge the moment 0.1 s (<kbd>Shift</kbd> 1 frame) &middot; <kbd>,</kbd><kbd>.</kbd> previous/next shot &middot; <kbd>Space</kbd> pause/resume the loop</div></div>
+ <div class="res"><h2>Result</h2><canvas id="rc" width="360" height="640"></canvas><div class="mut" style="font-size:12px;margin-top:6px" id="resinfo"></div></div>
+ <div class="ctl"><h2>Settings</h2>
+  <div class="row"><span class="l">Clip</span><select id="clip" style="flex:1"></select></div>
+  <div class="row"><span class="l">Frame zoom</span><input type="range" id="zr" min="1" max="3" step="0.01"><span class="val" id="zlbl"></span><button class="btn" id="zc">Reset</button></div>
+  <div class="row"><span class="l">Crop left/right</span><input type="range" id="xr" min="0" max="1" step="0.005"><span class="val" id="xlbl"></span><button class="btn" id="xc">Centre</button></div>
+  <div class="row"><span class="l">Crop up/down</span><input type="range" id="yr" min="0" max="1" step="0.005"><span class="val" id="ylbl"></span><button class="btn" id="yc">Centre</button></div>
+  <div class="row"><span class="l">Length</span><span class="val" id="durlbl"></span><span class="mut" style="font-size:12px">set by the music</span></div>
+  <div class="row"><span class="l">Speed</span><select id="speed"><option value="0.5">0.5&times; slow</option><option value="0.75">0.75&times;</option><option value="1">1&times; normal</option><option value="1.25">1.25&times;</option><option value="1.5">1.5&times;</option><option value="2">2&times; fast</option></select></div>
+  <div class="row"><span class="l">Push-in</span><select id="zoom"><option value="1">On (slow 4% push)</option><option value="0">Off (still frame)</option></select></div>
+  <div class="row"><span class="l">Direction</span><select id="dir"><option value="0">Forwards</option><option value="1">Reverse (the same moment, played backwards)</option></select><span class="mut" style="font-size:12px" id="dirTxt"></span></div>
+  <div class="row"><span class="l">Transition in</span><select id="trans"></select></div>
+  <div class="row" style="margin-top:-2px"><span class="l"></span><span class="mut" style="font-size:12px" id="transout"></span></div>
+  <div class="row"><span class="l">Speed ramp</span><select id="ramp"><option value="">None</option><option value="smash">Smash: fast, then slow from the hit</option><option value="bounce">Bounce: fast, slow on the hit, fast out</option><option value="rush">Rush: slow, then fast</option></select></div>
+  <div class="row" id="hitrow"><span class="l">Ramp hit at</span><input type="range" id="hitr" min="0" max="2" step="0.01"><span class="val" id="hitlbl"></span></div>
+  <div class="row"><span class="l">Note</span><input type="text" id="note" style="flex:1" placeholder="anything you want me to know about this shot"></div>
+  <div class="fbox"><h2 style="margin:4px 0 6px">Look of this shot <a href="look.html" style="font-size:12px;font-weight:400;color:#45b3e0">open the Look console</a></h2>
+   <div class="row"><span class="l">Film look</span><select id="lut"><option value="reel">Reel look</option><option value="off">Off</option></select><span class="mut" style="font-size:12px" id="lutTxt"></span></div>
+   <div class="row" id="lutStrRow"><span class="l">Look strength</span><input type="range" id="lutStr" min="0" max="1" step="0.05"><span class="val" id="lutStrL"></span></div>
+   <div class="row"><span class="l">Motion blur</span><select id="fBlur"><option value="default">Reel default</option><option value="auto">Auto</option><option value="light">Light (2 frames)</option><option value="off">Off</option></select><span class="mut" style="font-size:12px" id="fBlurTxt"></span></div>
+  </div>
+  <div class="warn" id="warn"></div>
+ </div>
+</div>
+<script>
+const M=(window.STUDIO&&window.STUDIO.master)||{};
+// The reel is shared with the storyboard: both read and write STUDIO.reel().
+let SH=window.STUDIO.reel();
+const META=M.shots||{};
+let MUS=(SH&&SH.music)||META.music||{start:0,fade_out:0.3};
+let CL=[],fitNote="";let sel=0, playing=false, t0ctx=0, src=null, abuf=null, curShot=-1;
+const AC=new (window.AudioContext||window.webkitAudioContext)();
+const vids={};                                   // one <video> per clip, reused
+const TRANS=[["cut","Hard cut"],["whip","Whip blur"],["flash","White flash"],["glitch","Glitch"],["shutter","Shutter blink"],["dip","Dip from black"],
+ ["smoothleft","Smooth wipe"],["slideup","Slide up"],["slideleft","Slide left"],["circleopen","Circle open"],["pixelize","Pixelate"],["hblur","Blur swap"],
+ ["radial","Clock wipe"],["squeezev","Squeeze"],["vertopen","Barn doors"],["diagtl","Diagonal wipe"],["fadewhite","Fade through white"],["fade","Crossfade"]];
+const $=id=>document.getElementById(id);
+function store(){SH.music=SH.music||MUS;window.STUDIO.setReel(SH)}
+document.addEventListener("DOMContentLoaded",()=>{
+ $("fBlur").onchange=()=>fxEdit(f=>f.motion_blur=$("fBlur").value);
+});
+function clip(f){return CL.find(c=>c.file==f)}
+function video(f){if(!vids[f]){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src=clip(f).proxy;vids[f]=v}return vids[f]}
+function starts(){let t=0;return SH.shots.map(s=>{const a=t;t+=s.dur;return a})}
+function total(){return SH.shots.reduce((a,s)=>a+s.dur,0)}
+function manual(s){return s&&((s.scale&&s.scale>1.001)||s.y!=null)}
+function cropRect(c,v,s){const W=v.videoWidth||16,H=v.videoHeight||9;const x=s?s.x:null;
+ if(manual(s)){let cw,ch;if(W/H>9/16){cw=H*9/16;ch=H}else{cw=W;ch=W*16/9}const z=Math.max(1,s.scale||1);cw/=z;ch/=z;
+  const l=Math.max(0,Math.min(W-cw,(x==null?0.5:x)*W-cw/2)),t=Math.max(0,Math.min(H-ch,(s.y==null?0.5:s.y)*H-ch/2));return[l,t,cw,ch]}
+ if(c.vertical||W/H<0.6){const ch=Math.min(H,W*16/9);return[0,(H-ch)/2,W,ch]}
+ const cw=H*9/16;let left=(x==null?0.5:x)*W-cw/2;left=Math.max(0,Math.min(W-cw,left));return[left,0,cw,H]}
+function draw(cv,v,c,s){const g=cv.getContext("2d");if(!v||v.readyState<2){g.fillStyle="#222";g.fillRect(0,0,cv.width,cv.height);return}
+ const[sx,sy,sw,sh]=cropRect(c,v,s);g.drawImage(v,sx,sy,sw,sh,0,0,cv.width,cv.height)}
+// ---------- timeline strip
+function buildStrip(){const st=$("strip");st.innerHTML="";const T=total(),S=starts();
+ SH.shots.forEach((s,i)=>{const d=document.createElement("div");d.className="s"+(i==sel?" sel":"");d.style.flex=String(s.dur);
+  const cv=document.createElement("img");d.appendChild(cv);
+  d.insertAdjacentHTML("beforeend",`<span class="n">${i+1}</span>`+(s.trans&&s.trans!="cut"&&i>0?`<span class="tr">${s.trans}</span>`:"")+(s.ramp?`<span class="tr" style="top:auto;bottom:2px;background:#45b3e0cc">ramp</span>`:""));
+  d.onclick=()=>{select(i)};st.appendChild(d);thumb(cv,s)});
+ $("times").innerHTML=`<span>0.0 s</span><span>${(T/2).toFixed(1)} s</span><span>${T.toFixed(2)} s</span>`;
+ $("tlinfo").textContent=`${SH.shots.length} shots, ${T.toFixed(2)} s, music from ${(+MUS.start).toFixed(3)} s`}
+const thumbQ=[];let thumbBusy=false;
+function thumb(img,s){thumbQ.push([img,s]);if(!thumbBusy)nextThumb()}
+function nextThumb(){const j=thumbQ.shift();if(!j){thumbBusy=false;return}thumbBusy=true;const[img,s]=j;
+ const v=document.createElement("video");v.muted=true;v.preload="auto";v.src=clip(s.file).proxy;
+ v.addEventListener("loadedmetadata",()=>{v.currentTime=Math.min(v.duration-0.05,s.in+s.dur*(s.speed||1)/2)},{once:true});
+ v.addEventListener("seeked",()=>{const cv=document.createElement("canvas");cv.width=135;cv.height=240;draw(cv,v,clip(s.file),s);img.src=cv.toDataURL("image/jpeg",0.8);
+  v.removeAttribute("src");v.load();nextThumb()},{once:true});
+ v.addEventListener("error",()=>nextThumb(),{once:true})}
+function refreshThumb(i){const c=$("strip").children[i];if(c)thumb(c.querySelector("img"),SH.shots[i])}
+// ---------- editor
+function select(i){if(i!==sel)fitNote="";sel=Math.max(0,Math.min(SH.shots.length-1,i));[...$("strip").children].forEach((d,k)=>d.classList.toggle("sel",k==sel));loadShot()}
+let sv=$("sv");
+// Film looks (GET /api/luts). Per clip, fx.lut: missing = the reel's look, false = none, {name, value} = its own.
+let FILMS=[];
+fetch("/api/luts").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(j=>{FILMS=j.looks||[];paintFx()}).catch(e=>console.log("film looks not available",e));
+const pct=v=>Math.round(v*100)+"%";
+function lookTitle(id){const f=FILMS.find(x=>x.id===id);return f?f.title:id}
+function ownLut(s){const l=s.fx&&s.fx.lut;return l&&typeof l==="object"&&typeof l.name==="string"&&l.name?l:null}
+function lutVal(l){const v=l.value==null?1:+l.value;return isFinite(v)?Math.max(0,Math.min(1,v)):1}
+function paintLut(s){const o=ownLut(s),fl=SH.look&&SH.look.film,reelOn=!!(fl&&fl.on!==false&&fl.name),ids=FILMS.map(f=>f.id);if(o&&!ids.includes(o.name))ids.push(o.name);
+ const rv=reelOn?`${lookTitle(fl.name)} ${pct(lutVal(fl))}`:"none chosen";
+ $("lut").innerHTML=`<option value="reel">Reel look (${rv})</option><option value="off">Off</option>`+ids.map(id=>`<option value="${id}">${lookTitle(id)}</option>`).join("");
+ $("lut").value=s.fx&&s.fx.lut===false?"off":o?o.name:"reel";$("lutStrRow").style.display=o?"":"none";if(o){$("lutStr").value=lutVal(o);$("lutStrL").textContent=pct(lutVal(o))}
+ $("lutTxt").textContent=o?`(this clip's own look: ${lookTitle(o.name)} at ${pct(lutVal(o))})`:s.fx&&s.fx.lut===false?"(no film look on this clip)":reelOn?`(the reel's look: ${rv}; set in Look)`:"(no film look chosen for the reel; set one in Look)"}
+function paintFx(){const s=SH&&SH.shots[sel];if(!s)return;const fx=s.fx||{};
+ $("fBlur").value=fx.motion_blur||"default";paintLut(s);
+ const sp=s.speed||1;$("fBlurTxt").textContent=s.ramp?"(no motion blur on ramped shots)":sp<=1.05?"(only applies to sped-up shots)":`(${sp.toFixed(2)}×: auto blends ${Math.max(2,Math.min(5,roundEven(sp*2)))} frames)`}
+// Python's round(): halves go to the even number, so 1.25x blends 2 frames here as in the render (vfx.retime)
+function roundEven(x){const f=Math.floor(x),d=x-f;return d>0.5||(d===0.5&&f%2)?f+1:f}
+function fxEdit(f){change(s=>{s.fx=Object.assign({},s.fx||{});f(s.fx);   // old filter keys (enabled, grade, custom) are left as they are: the build ignores them
+ if((s.fx.motion_blur||"default")==="default")delete s.fx.motion_blur;if(s.fx.lut===undefined||s.fx.lut===null)delete s.fx.lut;if(!Object.keys(s.fx).length)delete s.fx});paintFx()}
+function loadShot(){const s=SH.shots[sel],c=clip(s.file);paintFx();
+ $("edtitle").textContent=`Shot ${sel+1} of ${SH.shots.length}: ${s.file}`;
+ $("clip").value=s.file;syncSpeed();$("zoom").value=s.zoom===false?"0":"1";$("dir").value=s.reverse?"1":"0";$("dir").disabled=!!s.ramp;$("dirTxt").textContent=s.ramp?"(not with a speed ramp)":"";$("trans").value=s.trans||"cut";$("trans").disabled=sel==0;
+ {const nx=SH.shots[sel+1],nm=v=>(TRANS.find(t=>t[0]==v)||[v,v])[1];
+  $("transout").innerHTML=`<b>In:</b> ${sel==0?"start of the reel":nm(s.trans||"cut")} &nbsp;&middot;&nbsp; <b>Out:</b> `+(nx?`${nm(nx.trans||"cut")} into shot ${sel+2} <a href="#" onclick="select(${sel+1});return false" style="color:#45b3e0">(set on shot ${sel+2})</a>`:"end of the reel");}
+ $("ramp").value=s.ramp?s.ramp.preset:"";$("hitrow").style.display=s.ramp?"":"none";$("note").value=s.note||"";
+ 
+ if(sv.dataset.f!==s.file){sv.dataset.f=s.file;sv.src=c.proxy;paintSrc();sv.addEventListener("loadedmetadata",()=>{paintSrc();seek()},{once:true})}else{paintSrc();seek()}
+ buildFilm()}
+function seek(){const s=SH.shots[sel];if(sv.readyState>=1){sv.currentTime=s.in+0.001;sv.playbackRate=Math.min(4,Math.max(0.25,s.speed||1));if(loopShot&&!rdrag)sv.play().catch(()=>{});else sv.pause()}}
+function span(s){return s.dur*(s.speed||1)}
+function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||16,H=sv.videoHeight||9;
+ const[sx,sy,sw,sh]=cropRect(c,sv,s);const box=$("srcbox").getBoundingClientRect();const k=box.width/W;
+ const cr=$("crop"),fixed=c.vertical&&!manual(s);cr.style.left=(sx*k)+"px";cr.style.width=(sw*k)+"px";cr.style.top=(sy*k)+"px";cr.style.height=(sh*k)+"px";cr.style.bottom="auto";
+ cr.style.display=fixed?"none":"";cr.querySelector("span").textContent=manual(s)?"9:16 crop: drag to move":"9:16 crop: drag left/right";
+ const zm=Math.max(1,s.scale||1);$("zr").value=zm;$("zlbl").textContent=zm>1.001?zm.toFixed(2)+"\u00d7":"off";
+ $("xr").disabled=fixed;$("xc").disabled=fixed;$("yr").disabled=!manual(s);$("yc").disabled=!manual(s);
+ $("xr").value=s.x==null?0.5:s.x;$("xlbl").textContent=fixed?"zoom in first":(s.x==null?"auto":s.x.toFixed(3));
+ $("yr").value=s.y==null?0.5:s.y;$("ylbl").textContent=manual(s)?(s.y==null?"0.500":s.y.toFixed(3)):(c.vertical?"zoom in first":"full height");
+ $("inr").max=Math.max(0,c.dur-span(s)-0.02).toFixed(3);$("inr").value=s.in;$("inlbl").textContent=`${s.in.toFixed(3)} s`;
+ $("durlbl").textContent=`${s.dur.toFixed(3)} s`+(s.speed!=1?` (uses ${span(s).toFixed(2)} s of the clip)`:"");
+ if(s.ramp){$("hitr").max=s.dur.toFixed(2);$("hitr").value=s.ramp.hit==null?(s.dur*0.45):s.ramp.hit;$("hitlbl").textContent=(+$("hitr").value).toFixed(2)+" s into the shot"}
+ $("resinfo").textContent=`plays ${s.in.toFixed(2)} to ${(s.in+span(s)).toFixed(2)} s of the clip`;
+ const w=[];if(fitNote)w.push(fitNote);if(s.in+span(s)>c.dur+0.02)w.push("This runs past the end of the clip.");if(s.ramp&&s.ramp.preset)w.push("A ramp uses more or less of the clip than shown; the render checks it fits.");
+ $("warn").textContent=w.join(" ");posWin()}
+function change(fn){fn(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").textContent=sel+1}
+// filmstrip of the whole clip; the blue box is the part that plays and can be dragged
+let rdrag=null;
+function buildFilm(){const s=SH.shots[sel],c=clip(s.file),f=$("film");f.innerHTML="";const n=14;
+ const v=document.createElement("video");v.muted=true;v.preload="auto";v.src=c.proxy;let k=0;const cvs=[];
+ for(let i=0;i<n;i++){const cv=document.createElement("canvas");cv.width=96;cv.height=64;f.appendChild(cv);cvs.push(cv)}
+ const w=document.createElement("div");w.className="win";w.innerHTML='<div class="h l"></div><div class="h r"></div><span class="lbl"></span>';f.appendChild(w);
+ const ph=document.createElement("div");ph.className="ph";f.appendChild(ph);
+ v.addEventListener("loadedmetadata",()=>{v.currentTime=c.dur*(0.5/n)});
+ v.addEventListener("seeked",()=>{const g=cvs[k].getContext("2d");const W=v.videoWidth,H=v.videoHeight,sc=Math.max(96/W,64/H);g.drawImage(v,(96-W*sc)/2,(64-H*sc)/2,W*sc,H*sc);k++;if(k<n)v.currentTime=c.dur*((k+0.5)/n);else{v.removeAttribute("src");v.load()}});
+ const step=c.dur>40?10:c.dur>16?5:c.dur>6?2:1;let r="";for(let t=0;t<=c.dur+0.001;t+=step)r+=`<span style="left:${t/c.dur*100}%">${t}s</span>`;$("ruler").innerHTML=r;
+ f.onpointerdown=e=>{const R=f.getBoundingClientRect(),t=(e.clientX-R.left)/R.width*c.dur,cl=e.target.classList;const S=SH.shots[sel];
+  const wr=w.getBoundingClientRect(),hd=cl.contains("l")||cl.contains("r")?(e.clientX<wr.left+wr.width/2?"l":"r"):null;   // a narrow box's handles overlap: go by which side was pressed
+  rdrag={mode:hd||((e.target===w||w.contains(e.target))?"move":"jump"),x0:e.clientX,in0:S.in,sp0:span(S),W:R.width};
+  if(rdrag.mode=="jump"){change(x=>x.in=clampIn(t-span(x)/2,span(x)));seek();rdrag.mode="move";rdrag.in0=SH.shots[sel].in;rdrag.x0=e.clientX}
+  f.setPointerCapture(e.pointerId);sv.pause()};
+ f.onpointermove=e=>{if(!rdrag)return;const c2=clip(SH.shots[sel].file),dt=(e.clientX-rdrag.x0)/rdrag.W*c2.dur;
+  if(rdrag.mode=="move")change(x=>x.in=clampIn(rdrag.in0+dt,span(x)));
+  else if(rdrag.mode=="r"){const sp=Math.max(0.25*SH.shots[sel].dur,Math.min(4*SH.shots[sel].dur,rdrag.sp0+dt,c2.dur-rdrag.in0-0.02));change(x=>x.speed=+(sp/x.dur).toFixed(3))}
+  else if(rdrag.mode=="l"){let ni=Math.max(0,Math.min(rdrag.in0+rdrag.sp0-0.25*SH.shots[sel].dur,rdrag.in0+dt));let sp=rdrag.in0+rdrag.sp0-ni;sp=Math.min(sp,4*SH.shots[sel].dur);ni=rdrag.in0+rdrag.sp0-sp;
+   change(x=>{x.in=+ni.toFixed(3);x.speed=+(sp/x.dur).toFixed(3)})}
+  sv.currentTime=SH.shots[sel].in+0.001};
+ f.onpointerup=()=>{if(!rdrag)return;rdrag=null;syncSpeed();seek()};
+ posWin()}
+function clampIn(t,sp){const c=clip(SH.shots[sel].file);return +Math.max(0,Math.min(c.dur-sp-0.02,t)).toFixed(3)}
+function syncSpeed(){const s=SH.shots[sel],el=$("speed"),v=String(s.speed||1);
+ if(![...el.options].some(o=>o.value==v)){[...el.options].filter(o=>o.dataset.custom).forEach(o=>o.remove());const o=document.createElement("option");o.value=v;o.dataset.custom=1;o.textContent=`${(+v).toFixed(2)}× (dragged)`;el.appendChild(o)}
+ el.value=v}
+function posWin(){const s=SH.shots[sel],c=clip(s.file),w=document.querySelector("#film .win");if(!w)return;const sp=span(s);
+ w.style.left=(s.in/c.dur*100)+"%";w.style.width=(sp/c.dur*100)+"%";
+ const sx=s.speed||1;w.querySelector(".lbl").textContent=sx==1?`${sp.toFixed(2)} s`:`${sp.toFixed(2)} s at ${sx.toFixed(2)}×`;
+ $("rngtxt").textContent=`${s.in.toFixed(2)} s → ${(s.in+sp).toFixed(2)} s of ${c.dur.toFixed(1)} s`;
+ $("spdtxt").textContent=sx==1?`plays ${s.dur.toFixed(2)} s at normal speed`:`plays ${sp.toFixed(2)} s of the clip in ${s.dur.toFixed(2)} s (${sx<1?"slow motion":"sped up"} ${sx.toFixed(2)}×)`}
+// crop drag
+let drag=null;
+$("crop").onpointerdown=e=>{const s=SH.shots[sel];if(clip(s.file).vertical&&!manual(s))return;drag={x0:e.clientX,y0:e.clientY,v0:s.x==null?0.5:s.x,w0:s.y==null?0.5:s.y};$("crop").setPointerCapture(e.pointerId)};
+$("crop").onpointermove=e=>{if(!drag)return;const R=$("srcbox").getBoundingClientRect();
+ change(s=>{s.x=Math.max(0,Math.min(1,+(drag.v0+(e.clientX-drag.x0)/R.width).toFixed(3)));if(manual(s))s.y=Math.max(0,Math.min(1,+(drag.w0+(e.clientY-drag.y0)/R.height).toFixed(3)))})};
+$("crop").onpointerup=()=>{drag=null};
+$("xr").oninput=()=>change(s=>s.x=+(+$("xr").value).toFixed(3));$("xc").onclick=()=>change(s=>s.x=0.5);
+$("yr").oninput=()=>change(s=>s.y=+(+$("yr").value).toFixed(3));$("yc").onclick=()=>change(s=>s.y=0.5);
+$("zr").oninput=()=>change(s=>{const z=+(+$("zr").value).toFixed(2);if(z>1.001){s.scale=z;if(s.x==null)s.x=0.5;if(s.y==null)s.y=0.5}else{s.scale=null;s.y=null;if(clip(s.file).vertical)s.x=null}});
+$("zc").onclick=()=>change(s=>{s.scale=null;s.y=null;if(clip(s.file).vertical)s.x=null});
+$("inr").oninput=()=>{change(s=>s.in=+(+$("inr").value).toFixed(3));seek()};
+document.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{nudge(+b.dataset.m)});
+function nudge(d){if(!SH||!SH.shots[sel])return;const c=clip(SH.shots[sel].file);change(s=>s.in=+Math.max(0,Math.min(c.dur-span(s)-0.02,s.in+d)).toFixed(3));seek()}
+$("speed").onchange=()=>{change(s=>{s.speed=+$("speed").value;fit(s,clip(s.file))});syncSpeed();seek()};
+// A shot may not run past its clip's end (the render stops on it): slow it down to fit if it must.
+function fit(s,c){fitNote="";if(span(s)>c.dur-0.05){const sp=Math.max(0.01,Math.floor((c.dur-0.05)/s.dur*1000)/1000);fitNote=`Speed lowered to ${sp.toFixed(2)}× so the shot fits in this ${c.dur.toFixed(2)} s clip.`;s.speed=sp}
+ s.in=+Math.max(0,Math.min(s.in,c.dur-span(s)-0.02)).toFixed(3)}
+$("zoom").onchange=()=>change(s=>s.zoom=$("zoom").value=="1");
+$("dir").onchange=()=>change(s=>{if($("dir").value=="1")s.reverse=true;else delete s.reverse});
+$("lut").onchange=()=>{const v=$("lut").value;fxEdit(f=>{if(v==="reel")delete f.lut;else if(v==="off")f.lut=false;else{const d=FILMS.find(x=>x.id===v);f.lut={name:v,value:d?d.strength:1}}})};
+$("lutStr").oninput=()=>fxEdit(f=>{if(ownLut({fx:f}))f.lut=Object.assign({},f.lut,{value:+$("lutStr").value})});
+$("trans").onchange=()=>{change(s=>s.trans=$("trans").value);buildStrip();select(sel)};
+$("ramp").onchange=()=>{change(s=>s.ramp=$("ramp").value?{preset:$("ramp").value,hit:s.ramp&&s.ramp.hit!=null?s.ramp.hit:+(s.dur*0.45).toFixed(2)}:null);loadShot();buildStrip();select(sel)};
+$("hitr").oninput=()=>change(s=>{if(s.ramp)s.ramp.hit=+(+$("hitr").value).toFixed(2)});
+$("note").oninput=()=>change(s=>s.note=$("note").value);
+$("clip").onchange=()=>{const f=$("clip").value,c=clip(f);change(s=>{s.file=f;s.in=+Math.min(c.windows[0][0],Math.max(0,c.dur-span(s)-0.05)).toFixed(3);s.x=c.vertical?null:0.5;fit(s,c)});loadShot();syncSpeed();paintSrc();refreshThumb(sel)};
+// ---------- playback (source loop for one shot, or the whole reel with music)
+let loopShot=true;
+// a second guard: timeupdate still fires when the tab is in the background and frames are throttled
+sv.addEventListener("timeupdate",()=>{const s=SH&&SH.shots[sel];if(!s||rdrag)return;if(sv.currentTime>=s.in+span(s)-0.01||sv.currentTime<s.in-0.05)sv.currentTime=s.in+0.001});
+$("bshot").onclick=()=>{loopShot=!loopShot;$("bshot").innerHTML=loopShot?"&#10073;&#10073; Pause loop":"&#9654; Resume loop";if(loopShot){seek()}else sv.pause()};
+function tickEd(){const s=SH.shots[sel];if(s){const c=clip(s.file);
+  if(!rdrag&&(sv.currentTime>=s.in+span(s)-0.01||sv.currentTime<s.in-0.05)){sv.currentTime=s.in+0.001;if(loopShot&&sv.paused&&!playing)sv.play().catch(()=>{})}
+  if(loopShot&&sv.paused&&!rdrag&&!playing&&sv.readyState>=2)sv.play().catch(()=>{});
+  if(playing&&!sv.paused)sv.pause();
+  const ph=document.querySelector("#film .ph");if(ph&&c)ph.style.left=(sv.currentTime/c.dur*100)+"%";
+  drawResult()}requestAnimationFrame(tickEd)}
+// ---- the Result panel: the final look of this shot, looping from just before its cut (so the
+// incoming transition shows) to its end, with its ramp, push-in and film look
+let PV=null,RES=null,resT0=performance.now(),resSel=-1,resFrozen=0;
+function players(){if(!PV){PV=new PFX.Player({canvas:$("pv"),getReel:()=>SH,clipOf:clip});RES=new PFX.Player({canvas:$("rc"),getReel:()=>SH,clipOf:clip})}}
+function resWindow(){const S=starts(),x=SH.shots[sel],b=PFX.blendDur(SH.shots,sel);const pre=sel>0?Math.max(0.4,b/2+0.25):0;return[S[sel]-pre,S[sel]+x.dur]}
+function drawResult(){players();if(playing){RES.pause();return}
+ const[a,b]=resWindow();if(resSel!==sel){resSel=sel;resT0=performance.now()}
+ let t;if(rdrag){t=starts()[sel];RES.frame(t,false);return}
+ if(loopShot){t=a+((performance.now()-resT0)/1000)%Math.max(0.05,b-a);resFrozen=t}else t=resFrozen||a;
+ RES.frame(t,loopShot)}
+let abufErr=null;
+let AUDIO="audio/full.mp3";   // the song's browser copy, as named in audio/song.json
+fetch("/api/song",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null).then(async j=>{if(j&&j.audio)AUDIO=j.audio;
+ // no song.json: an older project may still have its copy; a new one has no song yet (say so, don't ask for a missing file)
+ else{let f=null;try{f=await (await fetch("/api/files?dir=audio",{cache:"no-store"})).json()}catch(e){}if(f&&f.files&&!f.files.includes(AUDIO.replace(/^audio\//,"")))throw Object.assign(new Error("no song chosen yet"),{quiet:true})}
+ return fetch(AUDIO)}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.arrayBuffer()}).then(b=>AC.decodeAudioData(b)).then(b=>abuf=b).catch(e=>{abufErr=e;if(!e.quiet)console.log(e)});
+function pos(){return AC.currentTime-t0ctx-(AC.outputLatency||0)}
+function play(from){stop();if(!SH||!SH.shots.length)return;if(!abuf){alert(abufErr?`The music file ${AUDIO} could not be loaded (${abufErr.message}). Choose the song on the Music & storyboard page, or check that the file is in the project's audio folder.`:"The music is still loading, try again in a second.");return}AC.resume();
+ const S=starts();const t=S[from]||0;src=AC.createBufferSource();src.buffer=abuf;
+ const g=AC.createGain();src.connect(g);g.connect(AC.destination);const T=total(),fo=+MUS.fade_out||0;
+ if(fo>0){g.gain.setValueAtTime(1,AC.currentTime+Math.max(0,T-t-fo));g.gain.linearRampToValueAtTime(0,AC.currentTime+T-t)}
+ SH.shots.forEach(s=>{const v=video(s.file);v.pause()});src.start(0,(+MUS.start)+t);t0ctx=AC.currentTime-t;playing=true;curShot=-1;
+ $("bplay").innerHTML="&#9632; Stop";requestAnimationFrame(tickPv)}
+function stop(){playing=false;if(PV)PV.pause();if(src){try{src.stop()}catch(e){}src=null}Object.values(vids).forEach(v=>v.pause());$("bplay").innerHTML="&#9654; Play reel";
+ [...$("strip").children].forEach(d=>d.classList.remove("now"))}
+function tickPv(){if(!playing)return;const t=pos(),T=total();if(t>=T){stop();return}$("clock").textContent=Math.max(0,t).toFixed(3)+" s";
+ players();const i=PV.frame(Math.max(0,t),true);                  // final look: transitions, ramps, push-in, film look
+ if(i!=curShot){curShot=i;[...$("strip").children].forEach((d,k)=>d.classList.toggle("now",k==i))}
+ requestAnimationFrame(tickPv)}
+$("bplay").onclick=()=>{playing?stop():play(0)};$("bplayfrom").onclick=()=>{playing?stop():play(sel)};
+document.addEventListener("keydown",e=>{const g=e.target,arw=e.key.startsWith("Arrow");if((["SELECT","TEXTAREA"].includes(g.tagName)||g.tagName=="INPUT"&&(g.type!="range"||arw))||!SH||!SH.shots.length)return;   // a focused slider steps itself on arrows; Space , . still work
+ if(e.key=="ArrowLeft"||e.key=="ArrowRight"){e.preventDefault();nudge((e.key=="ArrowLeft"?-1:1)*(e.shiftKey?0.0333:0.1))}
+ else if(e.key==","){select(sel-1)}else if(e.key=="."){select(sel+1)}else if(e.key==" "){e.preventDefault();$("bshot").click()}});
+window.addEventListener("resize",()=>{if(SH&&CL.length)paintSrc()});
+new ResizeObserver(()=>{if(SH&&CL.length)paintSrc()}).observe(document.getElementById("srcbox"));
+// ---------- what Save writes to the master file
+// Save is handled by studio.js, which exports the shared reel the same way from any console.
+// When another tab (e.g. the storyboard) changes the reel, pick it up here.
+window.studioRefresh=k=>{if(k!=="shots_state")return;const r=window.STUDIO.reel();if(!r)return;const was=SH;SH=r;MUS=SH.music||MUS;
+ ensureClips().then(()=>{if(!was||!was.shots.length){start();return}sel=Math.min(sel,SH.shots.length-1);buildStrip();select(sel)})};
+// ---------- start
+let CAT=null;
+async function ensureClips(){
+ if(!CAT)try{const r=await fetch("clips.json");if(!r.ok)throw new Error("HTTP "+r.status);CAT=await r.json()}
+  catch(e){CAT=[];note("The clip catalogue (clips.json) is missing or unreadable, so clip lengths and the clip list are not available: the reel's own clips are shown as they are. Run setup again from the Studio page to get it back.")}
+ CL=window.STUDIO.pickedClips(CAT);
+ for(const s of (SH?SH.shots:[])){if(!clip(s.file)){const it=CAT.find(i=>i.file==s.file),px=STUDIO.proxyOf(s.file,CAT);
+  // not in the catalogue: its length is unknown, so allow at least what the reel uses of it
+  CL.push(it?{file:it.file,proxy:px,dur:it.dur,vertical:it.vertical,hdr:it.hdr,subject:it.subject,ids:[it.id],windows:[[it.start,it.end]],notPicked:true}
+   :{file:s.file,proxy:px,dur:Math.max(...SH.shots.filter(x=>x.file==s.file).map(x=>x.in+span(x)))+0.05,vertical:false,subject:"(not in the clip catalogue)",ids:["?"],windows:[[0,0]],notPicked:true})}}
+ $("clip").innerHTML=CL.map(c=>`<option value="${c.file}">${c.love?"\u2665 ":""}#${c.ids.join("/")} ${c.file} - ${c.subject.slice(0,55)}${c.notPicked?" (not in your picks)":""}</option>`).join("");}
+function note(t){document.body.insertAdjacentHTML("beforeend",`<p class='warn'>${t}</p>`)}
+function start(){
+ if(!SH||!SH.shots||!SH.shots.length){SH=null;$("bplay").disabled=$("bplayfrom").disabled=true;note("No shot list in the master file yet.");return}
+ $("bplay").disabled=$("bplayfrom").disabled=false;
+ $("trans").innerHTML=TRANS.map(([v,l])=>`<option value="${v}">${l}</option>`).join("");
+ buildStrip();select(0);requestAnimationFrame(tickEd)}
+ensureClips().then(()=>{
+ window.STUDIO.warmProxies(CL,(c,i,n)=>{let w=document.getElementById("warmnote");if(!w){w=document.createElement("div");w.id="warmnote";w.style.cssText="position:fixed;bottom:12px;right:12px;background:#000e;border:1px solid #444;border-radius:8px;padding:8px 12px;font-size:13px;z-index:99";document.body.appendChild(w)}
+  if(!c){w.remove();return}w.textContent=`Preparing a preview of ${c.file} (${i+1} of ${n})... new picks take about a minute each the first time.`});
+ start()});
+</script></body></html>

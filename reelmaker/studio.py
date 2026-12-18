@@ -1,12 +1,17 @@
-"""Studio: serve a project's browser consoles and keep one master file.
+"""Studio: serve the browser consoles for a reel project and keep one master file.
 
-    python -m reelmaker.studio serve <project/picker>   # open the consoles
+    python -m reelmaker.studio new <footage folder>     # make a project, set it up, open it
+    python -m reelmaker.studio serve [project]          # open the Studio (Projects page without one)
+    python -m reelmaker.studio setup <project>          # run the setup steps in this terminal
     python -m reelmaker.studio build <master.json>      # render what the master describes
 
-The consoles (clip picker, music and storyboard, transitions, shot console) are
-static pages in the project's picker folder. Each has a Save button that posts
-its own section to /api/master; the server merges it into master.json next to
-the pages and keeps a timestamped copy of the previous version in history/.
+The consoles (clip picker, music and storyboard, transitions, shot console, look,
+post) are the pages in reelmaker/studio_web. They are the same for every project;
+everything else the pages ask for (clips.json, clips/, proxy/, fx/, audio/ ...)
+comes from the ACTIVE project's data folder (project.json "data", "picker" for
+the first projects). Each console's Save posts its own section to /api/master;
+the server merges it into master.json in the data folder and keeps a timestamped
+copy of the previous version in history/.
 
 `build` turns the master's shot list into a --shots file and runs reelmaker
 with the master's music settings, so a saved master is enough to rebuild a reel.
@@ -20,6 +25,7 @@ import json
 import math
 import mimetypes
 import os
+import posixpath
 import re
 import shutil
 import socket
@@ -28,10 +34,11 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 MASTER = "master.json"
 SECTIONS = ("picks", "music", "transitions", "shots", "post")
@@ -188,6 +195,20 @@ def save_section(root: Path, section: str, payload: dict) -> dict:
         return master
 
 
+def _stem(f: str) -> str:
+    """A catalogue file minus its extension (an extension never spans a folder)."""
+    return re.sub(r"\.[^./]+$", "", f)
+
+
+def proxy_name(f: str, files) -> str:
+    """The browser copy of catalogue file f: proxy/<file minus extension>.mp4, or, when
+    another file shares that stem (A.MOV and A.MP4 in one folder), proxy/<file>.mp4 so
+    the two do not share one copy. studio.js STUDIO.proxyOf is the same rule."""
+    s = _stem(f).casefold()
+    clash = any(g != f and _stem(g).casefold() == s for g in files)
+    return "proxy/" + (f if clash else _stem(f)) + ".mp4"
+
+
 def picked_clips(root: Path) -> list[dict]:
     """The clips marked Love or Maybe in the picker, one entry per file, from the
     picker's catalogue (clips.json). Every console's clip list comes from here, so
@@ -196,6 +217,7 @@ def picked_clips(root: Path) -> list[dict]:
     if not cat.exists():
         return []
     items = json.loads(cat.read_text(encoding="utf-8"))
+    files = {it["file"] for it in items}
     m = load_master(root)
     st = _picks_state(m)
     by_file: dict[str, dict] = {}
@@ -204,7 +226,7 @@ def picked_clips(root: Path) -> list[dict]:
         if mark not in ("love", "ok"):
             continue
         f = it["file"]
-        d = by_file.setdefault(f, dict(file=f, proxy="proxy/" + f.rsplit(".", 1)[0] + ".mp4", dur=it["dur"],
+        d = by_file.setdefault(f, dict(file=f, proxy=proxy_name(f, files), dur=it["dur"],
                                        vertical=it["vertical"], hdr=it.get("hdr", False), light=it.get("light", ""),
                                        subject=it.get("subject", ""), ids=[], windows=[], previews=[], love=False))
         d["ids"].append(it["id"]); d["windows"].append([it["start"], it["end"]]); d["previews"].append(it.get("clip"))
@@ -247,9 +269,27 @@ def make_proxy(root: Path, stem: str) -> Path | None:
     out = root / "proxy" / f"{stem}.mp4"
     if out.exists():
         return out
+    # stem may name a clip one subfolder down ("day2/IMG_1"): the catalogue's file is
+    # relative to the footage folder, and the pages ask for proxy/<file minus ext>.mp4
+    *sub, base = stem.split("/")
+    if any(p in ("", ".", "..") or p.startswith(".") for p in sub + [base]):
+        _proxy_failed[stem] = (None, 0, 0, "no source clip for " + stem)
+        return None
     src_dir = _footage_dir(root)
-    # by name, not glob: names such as 'IMG_1 (1)' or 'a[1]' are not patterns
-    cands = [p for p in src_dir.iterdir() if p.stem == stem and p.is_file()] if src_dir and src_dir.is_dir() else []
+    where = src_dir.joinpath(*sub) if src_dir else None
+    # the catalogue file this proxy name stands for (proxy_name), so two clips sharing a
+    # stem (A.MOV, A.MP4) each get their own copy
+    try:
+        files = [i["file"] for i in json.loads((root / "clips.json").read_text(encoding="utf-8"))
+                 if isinstance(i, dict) and isinstance(i.get("file"), str)]
+    except (OSError, ValueError):
+        files = []
+    hit = next((f for f in files if proxy_name(f, files) == f"proxy/{stem}.mp4"), None)
+    if hit and src_dir and (src_dir / hit).is_file() and _inside(src_dir / hit, src_dir):
+        cands = [src_dir / hit]
+    else:
+        # not in the catalogue: by name, not glob ('IMG_1 (1)' or 'a[1]' are not patterns)
+        cands = [p for p in where.iterdir() if p.stem == base and p.is_file()] if where and where.is_dir() else []
     if not cands:
         _proxy_failed[stem] = (None, 0, 0, "no source clip for " + stem
                                + ("" if src_dir else " (the master names no footage folder)"))
@@ -262,7 +302,8 @@ def make_proxy(root: Path, stem: str) -> Path | None:
     meta = None
     if cat.exists():
         try:
-            meta = next((i for i in json.loads(cat.read_text(encoding="utf-8")) if i.get("file") == cands[0].name), None)
+            rel = "/".join(sub + [cands[0].name])
+            meta = next((i for i in json.loads(cat.read_text(encoding="utf-8")) if i.get("file") == rel), None)
         except (OSError, ValueError):
             meta = None
     from . import vfx
@@ -277,7 +318,7 @@ def make_proxy(root: Path, stem: str) -> Path | None:
     # short side 540 and the picture's own aspect (ffmpeg has already applied the display rotation)
     vf = (vfx.tonemap_filters("hable") if hdr else []) + \
          ["scale='if(gt(iw,ih),-2,540)':'if(gt(iw,ih),540,-2)'", "fps=30", "format=yuv420p"]
-    out.parent.mkdir(exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".part.mp4")
     with _proxy_lock:
         if out.exists():
@@ -396,7 +437,7 @@ def look_auto(root: Path) -> tuple[int, dict]:
     m = load_master(root)
     sh = m.get("shots") or {}
     if not sh.get("shots"):
-        return 404, {"error": "no shot list in the master yet"}
+        return 200, None                          # no shot list yet (a new reel): nothing to report, not an error
     key = hashlib.sha1(json.dumps([LOOK_REPORT_VERSION, sh.get("shots"), sh.get("look"), sh.get("style")], sort_keys=True)
                        .encode("utf-8")).hexdigest()[:16]
     cache = root / "look_auto.json"
@@ -878,19 +919,558 @@ class Renderer:
         return d
 
 
-class Handler(SimpleHTTPRequestHandler):
-    """Static files with byte ranges (so video and audio seek exactly) plus the master API."""
+# ---------------------------------------------------------------------------
+# Projects: the registry, the active project, setup jobs
+# ---------------------------------------------------------------------------
 
-    root: Path = Path(".")
+# The console pages, the same for every project. They are always served from here,
+# never from a data folder (Chandertal's picker/ still holds old copies).
+WEB_DIR = Path(__file__).resolve().parent / "studio_web"
+WEB_FILES = {"index.html", "picks.html", "storyboard.html", "transitions.html", "shots.html", "look.html",
+             "post.html", "projects.html", "studio.js", "preview_fx.js", "LOOK_FORMAT.md"}
+PROJECT = "project.json"
+SETUP = "setup.json"
+SONG_EXTS = {".mp3", ".m4a", ".wav", ".aac", ".flac"}
+_NAME_RE = r"\w[\w .\-]*"
+# names Windows keeps for devices, with or without an extension ('nul', 'com1.txt')
+_RESERVED = re.compile(r"(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(\..*)?", re.I)
+
+
+def name_problem(name) -> str | None:
+    """Why a reel name cannot be a project folder's name, or None if it can."""
+    if not isinstance(name, str) or not re.fullmatch(_NAME_RE, name) or ".." in name or name != name.strip():
+        return "the reel name may only use letters, digits, spaces, '-', '_' and '.'"
+    if name.endswith("."):
+        return "the reel name cannot end with '.' (Windows drops it from folder names)"
+    if _RESERVED.fullmatch(name.strip()):
+        return f"'{name}' is a name Windows keeps for itself: choose another name"
+    return None
+
+
+def default_name(folder: Path) -> str:
+    """A reel name made from a footage folder's name: 'Trip (2024), Ladakh's' gives
+    'Trip 2024 Ladakhs' (the characters a name cannot have are dropped)."""
+    n = re.sub(r"[^\w .\-]+", "", folder.name)
+    n = re.sub(r"\s+", " ", n).strip(" .-")
+    n = re.sub(r"\.{2,}", ".", n)
+    if n and _RESERVED.fullmatch(n):
+        n += " reel"
+    return n if n and not name_problem(n) else "Reel"
+
+
+def registry_path() -> Path:
+    """The list of known project folders (REELMAKER_REGISTRY overrides it, for tests)."""
+    env = os.environ.get("REELMAKER_REGISTRY")
+    return Path(env) if env else Path.home() / ".reelmaker" / "projects.json"
+
+
+def default_parent() -> Path:
+    """Where new reels go (REELMAKER_REELS overrides it)."""
+    env = os.environ.get("REELMAKER_REELS")
+    return Path(env) if env else Path.home() / "Documents" / "Reels"
+
+
+_reg_lock = threading.Lock()
+
+
+def load_registry() -> dict:
+    try:
+        reg = json.loads(registry_path().read_text(encoding="utf-8"))
+        if isinstance(reg, dict) and isinstance(reg.get("projects"), list):
+            reg["projects"] = [p for p in reg["projects"] if isinstance(p, dict) and p.get("path")]
+            return reg
+    except (OSError, ValueError):
+        pass
+    return {"projects": []}
+
+
+def register_project(info: dict) -> None:
+    """Remember a project folder (by its folder; a legacy one by its data folder) and when it was opened."""
+    with _reg_lock:
+        reg = load_registry()
+        key = str(info["open_path"])
+        reg["projects"] = [p for p in reg["projects"] if p.get("id") != info["id"] and
+                           os.path.normcase(str(p.get("path"))) != os.path.normcase(key)]
+        reg["projects"].insert(0, {"id": info["id"], "name": info["name"], "path": key,
+                                   "opened": time.strftime("%Y-%m-%d %H:%M:%S")})
+        p = registry_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix="projects_", suffix=".tmp", dir=str(p.parent))
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(reg, indent=1, ensure_ascii=False))
+        _replace(Path(tmp), p)
+
+
+def _read_json(p: Path):
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def locate(path, lenient: bool = False) -> dict:
+    """What a path names: a project folder (with project.json), a data folder (with
+    master.json; a legacy project such as Chandertal's picker/), a project folder whose
+    picker/ or studio/ holds the master, or a master.json. Returns the project's info
+    with "dir" (project folder) and "data" (data folder) as Paths. lenient: any folder
+    is a data folder (`serve <folder>` has always served whatever it was given)."""
+    p = Path(path).expanduser()
+    try:
+        p = p.resolve()
+    except OSError:
+        pass
+    if p.is_file() and p.name in (MASTER, PROJECT):
+        p = p.parent
+    if not p.is_dir():
+        raise ValueError(f"folder not found: {p}")
+    pj = _read_json(p / PROJECT)
+    if isinstance(pj, dict):
+        data_name = pj.get("data") or "studio"
+        if not isinstance(data_name, str) or data_name != Path(data_name).name or data_name in (".", ".."):
+            raise ValueError(f"{p / PROJECT}: 'data' must be a folder name")
+        proj, data, open_path = p, p / data_name, p
+    elif (p / MASTER).is_file():
+        proj, data, open_path = p.parent, p, p
+        pj = _read_json(proj / PROJECT)
+        if not (isinstance(pj, dict) and (pj.get("data") or "studio") == p.name):
+            pj = None                               # the parent's project.json is about another folder
+    else:
+        sub = next((p / d for d in ("studio", "picker") if (p / d / MASTER).is_file()), None)
+        if sub is not None:
+            proj, data, open_path, pj = p, sub, sub, None
+        elif lenient:
+            proj, data, open_path, pj = p.parent, p, p, None
+        else:
+            raise ValueError(f"not a reel project: {p} (no project.json or master.json)")
+    try:
+        m = load_master(data) if (data / MASTER).is_file() else {}
+    except ValueError:
+        m = {}
+    pj = pj if isinstance(pj, dict) else {}
+    footage = pj.get("footage") or (m.get("shots") or {}).get("source") or m.get("source") or None
+    pid = pj.get("id") or m.get("project") or "legacy-" + hashlib.sha1(
+        os.path.normcase(str(data)).encode("utf-8")).hexdigest()[:12]
+    name = pj.get("name") or (Path(footage).name if footage else "") or proj.name
+    return {"id": str(pid), "name": str(name), "dir": proj, "data": data, "open_path": open_path,
+            "footage": footage, "created": pj.get("created"), "legacy": not (proj / PROJECT).is_file() or pj == {}}
+
+
+_id_lock = threading.RLock()
+
+
+def _write_json_atomic(p: Path, obj) -> None:
+    fd, tmp = tempfile.mkstemp(prefix=p.stem + "_", suffix=".tmp", dir=str(p.parent))
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(obj, indent=1, ensure_ascii=False))
+    _replace(Path(tmp), p)
+
+
+def _reid(info: dict) -> None:
+    """Give a project a new id. A copied project folder keeps its original's id in
+    project.json and master.json, and then the two were one project to the Projects
+    page (Open on one opened the other) and to the pages' browser storage."""
+    old, new = info["id"], uuid.uuid4().hex
+    pj = _read_json(info["dir"] / PROJECT)
+    if isinstance(pj, dict) and pj.get("id") == old and (pj.get("data") or "studio") == info["data"].name:
+        _write_json_atomic(info["dir"] / PROJECT, dict(pj, id=new))
+    with _master_lock:
+        mp = info["data"] / MASTER
+        m = _read_json(mp) if mp.is_file() else None
+        if isinstance(m, dict) and m.get("project") == old:
+            _history_copy(info["data"], mp)
+            _write_json_atomic(mp, dict(m, project=new))
+    info["id"] = new
+    with Studio.lock:
+        if Studio.active is not None and Studio.active["data"] == info["data"]:
+            Studio.active["id"] = new
+    print(f"{info['dir']}: had the id of another project (a copied folder?); it now has its own", file=sys.stderr)
+
+
+def _same_id_elsewhere(info: dict) -> bool:
+    """Is info's id already a registered project's, in another folder that still has it?"""
+    for p in load_registry()["projects"]:
+        if p.get("id") != info["id"] or os.path.normcase(str(p["path"])) == os.path.normcase(str(info["open_path"])):
+            continue
+        try:
+            other = locate(p["path"])
+        except (ValueError, OSError):
+            continue
+        if other["id"] == info["id"] and other["data"] != info["data"]:
+            return True
+    return False
+
+
+def project_public(info: dict) -> dict:
+    """GET /api/project: the active project as the pages see it."""
+    return {"id": info["id"], "name": info["name"], "path": str(info["dir"]), "footage": info["footage"],
+            "data": info["data"].name, "data_path": str(info["data"])}
+
+
+class Studio:
+    """The one Studio process: which project is active, one Renderer per data folder
+    (made when first needed), and the setup jobs running in the background."""
+
+    lock = threading.RLock()
+    active: dict | None = None
+    renderers: dict = {}
+    jobs: dict = {}                 # data folder -> {"thread", "what", "error"}
+
+    @classmethod
+    def renderer_for(cls, data: Path) -> "Renderer":
+        with cls.lock:
+            r = cls.renderers.get(data)
+            if r is None:
+                r = cls.renderers[data] = Renderer(data)
+            return r
+
+    @classmethod
+    def busy(cls, data: Path | None) -> str | None:
+        """What is rendering or exporting in this project, if anything."""
+        r = cls.renderers.get(data) if data else None
+        if r is None:
+            return None
+        with r.lock:
+            jobs = ([r.current] if r.current and not r.cancelled else []) + list(r.queue)
+        if not jobs:
+            return None
+        return ", ".join(j["label"] for j in jobs)
+
+    @classmethod
+    def activate(cls, info: dict) -> None:
+        with _id_lock:
+            try:
+                if _same_id_elsewhere(info):          # a copy of a known project: it gets its own id
+                    _reid(info)
+            except OSError as e:
+                print(f"could not give {info['dir']} its own id: {e}", file=sys.stderr)
+        with cls.lock:
+            cls.active = info
+        try:
+            register_project(info)
+        except OSError as e:                         # the registry is a convenience: never fatal
+            print(f"could not update {registry_path()}: {e}", file=sys.stderr)
+
+    @classmethod
+    def setup_running(cls, data: Path) -> str | None:
+        j = cls.jobs.get(data)
+        return j["what"] if j and j["thread"].is_alive() else None
+
+
+class SetupUnavailable(ValueError):
+    """reelmaker.studio_setup is missing or broken."""
+
+
+def _setup_module():
+    """reelmaker.studio_setup, or SetupUnavailable saying why it cannot be used."""
+    try:
+        from . import studio_setup
+    except Exception as e:                          # missing or broken: the Studio keeps running
+        raise SetupUnavailable(f"project setup is not available ({type(e).__name__}: {e})")
+    return studio_setup
+
+
+def _write_setup(data: Path, **upd) -> None:
+    st = _read_json(data / SETUP)
+    st = st if isinstance(st, dict) else {}
+    st.update(upd)
+    try:
+        data.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix="setup_", suffix=".tmp", dir=str(data))
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(st, indent=1, ensure_ascii=False))
+        _replace(Path(tmp), data / SETUP)
+    except OSError as e:
+        print(f"could not write {data / SETUP}: {e}", file=sys.stderr)
+
+
+def _quiet_progress(*a, **kw) -> None:
+    """The setup steps write setup.json themselves; the server needs nothing more."""
+
+
+def start_job(info: dict, what: str, fn_name: str, *args, **kw) -> None:
+    """Run studio_setup.<fn_name>(project folder, *args) in a background thread. Raises
+    ValueError if setup is unavailable and RuntimeError if a job already runs there."""
+    mod = _setup_module()
+    fn = getattr(mod, fn_name, None)
+    if not callable(fn):
+        raise SetupUnavailable(f"project setup is not available (studio_setup has no {fn_name})")
+    data, proj = info["data"], info["dir"]
+    with Studio.lock:
+        running = Studio.setup_running(data)
+        if running:
+            raise RuntimeError(f"{running} is already running for this project")
+        job = {"what": what, "error": None, "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+
+        def run():
+            try:
+                fn(proj, *args, progress=_quiet_progress, **kw)
+            except BaseException as e:               # SystemExit too: never take the server down
+                msg = f"{type(e).__name__}: {e}" if not isinstance(e, (ValueError, SystemExit)) else str(e)
+                job["error"] = msg or type(e).__name__
+                print(f"{what} failed for {proj}: {job['error']}", file=sys.stderr)
+                _write_setup(data, state="error", error=job["error"], message=f"{what} failed: {job['error']}",
+                             finished=time.strftime("%Y-%m-%d %H:%M:%S"))
+
+        # which Studio runs it: after a restart, a "running" left by the old one is known to have stopped
+        _write_setup(data, server_pid=os.getpid())
+        job["thread"] = threading.Thread(target=run, daemon=True, name=f"setup {proj.name}")
+        Studio.jobs[data] = job
+        job["thread"].start()
+
+
+def _pid_alive(pid) -> bool:
+    """Is this process still running? (os.kill(pid, 0) would end it on Windows.)"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            return bool(k.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259   # STILL_ACTIVE
+        finally:
+            k.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+SETUP_STALE = 15 * 60          # a "running" setup.json untouched this long, with no job here, has stopped
+
+
+def setup_status(data: Path) -> dict:
+    """setup.json, corrected by what this process knows: a job it runs, or one that died."""
+    st = {"state": "idle", "step": None, "done": 0, "total": 0, "message": "", "started": None,
+          "finished": None, "error": None}
+    f = _read_json(data / SETUP)
+    if isinstance(f, dict):
+        st.update(f)
+    job = Studio.jobs.get(data)
+    alive = bool(job and job["thread"].is_alive())
+    if alive and st.get("state") != "running":
+        st.update(state="running", step="song" if job["what"] == "song analysis" else None,
+                  message=f"{job['what']} starting", error=None, started=job["started"], finished=None)
+    elif job and not alive and job.get("error") and st.get("state") != "error":
+        st.update(state="error", error=job["error"], message=f"{job['what']} failed: {job['error']}")
+    elif not alive and st.get("state") == "running":
+        try:
+            age = time.time() - (data / SETUP).stat().st_mtime
+        except OSError:
+            age = 0
+        # the process that runs it (studio_setup writes "pid"; a server writes "server_pid" before
+        # starting a job): this one with no live job, or one that has exited, has stopped
+        owner = st.get("pid") or st.get("server_pid")
+        gone = owner is not None and (owner == os.getpid() or not _pid_alive(owner))
+        if job or gone or age > SETUP_STALE:
+            st.update(state="error", error="setup stopped before it finished",
+                      message="setup stopped before it finished (was the Studio closed?): run it again")
+    return st
+
+
+def project_status(info: dict) -> tuple[str, int]:
+    """("ready" | "setting up" | "needs song" | "error", number of clips) for the Projects page."""
+    data = info["data"]
+    cat = _read_json(data / "clips.json")
+    clips = len({i.get("file") for i in cat if isinstance(i, dict)}) if isinstance(cat, list) else 0
+    st = setup_status(data) if (data / SETUP).exists() or data in Studio.jobs else {"state": "idle"}
+    if st.get("state") == "running":
+        return "setting up", clips
+    if st.get("state") == "error":
+        return "error", clips
+    if not clips:                     # setup never ran (or ran in a Studio closed before it began)
+        return "error", clips
+    try:
+        m = load_master(data)
+    except ValueError:
+        return "error", clips
+    song = ((m.get("shots") or {}).get("music") or {}).get("file") or (m.get("music") or {}).get("file")
+    if not song and not (data / "audio" / "song.json").is_file():
+        return "needs song", clips
+    return "ready", clips
+
+
+def known_projects() -> list[dict]:
+    """Registered projects that still exist, plus any reel folder in the default parent."""
+    seen, out = set(), []
+    reg = load_registry()["projects"]
+    paths = [(p["path"], p.get("opened")) for p in reg]
+    try:
+        paths += [(str(d), None) for d in sorted(default_parent().iterdir()) if (d / PROJECT).is_file()]
+    except OSError:
+        pass
+    for path, opened in paths:
+        try:
+            info = locate(path)
+        except (ValueError, OSError):
+            continue
+        key = os.path.normcase(str(info["data"]))
+        if key in seen:
+            continue
+        seen.add(key)
+        info["opened"] = opened
+        out.append(info)
+    # two folders with one id (a copied project): the later one (not the registered or
+    # most recently opened one) gets its own
+    ids = set()
+    with _id_lock:
+        for info in out:
+            if info["id"] in ids:
+                try:
+                    _reid(info)
+                except OSError as e:
+                    print(f"could not give {info['dir']} its own id: {e}", file=sys.stderr)
+            ids.add(info["id"])
+    return out
+
+
+def _thumb(info: dict) -> str | None:
+    cat = _read_json(info["data"] / "clips.json")
+    clip = next((i["clip"] for i in cat if isinstance(i, dict) and isinstance(i.get("clip"), str)), None) \
+        if isinstance(cat, list) else None
+    return f"/api/projects/thumb/{info['id']}.mp4" if clip and (info["data"] / clip).is_file() else None
+
+
+def _has_videos(folder: Path) -> bool:
+    """Any video at the top level or one subfolder down (where setup looks)."""
+    from .ffutil import VIDEO_EXTS
+    try:
+        for c in folder.iterdir():
+            if c.is_file() and c.suffix.lower() in VIDEO_EXTS:
+                return True
+        for d in folder.iterdir():
+            if d.is_dir() and not d.name.startswith("."):
+                if any(c.is_file() and c.suffix.lower() in VIDEO_EXTS for c in d.iterdir()):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def _inside(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve().is_relative_to(b.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def check_new(name, footage, parent=None, music=None) -> tuple[str, Path, Path, Path | None]:
+    """Validate a new reel: (name, footage, project folder, music). ValueError says what is wrong."""
+    why = name_problem(name)
+    if why:
+        raise ValueError(why)
+    if not isinstance(footage, str) or not footage.strip():
+        raise ValueError("give the footage folder (paste its path from Explorer's address bar)")
+    src = Path(footage.strip().strip('"')).expanduser()
+    if not src.is_dir():
+        raise ValueError(f"footage folder not found: {src}")
+    if not _has_videos(src):
+        raise ValueError(f"no videos in {src} (or in its subfolders)")
+    if parent is not None and not isinstance(parent, str):
+        raise ValueError("parent must be a folder path")
+    par = Path(parent.strip().strip('"')).expanduser() if parent and parent.strip() else default_parent()
+    folder = par / name
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        raise ValueError(f"{folder} already exists and is not empty: choose another name")
+    if _inside(folder, src):
+        raise ValueError("the reel folder cannot be inside the footage folder (the footage is never written to)")
+    mus = None
+    if music:
+        if not isinstance(music, str):
+            raise ValueError("music must be a file path")
+        mus = Path(music.strip().strip('"')).expanduser()
+        if not mus.is_file() or mus.suffix.lower() not in SONG_EXTS:
+            raise ValueError(f"not a song file: {mus} (mp3, m4a, wav, aac or flac)")
+    return name, src.resolve(), folder, (mus.resolve() if mus else None)
+
+
+def create_project(name, footage, parent=None, music=None) -> dict:
+    """Validate, then studio_setup.create_project; returns the new project's info."""
+    name, src, folder, mus = check_new(name, footage, parent, music)
+    mod = _setup_module()
+    try:
+        made = mod.create_project(name, str(src), parent=str(folder.parent), music=str(mus) if mus else None)
+    except (ValueError, OSError, SystemExit) as e:
+        raise ValueError(f"could not create the reel: {e}")
+    return locate(made or folder)
+
+
+def find_songs(info: dict) -> dict:
+    """Songs the user can choose: in the footage folder (any depth) and the project folder."""
+    found, seen = [], set()
+
+    def add(f: Path):
+        k = os.path.normcase(str(f))
+        if k in seen or len(found) >= 300:
+            return
+        seen.add(k)
+        try:
+            size = f.stat().st_size
+        except OSError:
+            return
+        found.append({"path": str(f), "name": f.name, "size_mb": round(size / 1e6, 1)})
+
+    if info["footage"] and Path(info["footage"]).is_dir():
+        try:
+            for f in sorted(Path(info["footage"]).rglob("*")):
+                if f.suffix.lower() in SONG_EXTS and f.is_file():
+                    add(f)
+        except OSError:
+            pass
+    try:
+        for f in sorted(info["dir"].iterdir()):
+            if f.suffix.lower() in SONG_EXTS and f.is_file():
+                add(f)
+    except OSError:
+        pass
+    data = info["data"]
+    cur = None
+    sj = _read_json(data / "audio" / "song.json")
+    if isinstance(sj, dict) and sj.get("file"):
+        cur = {"file": sj["file"], "song": sj.get("song"), "duration": sj.get("duration"),
+               "bpm": (sj.get("grid") or {}).get("bpm"), "analysed": True}
+    else:
+        try:
+            m = load_master(data)
+        except ValueError:
+            m = {}
+        f = ((m.get("shots") or {}).get("music") or {}).get("file") or (m.get("music") or {}).get("file")
+        if f:
+            cur = {"file": f, "song": Path(f).stem, "analysed": False}
+    return {"current": cur, "found": found}
+
+
+class Handler(SimpleHTTPRequestHandler):
+    """Static files with byte ranges (so video and audio seek exactly) plus the master API.
+
+    Pages come from WEB_DIR; every other file and every /api route works on the
+    active project's data folder (self.root), fixed for the length of one request."""
 
     def __init__(self, *a, **kw):
-        super().__init__(*a, directory=str(self.root), **kw)
+        act = Studio.active
+        self.project = act
+        self.root = act["data"] if act else None
+        super().__init__(*a, directory=str(self.root or WEB_DIR), **kw)
+
+    @property
+    def renderer(self) -> "Renderer":
+        return Studio.renderer_for(self.root)
 
     def log_message(self, fmt, *args):          # keep the console quiet
         pass
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
+        if self.project:                    # which project answered: a page open on another one stops (studio.js)
+            self.send_header("X-Studio-Project", quote(str(self.project["id"]), safe=""))
         super().end_headers()
 
     def _json(self, code: int, obj) -> None:
@@ -932,11 +1512,54 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         self._guarded(self._post)
 
+    def _page(self, route: str) -> bool | None:
+        """Point a page request at WEB_DIR (True), redirect it (None), or leave it
+        to the data folder (False). '/' is the hub, or Projects with no project open."""
+        name = unquote(route).lstrip("/")
+        if route == "/":
+            name = "index.html" if self.root else "projects.html"
+        if name not in WEB_FILES:
+            # the name as Windows would open it in the data folder: any case, '.' and '..'
+            # resolved, trailing dots and spaces dropped, an ':stream' suffix ignored. Such
+            # a request must still get the page, never an old copy kept in the data folder.
+            norm = posixpath.normpath("/" + name.replace("\\", "/")).lstrip("/")
+            canon = norm.split(":")[0].rstrip(". ").casefold()
+            name = next((w for w in WEB_FILES if w.casefold() == canon), None)
+            if name is None:
+                return False
+        if name == "index.html" and self.root is None:
+            self.send_response(302)
+            self.send_header("Location", "/projects.html")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
+        if not (WEB_DIR / name).is_file():
+            return False                              # not written yet: an old copy in the data folder, if any
+        self.directory = str(WEB_DIR)
+        self.path = "/" + name
+        return True
+
+    def _no_project(self, route: str) -> None:
+        if route.startswith("/api/"):
+            return self._json(409, {"error": "no project is open: open one on the Projects page"})
+        return self._json(404, {"error": "no project is open"})
+
+    def _head(self):
+        route = self.path.split("?")[0]
+        pg = self._page(route)
+        if pg is None:
+            return
+        if not pg and self.root is None:
+            return self._no_project(route)
+        return super(Handler, self).do_HEAD()
+
     def do_HEAD(self):
         if self.path.split("?")[0] != "/render/latest.mp4":
-            return self._guarded(super().do_HEAD)
+            return self._guarded(self._head)
         if self._foreign():
             return self._json(403, {"error": "requests from other web pages are not accepted"})
+        if self.root is None:
+            return self._no_project("/render/latest.mp4")
         out = getattr(self.renderer, "latest", None) or self.renderer._out_path()
         self.send_response(200 if out and out.exists() else 404)
         if out and out.exists():
@@ -992,8 +1615,79 @@ class Handler(SimpleHTTPRequestHandler):
                     return
                 left -= len(chunk)
 
+    def _get_projects(self, route: str) -> bool:
+        """The routes that work with or without an open project. True if answered."""
+        if route == "/api/projects":
+            act = self.project
+            items = []
+            for info in known_projects():
+                status, n = project_status(info)
+                items.append(dict(project_public(info), created=info.get("created"), opened=info.get("opened"),
+                                  status=status, clips=n, thumb=_thumb(info), legacy=info.get("legacy", False),
+                                  active=bool(act and info["data"] == act["data"])))
+            self._json(200, {"active": act["id"] if act else None, "projects": items,
+                             "default_parent": str(default_parent())})
+            return True
+        m_th = re.match(r"^/api/projects/thumb/([\w\-]+)\.mp4$", route)
+        if m_th:
+            info = next((i for i in known_projects() if i["id"] == m_th.group(1)), None)
+            cat = _read_json(info["data"] / "clips.json") if info else None
+            clip = next((i["clip"] for i in cat if isinstance(i, dict) and isinstance(i.get("clip"), str)), None) \
+                if isinstance(cat, list) else None
+            f = (info["data"] / clip) if clip else None
+            if not f or not _inside(f, info["data"]) or not f.is_file():
+                self._json(404, {"error": "no preview for this project"})
+            else:
+                self._send_bytes(f.resolve(), "video/mp4")
+            return True
+        if route == "/api/luts":
+            self._json(200, {"looks": [dict(f, url=f"/luts/{f['id']}.cube") for f in FILM_LOOKS],
+                             "credit": "Film looks from t3mujinpack by Joao Almeida (MIT License)"})
+            return True
+        m_lut = re.match(r"^/luts/(\w+)\.cube$", route)
+        if m_lut and m_lut.group(1) in FILM_IDS:
+            data = (LUT_DIR / f"{m_lut.group(1)}.cube").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "max-age=86400")
+            self.end_headers()
+            self.wfile.write(data)
+            return True
+        return False
+
     def _get(self):
         route = self.path.split("?")[0]
+        if route == "/favicon.ico":                 # no icon: say so quietly (a 404 shows as a console error)
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self._get_projects(route):
+            return
+        pg = self._page(route)
+        if pg is None:
+            return
+        if pg:
+            return super().do_GET()
+        if self.root is None:
+            return self._no_project(route)
+        if route == "/api/project":
+            return self._json(200, project_public(self.project))
+        if route == "/api/setup":
+            return self._json(200, setup_status(self.root))
+        if route == "/api/songs":
+            return self._json(200, find_songs(self.project))
+        if route == "/api/files":                 # which media exist in clips/ fx/ proxy/ audio/ (asking for
+            # each by HEAD logs a 404 in the console for every one setup has not made yet)
+            sub = (parse_qs(urlparse(self.path).query).get("dir") or [""])[0]
+            if sub not in ("clips", "fx", "proxy", "audio"):
+                return self._json(400, {"error": "dir is one of clips, fx, proxy, audio"})
+            d = self.root / sub
+            files = sorted(p.relative_to(d).as_posix() for p in d.glob("**/*") if p.is_file()
+                           and ".part" not in p.name and len(p.relative_to(d).parts) <= 2) if d.is_dir() else []
+            return self._json(200, {"files": files})
+        if route == "/api/song":                  # audio/song.json, or null before a song is chosen
+            return self._json(200, _read_json(self.root / "audio" / "song.json"))
         if route == "/api/master":
             try:
                 return self._json(200, load_master(self.root))
@@ -1008,19 +1702,6 @@ class Handler(SimpleHTTPRequestHandler):
                                     "presets": {k: v["label"] for k, v in PROFILES.items()}})
         if route == "/api/look_auto":
             return self._json(*look_auto(self.root))
-        if route == "/api/luts":
-            return self._json(200, {"looks": [dict(f, url=f"/luts/{f['id']}.cube") for f in FILM_LOOKS],
-                                    "credit": "Film looks from t3mujinpack by Joao Almeida (MIT License)"})
-        m_lut = re.match(r"^/luts/(\w+)\.cube$", route)
-        if m_lut and m_lut.group(1) in FILM_IDS:
-            data = (LUT_DIR / f"{m_lut.group(1)}.cube").read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "max-age=86400")
-            self.end_headers()
-            self.wfile.write(data)
-            return
         if route == "/render/latest.mp4":
             out = getattr(self.renderer, "latest", None) or self.renderer._out_path()
             if not out or not out.exists():
@@ -1028,9 +1709,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = "/" + os.path.relpath(out, self.root).replace(os.sep, "/")
             if self.path.startswith("/.."):               # the output lives outside the picker folder
                 return self._send_bytes(out, "video/mp4")
-        # any clip name without a path in it ('IMG_1 (1)' arrives as IMG_1%20(1))
-        pm = re.match(r"^/proxy/([^/\\:]+)\.mp4$", unquote(route))
-        if pm and not pm.group(1).startswith(".") and not (self.root / "proxy" / f"{pm.group(1)}.mp4").exists():
+        # any clip name, at most one subfolder down ('IMG_1 (1)' arrives as IMG_1%20(1))
+        pm = re.match(r"^/proxy/((?:[^/\\:]+/)?[^/\\:]+)\.mp4$", unquote(route))
+        if pm and not any(s.startswith(".") for s in pm.group(1).split("/")) \
+                and not (self.root / "proxy" / f"{pm.group(1)}.mp4").exists():
             if make_proxy(self.root, pm.group(1)) is None:
                 why = proxy_error(pm.group(1)) or "no source clip for " + pm.group(1)
                 return self._json(404 if why.startswith("no source") else 422, {"error": why})
@@ -1052,6 +1734,36 @@ class Handler(SimpleHTTPRequestHandler):
             body = self._body()
         except ValueError as e:
             return self._json(400, {"error": f"bad request: {e}"})
+        if route in ("/api/projects/new", "/api/projects/open"):
+            return self._post_project(route, body)
+        if self.root is None:
+            return self._no_project(route)
+        # A page names the project it was loaded for. Another tab (or the command line) may
+        # have opened another project since: its save would land in the wrong master.
+        want = self.headers.get("X-Studio-Project")
+        if want is not None and unquote(want) != str(self.project["id"]):
+            return self._json(409, {"error": f"the Studio has another reel open now ({self.project['name']}); "
+                                             "this page was showing a different one. Reload the page.",
+                                    "project_changed": True})
+        if route == "/api/setup/run":
+            steps = body.get("steps")
+            if steps is not None and not (isinstance(steps, list) and all(isinstance(s, str) for s in steps)):
+                return self._json(400, {"error": "steps must be a list of step names"})
+            try:
+                known = getattr(_setup_module(), "STEPS", None)
+            except SetupUnavailable:
+                known = None                          # _start reports it
+            if steps and known and any(s not in known for s in steps):
+                return self._json(400, {"error": f"unknown setup step in {steps}; steps are {', '.join(known)}"})
+            return self._start(lambda: start_job(self.project, "setup", "run_setup", steps=steps))
+        if route == "/api/song":
+            p = body.get("path")
+            f = Path(p.strip().strip('"')).expanduser() if isinstance(p, str) and p.strip() else None
+            if f is None or not f.is_file() or f.suffix.lower() not in SONG_EXTS:
+                return self._json(400, {"error": f"not a song file: {p} (mp3, m4a, wav, aac or flac)"})
+            if _inside(f, self.root):
+                return self._json(400, {"error": "choose the original song file, not the Studio's own copy"})
+            return self._start(lambda: start_job(self.project, "song analysis", "run_song", str(f.resolve())))
         if route in ("/api/render", "/api/export"):
             if route == "/api/render":
                 p = body.get("profile", "best")
@@ -1107,6 +1819,53 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:                     # report, never crash the server
             return self._json(400, {"error": str(e)})
 
+    def _start(self, go) -> None:
+        """Start a setup job and answer with the setup state."""
+        try:
+            go()
+        except RuntimeError as e:
+            return self._json(409, {"error": str(e), "setup": setup_status(self.root)})
+        except ValueError as e:
+            return self._json(503, {"error": str(e)})
+        return self._json(200, {"ok": True, "setup": setup_status(self.root)})
+
+    def _post_project(self, route: str, body: dict) -> None:
+        cur = self.project
+        busy = Studio.busy(cur["data"]) if cur else None
+        if route == "/api/projects/open":
+            pid, path = body.get("id"), body.get("path")
+            try:
+                if isinstance(pid, str) and pid:
+                    info = next((i for i in known_projects() if i["id"] == pid), None)
+                    if info is None:
+                        return self._json(404, {"error": f"no project with id {pid}"})
+                elif isinstance(path, str) and path.strip():
+                    info = locate(path.strip().strip('"'))
+                else:
+                    return self._json(400, {"error": "give the project's id or path"})
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            if busy and info["data"] != cur["data"]:
+                return self._json(409, {"error": f"{cur['name']} is still rendering ({busy}): "
+                                                 "wait for it or cancel it first"})
+            Studio.activate(info)
+            return self._json(200, dict(project_public(info), ok=True))
+        # new
+        if busy:
+            return self._json(409, {"error": f"{cur['name']} is still rendering ({busy}): wait for it or cancel it first"})
+        try:
+            info = create_project(body.get("name"), body.get("footage"), body.get("parent"), body.get("music"))
+        except SetupUnavailable as e:
+            return self._json(503, {"error": str(e)})
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
+        Studio.activate(info)
+        try:
+            start_job(info, "setup", "run_setup")
+        except (ValueError, RuntimeError) as e:
+            return self._json(200, {"id": info["id"], "path": str(info["dir"]), "warning": f"setup did not start: {e}"})
+        return self._json(200, {"id": info["id"], "path": str(info["dir"])})
+
 
 class StudioServer(ThreadingHTTPServer):
     """One Studio per port. HTTPServer's address reuse lets a second process bind a
@@ -1126,20 +1885,40 @@ class StudioServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def serve(root: Path, port: int, open_browser: bool) -> None:
-    Handler.root = root.resolve()
+def _bind(port: int) -> StudioServer | None:
     try:
-        httpd = StudioServer(("127.0.0.1", port), Handler)
+        return StudioServer(("127.0.0.1", port), Handler)
     except OSError:
-        url = f"http://127.0.0.1:{port}/"
-        print(f"Studio already running at {url}")
-        if open_browser:
-            webbrowser.open(url)
-        return
-    Handler.renderer = Renderer(Handler.root)       # after the bind: a second Studio must not touch the first's files
+        return None
+
+
+def _post_running(port: int, route: str, body: dict) -> tuple[int, dict]:
+    """Ask the Studio already running on this port to do something (status, reply)."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, json.loads(r.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode("utf-8") or "{}")
+        except ValueError:
+            return e.code, {"error": e.reason}
+    except (OSError, ValueError) as e:
+        return 0, {"error": str(e)}
+
+
+def _run_server(httpd: StudioServer, port: int, open_browser: bool) -> None:
     url = f"http://127.0.0.1:{port}/"
-    print(f"Studio: {url}  (serving {Handler.root})")
-    print(f"Master file: {Handler.root / MASTER}")
+    act = Studio.active
+    if act:
+        print(f"Studio: {url}  (project {act['name']}: {act['dir']})")
+        print(f"Master file: {act['data'] / MASTER}")
+        Studio.renderer_for(act["data"])          # after the bind: a second Studio must not touch the first's files
+    else:
+        print(f"Studio: {url}  (Projects page)")
     print("Close this window to stop the Studio.")
     if open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
@@ -1147,6 +1926,97 @@ def serve(root: Path, port: int, open_browser: bool) -> None:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+
+
+def serve(root: Path | None, port: int, open_browser: bool) -> int:
+    """Serve the Studio: root is a project folder, a data folder (Chandertal's picker/)
+    or None for the Projects page. A Studio already on the port is asked to open it."""
+    info = None
+    if root is not None:
+        try:
+            info = locate(root, lenient=True)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+    httpd = _bind(port)
+    url = f"http://127.0.0.1:{port}/"
+    if httpd is None:
+        print(f"Studio already running at {url}")
+        if info is not None:
+            code, r = _post_running(port, "/api/projects/open", {"path": str(info["open_path"])})
+            if code != 200:
+                print(f"  it could not open {info['open_path']}: {r.get('error') or 'an older Studio; close it first'}")
+        if open_browser:
+            webbrowser.open(url)
+        return 0
+    if info is not None:
+        Studio.activate(info)
+    _run_server(httpd, port, open_browser)
+    return 0
+
+
+def cmd_new(footage: Path, name: str | None, parent: Path | None, music: Path | None,
+            port: int, open_browser: bool) -> int:
+    """Make a reel project from a footage folder, then serve it while setup runs in the
+    server (so the pages show its progress)."""
+    name = name or default_name(footage.resolve())
+    # absolute: a Studio already running elsewhere has its own working folder
+    body = {"name": name, "footage": str(footage.resolve()), "parent": str(parent.resolve()) if parent else None,
+            "music": str(music.resolve()) if music else None}
+    httpd = _bind(port)
+    if httpd is None:                               # a Studio is open: it makes the project
+        code, r = _post_running(port, "/api/projects/new", body)
+        if code != 200:
+            print(f"error: {r.get('error') or 'the running Studio is too old for this: close it and try again'}",
+                  file=sys.stderr)
+            return 1
+        print(f"Reel project: {r['path']}\nSetting up in the Studio already running at http://127.0.0.1:{port}/")
+        if open_browser:
+            webbrowser.open(f"http://127.0.0.1:{port}/")
+        return 0
+    try:
+        info = create_project(**body)
+    except ValueError as e:
+        httpd.server_close()
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"Reel project: {info['dir']}")
+    Studio.activate(info)
+    try:
+        start_job(info, "setup", "run_setup")
+    except (ValueError, RuntimeError) as e:
+        print(f"setup did not start: {e}", file=sys.stderr)
+    _run_server(httpd, port, open_browser)
+    return 0
+
+
+def cmd_setup(project: Path, steps: list[str] | None) -> int:
+    """Run setup in this terminal (for scripts and Claude)."""
+    try:
+        info = locate(project)
+        mod = _setup_module()
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+
+    def progress(*a, **kw):
+        bits = [str(x) for x in a if not isinstance(x, dict)]
+        d = next((x for x in a if isinstance(x, dict)), None) or kw
+        if d:
+            bits.append(" ".join(f"{k}={v}" for k, v in d.items() if v not in (None, "")))
+        print("  " + " ".join(bits), flush=True)
+
+    try:
+        mod.run_setup(info["dir"], steps=steps or None, progress=progress)
+    except KeyboardInterrupt:
+        print("setup stopped", file=sys.stderr)
+        return 1
+    except (Exception, SystemExit) as e:
+        print(f"setup failed: {e}", file=sys.stderr)
+        return 1
+    st = setup_status(info["data"])
+    print(f"setup {st.get('state')}: {st.get('message') or ''}".rstrip(": "))
+    return 0 if st.get("state") != "error" else 1
 
 
 # ---------------------------------------------------------------------------
@@ -1205,7 +2075,8 @@ def shot_lines(shots: list[dict]) -> list[str]:
             raise SystemExit(f"shot {i}: a value has a space or '#' in it: {' '.join(opts)}")
         # a note stays one comment line: a line break in it would start a new shot
         note = re.sub(_BREAKS + "+", " ", str(s["note"])).strip() if s.get("note") else ""
-        out.append(f"{_shot_file(s['file']):24} {float(s['in']):7.3f} {float(s['dur']):.4f} {' '.join(opts)}".rstrip()
+        # the file's own name: the clips are linked flat into the inputs folder (see prepare_build)
+        out.append(f"{_shot_file(s['file'].rsplit('/', 1)[-1]):24} {float(s['in']):7.3f} {float(s['dur']):.4f} {' '.join(opts)}".rstrip()
                    + f"   # {i}" + (f" {note}" if note else ""))
     return out
 
@@ -1214,7 +2085,9 @@ def build(master_path: Path, out: Path | None, source: Path | None, dry: bool, e
     cmd, cwd, _ = prepare_build(master_path, out, source, dry, extra)
     print("run:", " ".join(f'"{c}"' if " " in c else c for c in cmd))
     try:
-        return subprocess.call(cmd, cwd=cwd)
+        # the render's own output goes to the same place, in the same encoding (see _utf8_output)
+        env = dict(os.environ) if "PYTHONIOENCODING" in os.environ else dict(os.environ, PYTHONIOENCODING="utf-8")
+        return subprocess.call(cmd, cwd=cwd, env=env)
     finally:
         if dry:                                         # the dry run's own shot list
             Path(cmd[cmd.index("--shots") + 1]).unlink(missing_ok=True)
@@ -1324,15 +2197,23 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
     src = Path(srcv)
     if not src.is_dir():
         raise SystemExit(f"footage folder not found: {src!s} (pass --source)")
+    # A shot's file is relative to the footage folder: a name, or "subfolder/name" (the
+    # catalogue's form for clips one folder down). Clips are linked flat, by name.
     wanted: list[str] = []
+    by_name: dict[str, str] = {}
     for n, s in enumerate(sh["shots"], 1):
         f = s.get("file")
-        if not isinstance(f, str) or not f or f != Path(f).name or f in (".", ".."):
+        parts = f.split("/") if isinstance(f, str) else []
+        if not f or "\\" in f or ":" in f or any(p in ("", ".", "..") for p in parts) or len(parts) > 2:
             raise SystemExit(f"shot {n}: {f!r} is not a clip file name")
         if not (src / f).is_file():
             raise SystemExit(f"shot {n}: {f} is not in the footage folder {src}")
+        other = by_name.setdefault(parts[-1].lower(), f)
+        if other != f:
+            raise SystemExit(f"shot {n}: {f} and {other} have the same file name; rename one of them")
         if f not in wanted:
             wanted.append(f)
+    names = {f: f.rsplit("/", 1)[-1] for f in wanted}
     text = "# built from master.json by reelmaker.studio\n" + "\n".join(shot_lines(sh["shots"])) + "\n"
     inputs = proj / "inputs" / f"studio_{name}"
     out = out or (proj / "studio_out" / f"{name}.mp4")
@@ -1341,20 +2222,21 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
         shots_txt = Path(t)
-        ins = [str(inputs / f) if _same(inputs / f, src / f) else str(src / f) for f in wanted]
+        ins = [str(inputs / names[f]) if _same(inputs / names[f], src / f) else str(src / f) for f in wanted]
     else:
         shots_txt = shots_txt or root / f"{name}_shots.txt"
         shots_txt.write_text(text, encoding="utf-8")
         inputs.mkdir(parents=True, exist_ok=True)
         if prune:
+            keep = set(names.values())
             for f in inputs.iterdir():                 # drop links to clips no longer used
-                if f.name not in wanted:
+                if f.name not in keep:
                     try:
                         f.unlink()
                     except OSError:                    # open in a running job (Windows): harmless, next time
                         pass
         for f in wanted:
-            _link(src / f, inputs / f)
+            _link(src / f, inputs / names[f])
         ins = [str(inputs)]
         out.parent.mkdir(parents=True, exist_ok=True)
     mu = sh.get("music") or {}
@@ -1384,22 +2266,51 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
     return cmd, str(Path(__file__).resolve().parent.parent), out
 
 
+def _utf8_output() -> None:
+    """Paths and reel names can hold any character. Printed to a pipe or file on Windows
+    (cp1252), one outside that code page crashed the command after its work was done
+    (`studio new` made the project, then exited 1). Pipes and files get UTF-8; a console
+    already takes Unicode."""
+    for s in (sys.stdout, sys.stderr):
+        try:
+            if not s.isatty() and (s.encoding or "").replace("-", "").lower() != "utf8":
+                s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv=None) -> int:
+    _utf8_output()
     ap = argparse.ArgumentParser(prog="reelmaker.studio")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("serve", help="open the browser consoles for a project")
-    s.add_argument("root", type=Path, help="the project's picker folder")
-    s.add_argument("--port", type=int, default=8765)
-    s.add_argument("--no-browser", action="store_true")
+    n = sub.add_parser("new", help="make a reel project from a footage folder, set it up and open it")
+    n.add_argument("footage", type=Path, help="the folder with the trip's videos (never written to)")
+    n.add_argument("--name", help="the reel's name (default: the footage folder's name)")
+    n.add_argument("--parent", type=Path, help=f"where the project folder goes (default: {default_parent()})")
+    n.add_argument("--music", type=Path, help="the song (mp3, m4a, wav, aac, flac); can be chosen later")
+    s = sub.add_parser("serve", help="open the Studio")
+    s.add_argument("root", type=Path, nargs="?", default=None,
+                   help="a project folder or data folder (e.g. Chandertal_reels/picker); none: the Projects page")
+    st = sub.add_parser("setup", help="run a project's setup steps in this terminal")
+    st.add_argument("project", type=Path)
+    st.add_argument("--steps", nargs="+", help="only these steps (scan analyse loops demos song)")
+    for p in (n, s):
+        p.add_argument("--port", type=int, default=8765)
+        p.add_argument("--no-browser", action="store_true")
     b = sub.add_parser("build", help="render the reel a master file describes")
     b.add_argument("master", type=Path)
     b.add_argument("-o", "--output", type=Path)
     b.add_argument("--source", type=Path, help="folder with the original footage")
     b.add_argument("--dry-run", action="store_true")
     a, extra = ap.parse_known_args(argv)
+    if a.cmd != "build" and extra:
+        ap.error(f"unrecognized arguments: {' '.join(extra)}")
     if a.cmd == "serve":
-        serve(a.root, a.port, not a.no_browser)
-        return 0
+        return serve(a.root, a.port, not a.no_browser)
+    if a.cmd == "new":
+        return cmd_new(a.footage, a.name, a.parent, a.music, a.port, not a.no_browser)
+    if a.cmd == "setup":
+        return cmd_setup(a.project, a.steps)
     return build(a.master, a.output, a.source, a.dry_run, extra)
 
 
