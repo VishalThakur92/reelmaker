@@ -446,6 +446,10 @@ PROFILES = {
                            args=IG_BEST, out="exports/{name}_instagram_2k60.mp4"),
     "instagram_best_hevc": dict(kind="export", label="Instagram best (HEVC): 1440x2560, 60 fps, HEVC 2-pass, 23 Mbps (VBV 25)",
                                 args=IG_BEST + ["--codec", "hevc"], out="exports/{name}_instagram_2k60_hevc.mp4"),
+    # No song in the file: add it from Instagram's music library when posting, so it is licensed
+    # there and cannot be muted for copyright. "--no-music" is read by prepare_build.
+    "instagram_best_nomusic": dict(kind="export", label="Instagram best, no music: 1440x2560, 60 fps, H.264 2-pass, 23 Mbps (VBV 25)",
+                                   args=IG_BEST + ["--no-music"], out="exports/{name}_instagram_2k60_nomusic.mp4"),
     "instagram_standard": dict(kind="export", label="Instagram standard: 1080x1920, 30 fps, 2-pass, 14 Mbps (VBV 16)",
                                args=["--fps", "30", "--bitrate", "14", "--maxrate", "16", "--two-pass",
                                      "--preset", "slow", "--audio-bitrate", "192k"],
@@ -1360,7 +1364,9 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
     cmd = [sys.executable, "-m", "reelmaker", *ins, "--shots", str(shots_txt),
            "-s", sh.get("style") or "vlog", "--no-transitions", "--no-place-cards",
            "--comp-zoom", str(sh.get("comp_zoom") or 1.0), "--punch", punch, "-o", str(out)]
-    if mu.get("file"):
+    no_music = "--no-music" in extra                   # export for adding the song in Instagram
+    extra = [a for a in extra if a != "--no-music"]
+    if mu.get("file") and not no_music:
         cmd += ["-m", mu["file"], "--music-start", f"{float(mu.get('start', 0)):.3f}",
                 "--music-fade-out", f"{float(mu.get('fade_out', 0.3)):.2f}"]
     cmd += ["--keep-audio"] if sh.get("keep_audio") else ["--no-keep-audio"]
