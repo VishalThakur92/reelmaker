@@ -372,7 +372,7 @@ def kill_tree(proc: subprocess.Popen) -> None:
 _look_lock = threading.Lock()
 
 
-LOOK_REPORT_VERSION = 2   # 2: glow_damp and bloom for the preview; no blur on ramps
+LOOK_REPORT_VERSION = 3   # 2: glow_damp and bloom for the preview; no blur on ramps; 3: Studio builds have no filters
 
 
 def look_auto(root: Path) -> tuple[int, dict]:
@@ -1168,17 +1168,19 @@ def shot_lines(shots: list[dict]) -> list[str]:
         if s.get("reverse") is True:
             opts.append("reverse=on")
         fx = s.get("fx") or {}
-        if fx.get("lut") is False:
+        # Filters were removed from the Studio: fx.enabled, grade and custom are
+        # ignored (old masters may still hold them). Film look per clip:
+        # false = off, {name, value} = this clip's own look, absent = the reel's.
+        lut = fx.get("lut")
+        if lut is False:
             opts.append("lut=off")
-        if fx.get("enabled") is False:
-            opts.append("fx=off")
-        if fx.get("grade") in ("off", "custom"):
-            opts.append(f"grade={fx['grade']}")
-            if fx["grade"] == "custom":
-                c = fx.get("custom") or {}
-                for key, name in (("gsat", "saturation"), ("gcon", "contrast"), ("gwarm", "warmth"), ("gbri", "brightness")):
-                    if c.get(name) is not None:
-                        opts.append(f"{key}={float(c[name]):.3f}")
+        elif isinstance(lut, dict) and isinstance(lut.get("name"), str) and lut["name"] in FILM_IDS:
+            try:
+                v = float(lut.get("value", 1.0))
+            except (TypeError, ValueError):
+                v = 1.0
+            v = max(0.0, min(1.0, v)) if v == v and abs(v) != float("inf") else 1.0
+            opts.append(f"lut={lut['name']}@{v:.3f}")
         if fx.get("motion_blur") in ("auto", "light", "off"):
             opts.append(f"blur={fx['motion_blur']}")
         if any(re.search(r"[\s#\"]", o) for o in opts):
@@ -1329,9 +1331,13 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
         cmd += ["-m", mu["file"], "--music-start", f"{float(mu.get('start', 0)):.3f}",
                 "--music-fade-out", f"{float(mu.get('fade_out', 0.3)):.2f}"]
     cmd += ["--keep-audio"] if sh.get("keep_audio") else ["--no-keep-audio"]
-    if sh.get("look"):
-        cmd += ["--look", json.dumps(sh["look"], separators=(",", ":"))]
-        cmd += film_look_args(sh["look"])
+    # No filters (removed from the Studio): only motion blur passes through.
+    look = sh.get("look") or {}
+    no_filters = {"enabled": False, "auto_grade": False}
+    if look.get("motion_blur") in ("auto", "light", "off"):
+        no_filters["motion_blur"] = look["motion_blur"]
+    cmd += ["--look", json.dumps(no_filters, separators=(",", ":"))]
+    cmd += film_look_args(look)
     if dry:
         cmd.append("--dry-run")
     cmd += extra

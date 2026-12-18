@@ -69,6 +69,8 @@ class Segment:
     trans_locked: bool = False       # transition named in a shot list: never replaced automatically
     reverse: bool = False            # play the shot's footage backwards (shot list reverse=on)
     lut_enabled: bool = True         # the reel's film look (--lut) applies here (shot list lut=off: not)
+    lut_path: Path | None = None     # this shot's own film look (shot list lut=name@strength)
+    lut_strength: float = 1.0
 
 
 @dataclass
@@ -113,7 +115,9 @@ class EditPlan:
                 extra.append(f"blur:{s.blur_mode}")
             if s.reverse:
                 extra.append("reversed")
-            if not s.lut_enabled:
+            if s.lut_path is not None:
+                extra.append(f"lut:{s.lut_path.stem}@{s.lut_strength:g}" if s.lut_strength > 0.005 else "lut:off")
+            elif not s.lut_enabled:
                 extra.append("lut:off")
             extra_txt = (" " + " ".join(extra)) if extra else ""
             lines.append(
@@ -823,6 +827,28 @@ def add_loop_tail(plan: EditPlan, dur: float = 0.8) -> None:
 
 # ---- hand-written shot lists ------------------------------------------------
 
+LUT_DIR = Path(__file__).resolve().parent / "luts"
+
+
+def bundled_luts() -> list[str]:
+    return sorted(p.stem for p in LUT_DIR.glob("*.cube"))
+
+
+def resolve_lut(name: str, where: str, base: Path | None = None) -> Path:
+    """A film look by its bundled name (velvia_50, ...) or a path to a .cube file
+    (relative paths from the shot list's folder; no spaces, as values cannot be quoted)."""
+    p = Path(name)
+    if p.suffix.lower() == ".cube":
+        for c in ([p] if p.is_absolute() else [Path(base) / p] if base is not None else []) + [p]:
+            if c.exists():
+                return c.resolve()
+    b = LUT_DIR / f"{name}.cube"
+    if name and b.exists():
+        return b
+    raise SystemExit(f"{where}: unknown film look {name!r}; bundled: {', '.join(bundled_luts())}, "
+                     "or a path to a .cube file")
+
+
 @dataclass
 class ShotSpec:
     """One line of a --shots file."""
@@ -843,6 +869,8 @@ class ShotSpec:
     blur: str = "default"        # blur=auto|light|off
     reverse: bool = False        # reverse=on: the footage plays backwards
     lut: bool = True             # lut=off: the reel's film look skips this shot
+    lut_path: Path | None = None # lut=name[@strength]: this shot's own film look
+    lut_strength: float = 1.0
     line: int = 0
 
 
@@ -964,7 +992,12 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                 elif key == "reverse":
                     spec.reverse = onoff("reverse", val)
                 elif key == "lut":
-                    spec.lut = onoff("lut", val)
+                    if val.lower() in ("on", "off", "1", "0", "yes", "no", "true", "false"):
+                        spec.lut = onoff("lut", val)
+                    else:
+                        name, _, st = val.partition("@")
+                        spec.lut_path = resolve_lut(name, f"{path}:{n}", Path(path).parent)
+                        spec.lut_strength = clamped("lut strength", num(st), 0.0, 1.0) if st else 1.0
                 elif key == "ramp":
                     from .motion import parse_ramp
                     spec.ramp = parse_ramp(val)
@@ -1078,6 +1111,8 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
         segments[-1].blur_mode = spec.blur
         segments[-1].reverse = spec.reverse and spec.ramp is None and not segments[-1].is_still
         segments[-1].lut_enabled = spec.lut
+        segments[-1].lut_path = spec.lut_path
+        segments[-1].lut_strength = spec.lut_strength
         if spec.reverse and spec.ramp is not None:
             print(f"  warning: shot {idx + 1}: reverse is not supported on a ramped shot; it plays forwards",
                   file=sys.stderr)

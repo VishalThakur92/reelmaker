@@ -231,7 +231,9 @@ python -m reelmaker ./trip -m track.mp3 --lut mylook.cube --lut-strength 0.7
 
 Any `.cube` LUT, at any strength. Five film looks ship with reelmaker in
 `reelmaker/luts/` (Velvia, Kodachrome, Astia, Provia, Portra; MIT, from t3mujinpack, with
-measurements in that folder's README); the Studio's Look console offers them as "Film look". If you already grade your photography, this is how the
+measurements in that folder's README); the Studio's Look console offers them as "Film look", for the whole reel or per clip.
+The Studio has no other filters: its builds render with the look filters and automatic
+grade off (motion blur and HDR-to-SDR conversion still apply). If you already grade your photography, this is how the
 reel comes out matching your stills — no amount of auto-grading will guess your look.
 
 ### Light leaks
@@ -287,7 +289,10 @@ down the source; with either, the crop is placed exactly and not levelled), `zoo
 (see [Motion](#motion); without `@` the hit is put on a beat), `trans=` (transition
 into the shot), `reverse=on` (the same footage played backwards, from the out-point
 down to the in-point; push-in and blends still run as planned; not with a ramp). `lut=off` keeps the
-reel's `--lut` film look off one shot (the LUT otherwise applies even where `fx=off`). A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
+reel's `--lut` film look off one shot (the LUT otherwise applies even where `fx=off`), and
+`lut=portra_400@0.5` gives one shot its own look: a bundled name (`velvia_50`,
+`kodachrome_64`, `astia_100f`, `provia_100f`, `portra_400`) or a path to a `.cube`, with an
+optional strength. A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
 no input file, or a shot that runs past the end of its clip, is an error.
 
 ### Two halves, one hard stop

@@ -67,6 +67,7 @@ class RenderOptions:
     film_look: float = 1.0        # scales the style's halation/bloom/grain/fringe
     lut: Path | None = None
     lut_strength: float = 1.0
+    lut_map: dict | None = None   # a shot's own film look file -> its copy where ffmpeg runs
     light_leaks: float = 0.0      # 0 = off
     leak_texture: Path | None = None
     sky: Path | None = None
@@ -202,10 +203,17 @@ def _look_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: 
     a bright shot alike (tonal effects scale per segment)."""
     # The film look (a LUT) is its own switch: it applies with the clip's other
     # filters off too, unless the clip opts out (shot list lut=off).
+    # A shot's own film look (shot list lut=name@strength) wins over the reel's.
     lut: list[str] = []
-    if opts.lut is not None and seg.lut_enabled:
+    src, strength = None, 1.0
+    if seg.lut_path is not None:
+        src = (opts.lut_map or {}).get(str(Path(seg.lut_path).resolve()), Path(seg.lut_path))
+        strength = seg.lut_strength
+    elif opts.lut is not None and seg.lut_enabled:
+        src, strength = Path(opts.lut), opts.lut_strength
+    if src is not None and strength > 0.005:
         lut = [x.replace("[lut_a]", f"[lut{idx}a]").replace("[lut_b]", f"[lut{idx}b]")
-                .replace("[lut_g]", f"[lut{idx}g]") for x in vfx.lut_filters(Path(opts.lut), opts.lut_strength)]
+                .replace("[lut_g]", f"[lut{idx}g]") for x in vfx.lut_filters(src, strength)]
     if not _clip_on(seg, L):
         return lut + ["format=yuv420p"] if lut else []
     f: list[str] = []
@@ -1158,6 +1166,20 @@ def _render(plan: EditPlan, out_path: Path, opts: RenderOptions, tmpdir: Path, *
             root.mkdir(parents=True, exist_ok=True)
             _place_lut(src_lut, root)
         opts = replace(opts, lut=dst)
+    # shots with their own film look: each distinct LUT placed the same way
+    own = {str(Path(s.lut_path).resolve()): Path(s.lut_path) for s in plan.segments if s.lut_path is not None}
+    if own:
+        lut_map = {}
+        for key, src_lut in own.items():
+            dst = _place_lut(src_lut, workdir)
+            if Path(workdir) != tmpdir:
+                ramp_files.append(dst)
+            if parallel:
+                root = _cache_root(opts)
+                root.mkdir(parents=True, exist_ok=True)
+                _place_lut(src_lut, root)
+            lut_map[key] = dst
+        opts = replace(opts, lut_map=lut_map)
     if opts.light_leaks > 0 and opts.leak_texture is None:
         tex = tmpdir / "_leak.png"
         vfx.LightLeak(opts.light_leaks).texture(tex, opts.out_w, opts.out_h)
