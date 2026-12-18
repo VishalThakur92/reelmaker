@@ -22,6 +22,8 @@ out/
 # LUTs are usually licensed; keep yours out of version control
 *.cube
 *.3dl
+# ...except the bundled film looks, which are MIT licensed (reelmaker/luts/README.md)
+!reelmaker/luts/*.cube
 
 # Python
 __pycache__/

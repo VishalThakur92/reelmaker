@@ -990,6 +990,19 @@ class Handler(SimpleHTTPRequestHandler):
                                     "presets": {k: v["label"] for k, v in PROFILES.items()}})
         if route == "/api/look_auto":
             return self._json(*look_auto(self.root))
+        if route == "/api/luts":
+            return self._json(200, {"looks": [dict(f, url=f"/luts/{f['id']}.cube") for f in FILM_LOOKS],
+                                    "credit": "Film looks from t3mujinpack by Joao Almeida (MIT License)"})
+        m_lut = re.match(r"^/luts/(\w+)\.cube$", route)
+        if m_lut and m_lut.group(1) in FILM_IDS:
+            data = (LUT_DIR / f"{m_lut.group(1)}.cube").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "max-age=86400")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if route == "/render/latest.mp4":
             out = getattr(self.renderer, "latest", None) or self.renderer._out_path()
             if not out or not out.exists():
@@ -1155,6 +1168,8 @@ def shot_lines(shots: list[dict]) -> list[str]:
         if s.get("reverse") is True:
             opts.append("reverse=on")
         fx = s.get("fx") or {}
+        if fx.get("lut") is False:
+            opts.append("lut=off")
         if fx.get("enabled") is False:
             opts.append("fx=off")
         if fx.get("grade") in ("off", "custom"):
@@ -1210,6 +1225,36 @@ def _link(src: Path, dst: Path) -> None:
             raise SystemExit(f"could not link {src.name}: {dst} is in the way")
     except OSError as e:
         raise SystemExit(f"could not link {src.name} into {dst.parent}: {e.strerror or e}")
+
+
+# Film looks offered in the Look console: LUTs bundled in reelmaker/luts (MIT,
+# from t3mujinpack; see its README for sources and measurements). Default
+# strengths keep bright skies from clipping on real footage.
+LUT_DIR = Path(__file__).resolve().parent / "luts"
+FILM_LOOKS = [
+    {"id": "velvia_50", "title": "Velvia", "desc": "Deep blue skies, rich greens", "strength": 0.70},
+    {"id": "kodachrome_64", "title": "Kodachrome", "desc": "Rich, slightly moody colour", "strength": 1.00},
+    {"id": "astia_100f", "title": "Astia", "desc": "Soft, gentle colour", "strength": 1.00},
+    {"id": "provia_100f", "title": "Provia", "desc": "Clean, true to life", "strength": 0.50},
+    {"id": "portra_400", "title": "Portra", "desc": "Warm and airy", "strength": 0.50},
+]
+FILM_IDS = {f["id"] for f in FILM_LOOKS}
+
+
+def film_look_args(look: dict | None) -> list[str]:
+    """CLI arguments for the reel's film look: look.film = {on, name, value}."""
+    film = (look or {}).get("film") or {}
+    name = film.get("name") if isinstance(film, dict) else None
+    if not isinstance(name, str) or name not in FILM_IDS or film.get("on") is False:
+        return []                      # unknown or malformed (hand-edited) names are ignored
+    try:
+        v = float(film.get("value", 1.0))
+    except (TypeError, ValueError):
+        v = 1.0
+    v = max(0.0, min(1.0, v)) if v == v else 1.0
+    if v <= 0.005:
+        return []
+    return ["--lut", str(LUT_DIR / f"{film['name']}.cube"), "--lut-strength", f"{v:.3f}"]
 
 
 def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry: bool,
@@ -1286,6 +1331,7 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
     cmd += ["--keep-audio"] if sh.get("keep_audio") else ["--no-keep-audio"]
     if sh.get("look"):
         cmd += ["--look", json.dumps(sh["look"], separators=(",", ":"))]
+        cmd += film_look_args(sh["look"])
     if dry:
         cmd.append("--dry-run")
     cmd += extra

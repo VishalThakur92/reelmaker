@@ -229,7 +229,9 @@ Per style, scaled by `--film-look` (0 = off):
 python -m reelmaker ./trip -m track.mp3 --lut mylook.cube --lut-strength 0.7
 ```
 
-Any `.cube` LUT, at any strength. If you already grade your photography, this is how the
+Any `.cube` LUT, at any strength. Five film looks ship with reelmaker in
+`reelmaker/luts/` (Velvia, Kodachrome, Astia, Provia, Portra; MIT, from t3mujinpack, with
+measurements in that folder's README); the Studio's Look console offers them as "Film look". If you already grade your photography, this is how the
 reel comes out matching your stills — no amount of auto-grading will guess your look.
 
 ### Light leaks
@@ -284,7 +286,8 @@ centre, 0-1 across the source), `scale=` (frame zoom, 1-4: crop that much tighte
 down the source; with either, the crop is placed exactly and not levelled), `zoom=on|off`, `ramp=smash|bounce|rush[@seconds]`
 (see [Motion](#motion); without `@` the hit is put on a beat), `trans=` (transition
 into the shot), `reverse=on` (the same footage played backwards, from the out-point
-down to the in-point; push-in and blends still run as planned; not with a ramp). A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
+down to the in-point; push-in and blends still run as planned; not with a ramp). `lut=off` keeps the
+reel's `--lut` film look off one shot (the LUT otherwise applies even where `fx=off`). A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
 no input file, or a shot that runs past the end of its clip, is an error.
 
 ### Two halves, one hard stop

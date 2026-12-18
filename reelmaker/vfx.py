@@ -211,11 +211,13 @@ def lut_filters(lut: Path | None, strength: float = 1.0) -> list[str]:
     if suffix in (".png", ".tif", ".tiff"):
         apply = f"haldclut"
         raise ValueError("HALD CLUT images need a second input; use a .cube LUT")
-    apply = f"lut3d=file='{name}'"
+    apply = f"lut3d=file='{name}':interp=tetrahedral"
+    # 16-bit RGB: an 8-bit pass through a 3D LUT bands smooth skies
     if strength >= 0.999:
-        return [apply]
-    # lut3d has no opacity, so blend the graded copy back over the original.
-    return [f"split[lut_a][lut_b];[lut_b]{apply}[lut_g];"
+        return ["format=gbrp16le", apply]
+    # lut3d has no opacity, so blend the graded copy back over the original
+    # (normal mode: all_opacity weights the first input, so 1 - strength).
+    return ["format=gbrp16le", f"split[lut_a][lut_b];[lut_b]{apply}[lut_g];"
             f"[lut_a][lut_g]blend=all_mode=normal:all_opacity={1.0 - strength:.3f}"]
 
 

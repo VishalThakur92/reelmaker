@@ -200,8 +200,14 @@ def _look_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: 
     """The reel-wide look, applied to one clip. Per clip rather than after the
     join, so a clip can opt out, and because one setting cannot serve a dark and
     a bright shot alike (tonal effects scale per segment)."""
+    # The film look (a LUT) is its own switch: it applies with the clip's other
+    # filters off too, unless the clip opts out (shot list lut=off).
+    lut: list[str] = []
+    if opts.lut is not None and seg.lut_enabled:
+        lut = [x.replace("[lut_a]", f"[lut{idx}a]").replace("[lut_b]", f"[lut{idx}b]")
+                .replace("[lut_g]", f"[lut{idx}g]") for x in vfx.lut_filters(Path(opts.lut), opts.lut_strength)]
     if not _clip_on(seg, L):
-        return []
+        return lut + ["format=yuv420p"] if lut else []
     f: list[str] = []
     if abs(L["saturation"] - 1.0) > 0.01:
         f.append(f"eq=saturation={L['saturation']:.3f}")
@@ -225,13 +231,12 @@ def _look_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: 
     if L["fringe_on"]:
         f += vfx.chroma_fringe(style.fringe * look, scale=px)
     grain = vfx.grain(L["grain"] * look)
-    if not f and not grain and opts.lut is None:
+    if not f and not grain and not lut:
         # every look filter is off: leave the picture alone (no hidden
         # roll-off, no RGB round trip)
         return []
     f += vfx.highlight_rolloff(0.25 * look)
-    if opts.lut is not None:
-        f += vfx.lut_filters(Path(opts.lut), opts.lut_strength)
+    f += lut
     f.append("format=yuv420p")
     f += grain
     return f
