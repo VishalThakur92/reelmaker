@@ -1,93 +1,108 @@
-<!DOCTYPE html><html><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Storyboard</title>
+<!DOCTYPE html><html data-theme="graphite"><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Music</title>
+<link rel="stylesheet" href="studio.css">
 <style>
-:root{--bg:#111;--fg:#eee;--mut:#999;--hook:#e0457b;--ride:#f0b429;--quiet:#7f8c99;--build:#ff8a3d;--drop:#ffffff;--after:#45b3e0;--closer:#8e7cc3}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,Segoe UI,sans-serif;padding:16px 16px 110px}
-h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0}h3{font-size:15px;margin:18px 0 6px}.mut{color:var(--mut)}
-.how{background:#1a1a1a;border:1px solid #333;border-radius:8px;padding:10px 14px;margin:10px 0}
-.songbox{background:#181818;border-radius:10px;padding:12px}
-.songmap svg{width:100%;height:150px;background:#141414;border-radius:8px;cursor:crosshair;display:block}
-.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
-.ctrl button,.ctrl select{background:#262626;color:#eee;border:1px solid #444;border-radius:16px;padding:6px 12px;cursor:pointer;font-weight:600;font-size:13px}
-.ctrl button.on{background:#eee;color:#111}.ctrl button.listen{background:#45b3e0;color:#000;border:0}
-.info{margin-top:8px;font-size:13px}.kd{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 3px 0 10px;vertical-align:-1px}
-.top{display:flex;gap:18px;align-items:flex-start;margin-top:14px}
+/* song section */
+.wave{position:relative}.wave canvas{width:100%;display:block;border-radius:8px;background:var(--panel);touch-action:none}
+#ov{height:88px;cursor:pointer}#dt{height:190px;cursor:crosshair;margin-top:8px}
+.kinds{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:12px;color:var(--mu);margin-top:6px}
+.kinds i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.kinds .k-quiet{background:var(--line-2)}.kinds .k-groove{background:var(--mu)}.kinds .k-build{background:var(--tx-2)}.kinds .k-drop{background:var(--tx)}
+.ctl{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.row{display:flex;gap:6px;align-items:flex-start}
+.row .lbl{color:var(--mu);font-size:12px;flex:0 0 56px;line-height:28px}
+.g{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:0}.row .lbl2{color:var(--mu);font-size:12px;margin-right:4px}
+.row .btn{height:28px;padding:0 9px;font-size:12px}
+.row .btn.on{background:var(--ac-soft);border-color:var(--ac);color:var(--ac)}
+.sep{width:1px;height:20px;background:var(--line-2);margin:0 8px}
+.tin{height:28px;width:104px;background:var(--panel-2);color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);padding:0 8px;font:600 13px var(--mono);text-align:center}
+.tin:focus{border-color:var(--ac);outline:0}
+.big{font:600 12px var(--mono);color:var(--tx);padding:0 8px}
+#clock{color:var(--tx-2);margin-left:4px}
+.info{font-size:13px;color:var(--tx-2);margin-top:8px}.info b{color:var(--tx);font-weight:600}
+.info .wn{color:var(--tx)}.info .wn .ico{width:13px;height:13px;vertical-align:-2px;margin-right:4px}
+kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-2);border-radius:4px;padding:0 5px;color:var(--tx)}
+/* the reel */
+.top{display:flex;gap:24px;align-items:flex-start}
 .pv{flex:0 0 200px}.pv canvas{width:200px;height:356px;background:#000;border-radius:8px;display:block}
-.pv button{width:100%;margin-top:8px;background:#e0457b;color:#fff;border:0;border-radius:6px;padding:9px;font-weight:700;cursor:pointer;font-size:15px}
-.pv .t{text-align:center;margin-top:4px;font-variant-numeric:tabular-nums}
+#play{width:100%;justify-content:center;margin-top:10px}
+.pv .t{text-align:center;margin-top:6px;font-size:12px;font-variant-numeric:tabular-nums}
 .right{flex:1;min-width:0}
-.strip{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px;position:relative}
-.strip .s{width:86px;flex:0 0 86px;position:relative;cursor:grab;border-bottom:5px solid;border-radius:6px;outline-offset:2px;background:#000;transition:transform .12s,opacity .12s;user-select:none}
-.strip .s.dragging{opacity:.35;cursor:grabbing}.strip .s.drop-on{outline:3px dashed #45b3e0;transform:scale(1.04)}.strip .s.sel{outline:3px solid #fff}
-.strip .s .t{position:absolute;bottom:3px;left:3px;right:3px;display:flex;justify-content:space-between;font-size:10px;color:#ddd;text-shadow:0 0 3px #000;pointer-events:none}
-.strip .s img{pointer-events:none}.pc{cursor:grab}.pc.dragging{opacity:.4}
-.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}.chips span{padding:4px 10px;border-radius:14px;background:#262626;border:1px solid #333;cursor:pointer;font-size:12px}.chips span.on{background:#eee;color:#111}
-.strip .s.now{outline:3px solid #fff}
-.strip video,.strip img.th{width:100%;height:152px;object-fit:cover;display:block;background:#000;border-radius:6px 6px 0 0}.strip .tg{position:absolute;top:3px;right:3px;font-size:9px;background:#e0457bcc;padding:0 4px;border-radius:5px}
-.slot img.th{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#222}.slot .dur{position:absolute;top:4px;right:4px;background:#000c;border-radius:8px;padding:0 6px;font-size:11px}
-.strip .n{position:absolute;top:3px;left:3px;font-size:11px;background:#000b;padding:0 5px;border-radius:6px}
-.strip .empty{width:100%;aspect-ratio:9/16;background:#222;border-radius:4px;display:flex;align-items:center;justify-content:center;color:#666}
-.drop{position:absolute;top:-6px;bottom:-12px;left:-2px;border-left:2px dashed #fff}.drop span{position:absolute;top:-17px;left:4px;font-size:11px;white-space:nowrap}
-.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin:10px 0}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
-.seq{background:#181818;border-radius:10px;padding:12px;margin:16px 0;border-left:5px solid}
-.slots{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}.slot{width:118px;position:relative;cursor:pointer;border:3px solid #333;border-radius:6px;overflow:hidden}
-.slot.sel{border-color:#fff;box-shadow:0 0 0 2px #fff6}.slot video,.slot .empty{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#222}
-.slot .empty{display:flex;align-items:center;justify-content:center;color:#777;font-size:12px;text-align:center;padding:6px}
-.slot .n{position:absolute;top:4px;left:4px;background:#000c;border-radius:8px;padding:0 6px;font-weight:700}
-.slot .ctl{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:space-between;background:#000b}.slot .ctl b{padding:2px 8px;cursor:pointer}
-.pool{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px}
-.pc{background:#222;border-radius:6px;overflow:hidden;cursor:pointer;position:relative;border:2px solid transparent}
-.pc:hover{border-color:#888}.pc video{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000}
-.pc .id{position:absolute;top:4px;left:4px;background:#000c;border-radius:8px;padding:0 6px;font-weight:700;font-size:12px}
-.pc .used{position:absolute;top:4px;right:4px;background:#f0b429;color:#000;border-radius:8px;padding:0 6px;font-size:10px;font-weight:700}
-.pc .cap{font-size:10.5px;padding:4px 5px;color:#bbb;line-height:1.25}.pc .warn{color:#f3c37a}
-.bar{position:fixed;left:0;right:0;bottom:0;background:#000e;border-top:1px solid #333;padding:10px 16px}
-.bar button{background:#e0457b;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer;margin-right:8px}.bar button.sec{background:#333}
-#out{width:100%;height:130px;display:none;margin-top:8px;background:#000;color:#eee;border:1px solid #444}
-
-.wave{position:relative}.wave canvas{width:100%;display:block;border-radius:8px;background:#141414;touch-action:none}
-#ov{height:96px;cursor:pointer}#dt{height:190px;cursor:crosshair;margin-top:8px}
-.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
-.row .lbl{color:#aaa;min-width:58px}
-.btn{background:#262626;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 10px;cursor:pointer;font-weight:600;font-size:13px;font-family:inherit}
-.btn:hover{border-color:#888}.btn.on{background:#eee;color:#111}.btn.pri{background:#45b3e0;color:#000;border:0}.btn.red{background:#e0457b;color:#fff;border:0}
-.tin{background:#000;color:#fff;border:1px solid #555;border-radius:6px;padding:6px 8px;width:96px;font:600 15px ui-monospace,Consolas,monospace;text-align:center}
-.big{font:700 15px ui-monospace,Consolas,monospace}.keys{font-size:12px;color:#888;margin-top:8px}.keys kbd{background:#2a2a2a;border:1px solid #444;border-radius:4px;padding:0 5px;color:#ddd;font-size:11px}
-.sep{width:1px;height:24px;background:#333;margin:0 6px}
-#chooser{background:#16202a;border:1px solid #45b3e0;border-radius:10px;padding:14px 16px;margin:12px 0}#chooser h2{margin-bottom:6px}
-#chooser .sl{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:320px;overflow:auto}#chooser .so{display:flex;gap:10px;align-items:center;background:#1e1e1e;border:1px solid #333;border-radius:8px;padding:8px 10px;cursor:pointer;text-align:left;color:#eee;font:inherit}
-#chooser .so:hover{border-color:#45b3e0}#chooser .so b{flex:1}#chooser .so span{color:#999;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:50%}
-#chooser input{flex:1;min-width:240px;background:#000;color:#eee;border:1px solid #555;border-radius:6px;padding:7px 9px;font:13px ui-monospace,Consolas,monospace}
-#chooser .pbar{height:6px;background:#000;border-radius:3px;overflow:hidden;margin-top:8px}#chooser .pbar i{display:block;height:100%;background:#45b3e0}.songbox h2 .btn{margin-left:10px;vertical-align:2px}
-.stage-empty{padding:18px;background:#181818;border:1px dashed #444;border-radius:8px;color:#bbb;width:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--tx-2);margin:0 0 22px;cursor:help}.legend b{color:var(--tx);font-weight:600;margin-left:4px}
+.strip{display:flex;flex-wrap:wrap;gap:20px 8px;position:relative}
+.strip .s{width:86px;flex:0 0 86px;position:relative;cursor:grab;border-radius:8px;outline-offset:3px;transition:transform .12s,opacity .12s;user-select:none}
+.strip .s img{pointer-events:none}
+.strip img.th{width:100%;height:152px;object-fit:cover;display:block;background:#000;border-radius:8px}
+.strip .s.dragging{opacity:.35;cursor:grabbing}.strip .s.drop-on{outline:2px dashed var(--ac);transform:scale(1.04)}.strip .s.sel{outline:2px solid var(--ac)}
+.strip .s.now{outline:2px solid var(--tx)}
+.strip .s .t{position:absolute;top:134px;left:4px;right:4px;display:flex;justify-content:space-between;font-size:10px;color:#ddd;text-shadow:0 0 3px #000;pointer-events:none}
+.strip .s .k{font-size:11px;color:var(--mu);padding:5px 2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.strip .s[data-t=drop] .k{color:var(--tx)}
+.strip .n{position:absolute;top:4px;left:4px;font-size:11px;background:rgba(0,0,0,.66);color:var(--tx);padding:0 5px;border-radius:6px}
+.strip .tg{position:absolute;top:4px;right:4px;font-size:9px;background:rgba(0,0,0,.66);color:var(--tx-2);padding:0 5px;border-radius:5px}
+.drop{position:absolute;top:-4px;bottom:0;left:-5px;border-left:1px dashed var(--tx-2)}.drop span{position:absolute;top:-17px;left:4px;font-size:11px;color:var(--tx-2);white-space:nowrap}
+.stage-empty{width:100%;padding:24px;border:1px dashed var(--line-2);border-radius:12px;color:var(--tx-2)}
+/* your clips */
+#trayf{margin:0 0 12px}
+#trayf span{height:28px;display:inline-flex;align-items:center;padding:0 11px;border-radius:14px;border:1px solid var(--line-2);color:var(--tx-2);font-size:12px;cursor:pointer;user-select:none}
+#trayf span:hover{color:var(--tx);border-color:#666}
+#trayf span.on{border-color:var(--ac);background:var(--ac-soft);color:var(--ac)}
+.pool{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:16px 10px}
+.pc{position:relative;cursor:pointer;min-width:0}.pc.dragging{opacity:.4}
+.pc video{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000;border-radius:8px;box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
+.pc:hover video{box-shadow:0 0 0 2px var(--line-2)}
+.pc .id{position:absolute;top:6px;left:6px;display:inline-flex;align-items:center;gap:3px;background:rgba(0,0,0,.66);color:var(--tx);border-radius:8px;padding:0 6px;font-size:11px;font-weight:600}
+.pc .id .ico{width:11px;height:11px;flex-basis:11px;color:var(--ac)}
+.pc .used{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.66);color:var(--tx-2);border-radius:8px;padding:0 6px;font-size:10px}
+.pc .cap{font-size:11px;line-height:1.35;color:var(--mu);padding:6px 1px 0;overflow-wrap:anywhere}.pc .cap b{color:var(--tx);font-weight:500}
+/* song chooser */
+#chooser{max-width:760px;margin:0 0 20px}
+#chooser h2{margin:0 0 4px;color:var(--tx);font-size:15px}
+#chooser .sl{display:flex;flex-direction:column;gap:6px;margin:12px 0;max-height:320px;overflow:auto}
+#chooser .so{display:flex;gap:10px;align-items:center;background:transparent;border:1px solid var(--line);border-radius:var(--r);padding:8px 10px;cursor:pointer;text-align:left;color:var(--tx);font:inherit}
+#chooser .so:hover{border-color:var(--line-2);background:var(--panel-2)}
+#chooser .so.cur{border-color:var(--ac);background:var(--ac-soft)}
+#chooser .so b{flex:1;font-weight:500;display:flex;align-items:center;gap:6px;min-width:0}
+#chooser .so span{color:var(--mu);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:50%}
+#chooser .use{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#chooser input{flex:1;min-width:240px;height:32px;background:var(--panel-2);color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);padding:0 10px;font:13px var(--mono)}
+#chooser input:focus{border-color:var(--ac);outline:0}
+#chooser .note{margin-top:8px;color:var(--tx-2)}#chooser .bad{margin-top:8px;color:var(--bad)}
+#chooser .help{margin:10px 0 0}
+/* bottom bar, toast */
+#sbbody{padding-bottom:40px}
+.bar{position:fixed;left:var(--rail-w);right:0;bottom:0;z-index:50;background:var(--rail);border-top:1px solid var(--line);padding:10px 32px;font-size:13px}
+#sbToast{position:fixed;bottom:60px;left:calc(50% + var(--rail-w) / 2);transform:translateX(-50%);z-index:99;background:var(--panel);border:1px solid var(--line-2);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--tx);box-shadow:0 12px 40px rgba(0,0,0,.5)}
 </style></head><body>
-<h1>Storyboard</h1>
-<div id="chooser" style="display:none"></div>
+<div class="ph">
+ <div><h1>Music</h1><div class="sub" id="songname"></div></div>
+ <div class="tools"><button class="btn" id="bchange" title="Choose another song for this reel" hidden><i data-ico="music"></i>Change song</button></div>
+</div>
+<div class="help" hidden><b>Music.</b> Choose the part of the song the reel uses, then arrange the shots on it. The reel here and in Shots is the same reel. Press <b>Save</b> (Ctrl+S) in the top bar to keep your edits.</div>
+<div id="chooser" class="box" style="display:none"></div>
 <div id="sbbody">
-<div class="mut">Your reel on the music. Pick the part of the song first, then arrange the shots: drag them around the stage, and drag clips from your picks onto them. <b>Play with shots</b> previews it live.</div>
-<div class="how"><b>1. Choose the part of the song</b> with the waveform editor below. Click the overview to jump, drag the edges in the zoomed view, nudge by bar, beat or 0.05 s, or type an exact time. Use <b>&#9873; Set start here</b> while the song plays to mark the moment you hear.
-<b>2. Arrange the shots:</b> drag a shot on the stage to move it, and the others slide along. Drag a clip from <i>Your clips</i> onto a shot to put it there. Fine-tune moment and crop in the Shot console. <b>3.</b> Press <b>&#128190; Save to master</b> (or Ctrl+S) at the top.</div>
-<div class="songbox"><h2>1. The song: <span id="songname"></span><button class="btn" id="bchange" title="Choose another song for this reel">&#127925; Change song</button></h2>
-<div class="mut" style="font-size:12px;margin:4px 0 6px">Whole song. Click to put the blue playhead there, then press <b>&#9654; Song from playhead</b> or <kbd>P</kbd>. Drag the pink box to move the selection. Coloured strip: <span class="kd" style="background:#5a5a5a"></span>groove<span class="kd" style="background:var(--quiet)"></span>bass out<span class="kd" style="background:var(--build)"></span>build<span class="kd" style="background:#fff"></span>drop</div>
+<h2>Song section</h2>
+<div class="help" hidden><b>Overview</b> (top): the whole song. Click it to put the white playhead there, then <b>Song from playhead</b> or <kbd>P</kbd> plays from it. Drag the highlighted box to move the section. The strip under the waveform shades the song's parts, brightest at the drop.<br>
+<b>Zoomed view</b>: thin lines are beats, numbered lines are bars. Drag the section's left edge to move the start, or its right edge to change the length. Click anywhere else to hear the song from that point. While the song plays, <b>Set start here</b> marks the moment you hear.<br>
+<b>Snap</b>: Magnetic moves freely and pulls onto a beat only when very close. Hold <kbd>Alt</kbd> while dragging to turn snapping off. Or type an exact start like 1:32.49 and press Enter.<br>
+<b>Keys</b>: <kbd>Space</kbd> play/stop the section &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> move the start 0.05 s (<kbd>Alt</kbd> 0.01 s, <kbd>Shift</kbd> 1 beat, <kbd>Ctrl</kbd> 1 bar) &middot; <kbd>[</kbd><kbd>]</kbd> move the end 0.05 s (<kbd>Shift</kbd> 1 beat) &middot; <kbd>M</kbd> set the start at the playhead &middot; <kbd>R</kbd> play with run-up &middot; <kbd>P</kbd> play/stop from the playhead &middot; <kbd>,</kbd><kbd>.</kbd> move the playhead 0.1 s (<kbd>Shift</kbd> 1 bar)</div>
 <div class="wave"><canvas id="ov"></canvas></div>
-<div class="mut" style="font-size:12px;margin-top:8px">Zoomed in. Thin lines are beats, thick numbered lines are bars. Drag the <b style="color:#e0457b">left edge</b> to move the start, or the <b style="color:#e0457b">right edge</b> to change the length. Click anywhere else to hear the song from that exact point.</div>
+<div class="kinds"><span><i class="k-groove"></i>Groove</span><span><i class="k-quiet"></i>Bass out</span><span><i class="k-build"></i>Build</span><span><i class="k-drop"></i>Drop</span></div>
 <div class="wave"><canvas id="dt"></canvas></div>
-<div class="row"><span class="lbl">Zoom</span><button class="btn" data-z="fit">Fit selection</button><button class="btn" data-z="6">Start &plusmn;3 s</button><button class="btn" data-z="16">Start &plusmn;8 s</button><button class="btn" data-z="40">40 s</button>
-<span class="sep"></span><span class="lbl">Snap</span><button class="btn" data-s="mag" title="Moves freely; pulls onto a beat line only when you're very close">Magnetic</button><button class="btn" data-s="beat">Beats only</button><button class="btn" data-s="bar">Bars only</button><button class="btn" data-s="off">Off</button>
-<span class="mut" style="font-size:12px">Hold <kbd>Alt</kbd> while dragging to turn snapping off</span></div>
-<div class="row"><span class="lbl">Start</span><button class="btn" data-n="-4bar">&minus;4 bars</button><button class="btn" data-n="-1bar">&minus;1 bar</button><button class="btn" data-n="-1beat">&minus;1 beat</button><button class="btn" data-n="-0.05">&minus;0.05 s</button><button class="btn" data-n="-0.01">&minus;0.01 s</button>
-<input class="tin" id="tin" title="Type a time like 1:32.49 and press Enter"><button class="btn" data-n="+0.01">+0.01 s</button><button class="btn" data-n="+0.05">+0.05 s</button><button class="btn" data-n="+1beat">+1 beat</button><button class="btn" data-n="+1bar">+1 bar</button><button class="btn" data-n="+4bar">+4 bars</button></div>
-<div class="row"><span class="lbl">End</span><button class="btn" data-l="-bar">&minus;1 bar</button><button class="btn" data-l="-beat">&minus;1 beat</button><button class="btn" data-l="-0.05">&minus;0.05 s</button><span class="big" id="lenlbl"></span><button class="btn" data-l="+0.05">+0.05 s</button><button class="btn" data-l="+beat">+1 beat</button><button class="btn" data-l="+bar">+1 bar</button></div>
-<div class="row"><span class="lbl">Length</span>
-<span id="lens"></span>
-<span class="sep"></span><span class="lbl">Presets</span><span id="presets"></span></div>
-<div class="row"><span class="lbl">Listen</span><button class="btn pri" id="bsel">&#9654; Selection</button><button class="btn pri" id="bpre">&#9654; With 2 s run-up</button><button class="btn" id="bloop">&#10227; Loop: off</button>
-<button class="btn" id="bsong">&#9654; Song from playhead</button><button class="btn red" id="bmark">&#9873; Set start here (M)</button><button class="btn" id="bstop">&#9632; Stop</button><span class="big" id="clock" style="margin-left:8px">0:00.000</span></div>
 <div class="info" id="secinfo"></div>
-<div class="keys">Keys: <kbd>Space</kbd> play/stop selection &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> move start 0.05 s (<kbd>Alt</kbd> 0.01 s, <kbd>Shift</kbd> 1 beat, <kbd>Ctrl</kbd> 1 bar) &middot; <kbd>[</kbd><kbd>]</kbd> move end 0.05 s (<kbd>Shift</kbd> 1 beat) &middot; <kbd>M</kbd> set start at the playhead &middot; <kbd>R</kbd> play with run-up &middot; <kbd>P</kbd> play/stop from the blue playhead &middot; <kbd>,</kbd><kbd>.</kbd> move the playhead 0.1 s (<kbd>Shift</kbd> = 1 bar)</div></div>
-<h3>2. The reel</h3>
-<div class="top"><div class="pv"><canvas id="cv" width="360" height="640"></canvas><button id="play">&#9654; Play with shots</button><div class="t mut" id="tm">0.0 s</div></div>
-<div class="right"><div class="legend" id="legend"></div><div class="strip" id="strip"></div><div class="mut" style="font-size:12px;margin-top:8px"><b>The stage</b> is your reel, left to right. <b>Drag a shot</b> to a new spot and the others slide along. Cut points stay on the music; the clips move between them.</div></div></div>
-<div id="tray"><h3 style="margin-top:22px">Your clips <span class="mut" style="font-size:13px;font-weight:400">&middot; drag one onto a shot on the stage to put it there</span></h3>
+<div class="ctl">
+<div class="row"><span class="lbl">Listen</span><div class="g"><button class="btn" id="bsel"><i data-ico="play"></i>Section</button><button class="btn" id="bpre"><i data-ico="play"></i>With 2 s run-up</button><button class="btn" id="bsong"><i data-ico="play"></i>Song from playhead</button><button class="btn" id="bstop">Stop</button><button class="btn" id="bloop">Loop: off</button><span class="sep"></span><button class="btn" id="bmark" title="Set the start at the playhead (M)">Set start here</button><span class="big" id="clock">0:00.000</span></div></div>
+<div class="row"><span class="lbl">Start</span><div class="g"><button class="btn" data-n="-4bar">&minus;4 bars</button><button class="btn" data-n="-1bar">&minus;1 bar</button><button class="btn" data-n="-1beat">&minus;1 beat</button><button class="btn" data-n="-0.05">&minus;0.05 s</button><button class="btn" data-n="-0.01">&minus;0.01 s</button>
+<input class="tin" id="tin" title="Type a time like 1:32.49 and press Enter"><button class="btn" data-n="+0.01">+0.01 s</button><button class="btn" data-n="+0.05">+0.05 s</button><button class="btn" data-n="+1beat">+1 beat</button><button class="btn" data-n="+1bar">+1 bar</button><button class="btn" data-n="+4bar">+4 bars</button></div></div>
+<div class="row"><span class="lbl">End</span><div class="g"><button class="btn" data-l="-bar">&minus;1 bar</button><button class="btn" data-l="-beat">&minus;1 beat</button><button class="btn" data-l="-0.05">&minus;0.05 s</button><span class="big" id="lenlbl"></span><button class="btn" data-l="+0.05">+0.05 s</button><button class="btn" data-l="+beat">+1 beat</button><button class="btn" data-l="+bar">+1 bar</button></div></div>
+<div class="row"><span class="lbl">Length</span><div class="g"><span id="lens" class="g"></span><span class="sep"></span><span class="lbl2">Presets</span><span id="presets" class="g"></span></div></div>
+<div class="row"><span class="lbl">Zoom</span><div class="g"><button class="btn" data-z="fit">Fit section</button><button class="btn" data-z="6">Start &plusmn;3 s</button><button class="btn" data-z="16">Start &plusmn;8 s</button><button class="btn" data-z="40">40 s</button>
+<span class="sep"></span><span class="lbl2">Snap</span><button class="btn" data-s="mag" title="Moves freely; pulls onto a beat line only when you're very close">Magnetic</button><button class="btn" data-s="beat">Beats</button><button class="btn" data-s="bar">Bars</button><button class="btn" data-s="off" title="Or hold Alt while dragging">Off</button></div></div>
+</div>
+<h2>Reel</h2>
+<div class="help" hidden>The stage is your reel, left to right; each shot is named for where its cut lands in the song (hover the names above it for what each part does). <b>Drag a shot</b> to a new spot and the others slide along: cut points stay on the music, the clips move between them. <b>Drag a clip</b> from Your clips onto a shot to put it there, or click a shot and then a clip. <b>Play with shots</b> previews the reel live. Fine-tune each shot's moment and crop in Shots.</div>
+<div class="top"><div class="pv"><canvas id="cv" width="360" height="640"></canvas><button class="btn" id="play"><i data-ico="play"></i>Play with shots</button><div class="t mut" id="tm">0.0 s</div></div>
+<div class="right"><div class="legend" id="legend"></div><div class="strip" id="strip"></div></div></div>
+<div id="tray"><h2>Your clips <span class="n">drag one onto a shot</span></h2>
 <div class="chips" id="trayf"></div><div class="pool" id="pool"></div></div>
 </div>
 <div class="bar"><span class="mut" id="sum"></span></div>
@@ -95,6 +110,9 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0}h3{font-size:15px;ma
 // The song is the project's audio/song.json, made by the Studio when a song is chosen. Without one this
 // page offers the song chooser; with one, the storyboard (the script below) starts once it is loaded.
 let D=null;
+const sbIco=n=>window.STUDIO&&STUDIO.icon?STUDIO.icon(n):"";
+document.querySelectorAll("i[data-ico]").forEach(e=>e.outerHTML=sbIco(e.dataset.ico));   // static buttons' icons
+const sbHelpOn=()=>sessionStorage.getItem("studio_help")==="1";
 const SBQ=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
 const sbJSON=(u,o)=>fetch(u,Object.assign({cache:"no-store"},o||{})).then(async r=>{let j=null;try{j=await r.json()}catch(e){}if(!r.ok)throw new Error((j&&j.error)||("HTTP "+r.status));return j});
 function sbMain(){const go=()=>{const m=document.getElementById("sbmain"),x=document.createElement("script");x.textContent=m.textContent;document.body.appendChild(x)};
@@ -102,43 +120,44 @@ function sbMain(){const go=()=>{const m=document.getElementById("sbmain"),x=docu
 function sbReload(){if(window.STUDIO)window.STUDIO.navigating=true;location.reload()}   // unsaved edits stay in browser storage
 // the chooser: songs the Studio found (footage and project folders), or any file by its path
 async function sbChooser(cur,note){const el=document.getElementById("chooser");el.style.display="";
- el.innerHTML=`<h2>&#127925; ${cur?"Change the song":"Choose a song"}</h2><div class="mut">The reel is cut to the song: its beats, bars and drops come from this file. Pick one found in the footage or project folder, or paste the full path of any audio file (mp3, m4a, wav, aac, flac). The Studio analyses it and keeps a copy to play here; the file itself is not changed.${cur?` Your shots stay; check where the section starts in the new song.`:""}</div>
-  ${note?`<div style="margin-top:8px;color:#f3c37a">${note}</div>`:""}<div class="sl" id="slist"><span class="mut">Looking for songs&hellip;</span></div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="spath" placeholder="Paste a path, like C:\\Users\\me\\Music\\song.mp3" spellcheck="false"><button class="btn pri" id="suse">Use this file</button>${cur?'<button class="btn" id="scancel">Cancel</button>':""}</div><div id="sprog"></div>`;
+ el.innerHTML=`<h2>${cur?"Change the song":"Choose a song"}</h2><div class="sec-tx">Pick one from the footage or project folder, or paste the path of any audio file.</div>
+  <div class="help"${sbHelpOn()?"":" hidden"}>The reel is cut to the song: its beats, bars and drops come from this file (mp3, m4a, wav, aac or flac). The Studio analyses it and keeps a copy to play here; the file itself is not changed.${cur?` Your shots stay; check where the section starts in the new song.`:""}</div>
+  ${note?`<div class="note">${note}</div>`:""}<div class="sl" id="slist"><span class="mut">Looking for songs&hellip;</span></div>
+  <div class="use"><input id="spath" placeholder="Paste a path, like C:\\Users\\me\\Music\\song.mp3" spellcheck="false"><button class="btn primary" id="suse">Use this file</button>${cur?'<button class="btn" id="scancel">Cancel</button>':""}</div><div id="sprog"></div>`;
  const use=()=>{const p=el.querySelector("#spath").value.trim().replace(/^"(.*)"$/,"$1");if(p)sbPick(p)};
  el.querySelector("#suse").onclick=use;el.querySelector("#spath").onkeydown=e=>{if(e.key==="Enter")use()};
  if(cur)el.querySelector("#scancel").onclick=()=>{el.style.display="none";el.innerHTML=""};
  try{const j=await sbJSON("/api/songs"),L=el.querySelector("#slist"),cf=j.current&&j.current.file?String(j.current.file).replace(/\\/g,"/").toLowerCase():"";
   L.innerHTML=(j.found||[]).length?"":`<span class="mut">No audio files in the footage or project folder. Paste a path below.</span>`;
-  (j.found||[]).forEach(f=>{const b=document.createElement("button");b.className="so";const on=cf&&String(f.path).replace(/\\/g,"/").toLowerCase()===cf;
-   b.innerHTML=`<b>${on?"&#10003; ":""}${SBQ(f.name)}</b><span title="${SBQ(f.path)}">${SBQ(f.path)}</span><span>${f.size_mb!=null?f.size_mb+" MB":""}</span>`;b.onclick=()=>sbPick(f.path);L.appendChild(b)})}
+  (j.found||[]).forEach(f=>{const b=document.createElement("button");b.className="so";const on=cf&&String(f.path).replace(/\\/g,"/").toLowerCase()===cf;if(on)b.classList.add("cur");
+   b.innerHTML=`<b>${on?sbIco("check"):""}${SBQ(f.name)}</b><span title="${SBQ(f.path)}">${SBQ(f.path)}</span><span>${f.size_mb!=null?f.size_mb+" MB":""}</span>`;b.onclick=()=>sbPick(f.path);L.appendChild(b)})}
  catch(e){el.querySelector("#slist").innerHTML=`<span class="mut">Could not list songs (${SBQ(e.message)}). Paste a path below.</span>`}}
 async function sbPick(path){const pr=document.getElementById("sprog");let j0=null;try{j0=await sbJSON("/api/setup")}catch(e){}
- pr.innerHTML=`<div class="mut" style="margin-top:8px">Starting&hellip;</div>`;document.querySelectorAll("#chooser button").forEach(b=>b.disabled=true);
+ pr.innerHTML=`<div class="note">Starting&hellip;</div>`;document.querySelectorAll("#chooser button").forEach(b=>b.disabled=true);
  try{await sbJSON("/api/song",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path})})}
- catch(e){pr.innerHTML=`<div style="margin-top:8px;color:#f39a9a">Could not use that file: ${SBQ(e.message)}</div>`;document.querySelectorAll("#chooser button").forEach(b=>b.disabled=false);return}
+ catch(e){pr.innerHTML=`<div class="bad">Could not use that file: ${SBQ(e.message)}</div>`;document.querySelectorAll("#chooser button").forEach(b=>b.disabled=false);return}
  sbWatch(j0&&j0.finished,false)}
 // follow the song step until it finishes, then reload the page with the new song
 async function sbWatch(prevFinished,seen){let j=null;try{j=await sbJSON("/api/setup")}catch(e){}
- const el=document.getElementById("chooser");if(el.style.display==="none"){el.style.display="";el.innerHTML=`<h2>&#127925; Analysing the song</h2>`}
+ const el=document.getElementById("chooser");if(el.style.display==="none"){el.style.display="";el.innerHTML=`<h2>Analysing the song</h2>`}
  let pr=document.getElementById("sprog");if(!pr){pr=document.createElement("div");pr.id="sprog";el.appendChild(pr)}
  const run=j&&j.state==="running";
  if(run){const pct=j.total?Math.round(100*j.done/j.total):0;
-  pr.innerHTML=`<div style="margin-top:10px"><b>${j.step==="song"?"Analysing the song":"Setting up: "+SBQ(j.step||"")}</b>${j.total?` <span class="mut">${j.done} of ${j.total}</span>`:""} <span class="mut">${SBQ(j.message||"")}</span></div><div class="pbar"><i style="width:${pct}%"></i></div>`;
+  pr.innerHTML=`<div class="note"><b>${j.step==="song"?"Analysing the song":"Setting up: "+SBQ(j.step||"")}</b>${j.total?` <span class="mut">${j.done} of ${j.total}</span>`:""} <span class="mut">${SBQ(j.message||"")}</span></div><div class="pbar"><i style="width:${pct}%"></i></div>`;
   setTimeout(()=>sbWatch(prevFinished,true),1500);return}
- if(j&&j.state==="error"){pr.innerHTML=`<div style="margin-top:8px;color:#f39a9a">The song could not be analysed: ${SBQ(j.error||j.message||"")}</div>`;document.querySelectorAll("#chooser button").forEach(b=>b.disabled=false);return}
+ if(j&&j.state==="error"){pr.innerHTML=`<div class="bad">The song could not be analysed: ${SBQ(j.error||j.message||"")}</div>`;document.querySelectorAll("#chooser button").forEach(b=>b.disabled=false);return}
  if(!seen&&j&&j.finished===prevFinished){setTimeout(()=>sbWatch(prevFinished,false),1000);return}   // not started yet
- pr.innerHTML=`<div style="margin-top:8px;color:#7fd18b">Done. Loading the song&hellip;</div>`;setTimeout(sbReload,400)}
+ pr.innerHTML=`<div class="note">Done. Loading the song&hellip;</div>`;setTimeout(sbReload,400)}
 (async()=>{let setup=null;try{setup=await sbJSON("/api/setup")}catch(e){}
  try{D=await sbJSON("/api/song")}catch(e){D=null}
  const songRun=setup&&setup.state==="running"&&setup.step==="song";
- if(D&&D.grid&&D.kind){document.getElementById("songname").textContent=D.song||"";document.querySelector("h1").textContent=`Storyboard: "${D.song||"song"}"`;
-  document.getElementById("bchange").onclick=()=>sbChooser(D);sbMain();if(songRun)sbWatch(setup.finished,true)}
+ if(D&&D.grid&&D.kind){document.getElementById("songname").textContent=D.song||"";
+  const bc=document.getElementById("bchange");bc.hidden=false;bc.onclick=()=>sbChooser(D);sbMain();if(songRun)sbWatch(setup.finished,true)}
  else{D=null;document.getElementById("sbbody").style.display="none";
   if(songRun)sbWatch(setup.finished,true);
   else{await sbChooser(null,setup&&setup.state==="running"?`The Studio is still setting up this reel (${SBQ(setup.step||"")}). You can choose the song now; it is analysed when setup is free.`:"");
    if(setup&&setup.state==="running")(function w(){sbJSON("/api/setup").then(j=>{if(j&&j.state==="running")return setTimeout(w,3000);sbJSON("/api/song").then(s=>{if(s)sbReload()})}).catch(()=>{})})()}}
- try{const p=await sbJSON("/api/project");if(p&&p.name){document.title=p.name+" - storyboard";if(D)document.querySelector("h1").textContent=`${p.name} storyboard: "${D.song||"song"}"`}}catch(e){}})();
+ try{const p=await sbJSON("/api/project");if(p&&p.name){document.title="Music - "+p.name}}catch(e){}})();
 </script>
 <script type="text/plain" id="sbmain">
 // D is the project's audio/song.json (loaded above; this script runs once it is in)
@@ -150,8 +169,9 @@ const SEQ={hook:{label:"Hook",desc:"First shot. It has to stop the scroll on its
  drop:{label:"The drop",desc:"The beat comes back in full. The payoff."},after:{label:"After the drop",desc:"Full groove after the drop. Being there."},
  closer:{label:"Closer",desc:"Last shot. The reel loops back to the hook, so it should feel like an ending."}};
 const AUDIO=D.audio||"audio/full.mp3";
-const COL={hook:"var(--hook)",ride:"var(--ride)",quiet:"var(--quiet)",build:"var(--build)",drop:"var(--drop)",after:"var(--after)",closer:"var(--closer)"};
-const HEX={hook:"#e0457b",ride:"#f0b429",quiet:"#7f8c99",build:"#ff8a3d",drop:"#ffffff",after:"#45b3e0",closer:"#8e7cc3"};
+// canvas UI colours come from the theme tokens (studio.css): the accent marks the section, greys the rest
+const TH=(()=>{const cs=getComputedStyle(document.documentElement),v=(k,d)=>cs.getPropertyValue(k).trim()||d;
+ return{ac:v("--ac","#e8b04a"),tx:v("--tx","#ececec"),tx2:v("--tx-2","#a6a6a6"),mu:v("--mu","#8a8a8a"),l2:v("--line-2","#3a3a3a")}})();
 const ORDER=["hook","ride","quiet","build","drop","after","closer"];
 const G=D.grid, DB=G.downbeats, BT=G.beats, N=Math.min(D.kind.length,DB.length);
 G.duration=G.duration||D.duration;D.drops=(D.drops||[]).filter(b=>b>=0&&b<DB.length);D.presets=(D.presets||[]).filter(p=>DB[p.start]!=null);
@@ -163,7 +183,7 @@ const cv=document.getElementById("cv"), cx=cv.getContext("2d");
 // Web Audio playback: the whole song is decoded once, so any start point is sample-accurate and instant.
 const AC=new (window.AudioContext||window.webkitAudioContext)(); let abuf=null, src=null, t0ctx=0, hover=null;
 let abufErr=null;
-function sbNote(msg){const n=document.createElement("div");n.className="how";n.style.cssText="border-color:#8a6d2f;color:#f3c37a";n.textContent=msg;document.querySelector("h1").after(n)}
+function sbNote(msg){const n=document.createElement("div");n.className="box err";n.textContent=msg;document.querySelector(".ph").after(n)}
 const songMissing=()=>`The song file ${AUDIO} could not be loaded (${(abufErr&&abufErr.message)||abufErr}), so there is no waveform or playback. Check that the file is in the project's audio folder, or choose the song again.`;
 fetch(AUDIO).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.arrayBuffer()}).then(ab=>AC.decodeAudioData(ab)).then(b=>{abuf=b;buf=b.getChannelData(0);drawWaves()}).catch(e=>{console.log(e);abufErr=e;sbNote(songMissing())});
 function pos(){return AC.currentTime-t0ctx-(AC.outputLatency||0)}
@@ -258,20 +278,22 @@ function moveShot(from,to){const sh=REEL.shots,cont=sh.map(x=>{const o={};CONTEN
   x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;if(fitShot(x))slowed.push(i+1)});
  if(slowed.length)toastLite(`Shot ${slowed.join(", ")} slowed down so ${slowed.length>1?"they fit their clips":"it fits its clip"} in the new slot.`);
  sel=to;storeReel();load();render()}
-function toastLite(t){let el=document.getElementById("sbToast");if(!el){el=document.createElement("div");el.id="sbToast";el.style.cssText="position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#000e;border:1px solid #444;border-radius:8px;padding:8px 14px;z-index:99;font-size:13px";document.body.appendChild(el)}
+function toastLite(t){let el=document.getElementById("sbToast");if(!el){el=document.createElement("div");el.id="sbToast";document.body.appendChild(el)}
  el.textContent=t;clearTimeout(el.h);el.h=setTimeout(()=>el.remove(),2500)}
 function cutsOnBeat(){const st=starts().slice(1);return [st.filter(t=>onHit(S.start+t)).length,st.length]}
 function win(c){const L=c.end-c.start,a=Math.min(0.5,Math.max(0,L-D.bar));return[a,a+Math.min(D.bar,L)]}
-const IO=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting){if(!v.src)v.src=v.dataset.src;v.play().catch(()=>{})}else v.pause()}),{rootMargin:"100px"});
-function vid(c,eager){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload=eager?"auto":"none";const[a,b]=win(c);
- if(eager){v.src=c.clip;v.autoplay=true}else{v.dataset.src=c.clip;IO.observe(v)}
- v.addEventListener("loadedmetadata",()=>{v.currentTime=a;v.play().catch(()=>{})});
+// clip previews load their frame when in view and play only while the mouse is over them
+const IO=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting){if(!v.src)v.src=v.dataset.src;if(v.dataset.hover==="1")v.play().catch(()=>{})}else v.pause()}),{rootMargin:"100px"});
+function vid(c,eager){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload=eager?"auto":"metadata";const[a,b]=win(c);
+ if(eager){v.src=c.clip}else{v.dataset.src=c.clip;IO.observe(v)}
+ if(window.STUDIO&&STUDIO.hoverPlay)STUDIO.hoverPlay(v);
+ v.addEventListener("loadedmetadata",()=>{v.currentTime=a;if(v.dataset.hover==="1")v.play().catch(()=>{})});
  v.addEventListener("timeupdate",()=>{if(v.currentTime>=b||v.currentTime<a-0.05)v.currentTime=a});return v}
 // ---------- waveform drawing
 const ov=document.getElementById("ov"),dt=document.getElementById("dt");
 function sizeC(c){const r=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1;c.width=Math.round(r.width*dpr);c.height=Math.round(r.height*dpr);return dpr}
-function kcol(k){return k=="drop"?"#fff":k=="build"?"#ff8a3d":k=="quiet"?"#7f8c99":"#5a5a5a"}
-function wavePath(g,t0,t1,W,y0,h,col){if(!buf){g.fillStyle="#555";g.font="14px system-ui";g.fillText("loading waveform...",10,y0+h/2);return}
+function kcol(k){return k=="drop"?TH.tx:k=="build"?TH.tx2:k=="quiet"?TH.l2:TH.mu}
+function wavePath(g,t0,t1,W,y0,h,col){if(!buf){g.fillStyle=TH.mu;g.font="14px system-ui";g.fillText("loading waveform...",10,y0+h/2);return}
  const sr=buf.length/G.duration;g.fillStyle=col;for(let x=0;x<W;x++){const a=Math.floor((t0+(t1-t0)*x/W)*sr),b=Math.max(a+1,Math.floor((t0+(t1-t0)*(x+1)/W)*sr));let mn=0,mx=0;
   for(let i=Math.max(0,a);i<Math.min(buf.length,b);i+=Math.max(1,((b-a)/400)|0)){const v=buf[i];if(v<mn)mn=v;if(v>mx)mx=v}
   g.fillRect(x,y0+h/2-mx*h/2,1,Math.max(1,(mx-mn)*h/2))}}
@@ -279,27 +301,27 @@ function selEnd(){return S.start+S.len}
 let frozen=null;
 function view(){if(frozen)return frozen;if(playing&&mode=="song"&&zoom!="fit"){const w=zoom=="40"?40:+zoom;return[cursor-w/2,cursor+w/2]}if(zoom=="fit"){const pad=Math.max(2,S.len*0.12);return[S.start-pad,selEnd()+pad]}const w=+zoom;return zoom=="40"?[S.start-6,S.start+34]:[S.start-w/2,S.start+w/2]}
 function drawOv(){const dpr=sizeC(ov),g=ov.getContext("2d"),W=ov.width,H=ov.height,T=G.duration,X=t=>t/T*W;g.clearRect(0,0,W,H);
- g.fillStyle="#e0457b33";g.fillRect(X(S.start),0,X(selEnd())-X(S.start),H);
- wavePath(g,0,T,W,4*dpr,H-26*dpr,"#8a8a8a");
+ g.fillStyle=TH.ac+"26";g.fillRect(X(S.start),0,X(selEnd())-X(S.start),H);
+ wavePath(g,0,T,W,4*dpr,H-26*dpr,TH.mu);
  for(let i=0;i<N;i++){g.fillStyle=kcol(D.kind[i]);g.fillRect(X(DB[i]),H-20*dpr,Math.max(1,X(D.bar)-1),7*dpr)}
- g.strokeStyle="#e0457b";g.lineWidth=2*dpr;g.strokeRect(X(S.start),1,X(selEnd())-X(S.start),H-2);
- g.fillStyle="#999";g.font=`${11*dpr}px system-ui`;const mstep=T>600?2:1;for(let m=0;m*60<T-5;m+=mstep)g.fillText(`${m}:00`,X(m*60)+2,H-2*dpr);
- g.fillStyle="#fff";D.drops.forEach(i=>g.fillText("drop "+fmt1(DB[i]),X(DB[i])-20*dpr,12*dpr));
- g.fillStyle="#45b3e0";g.fillRect(X(cursor)-1,0,2*dpr,H)}
+ g.strokeStyle=TH.ac;g.lineWidth=2*dpr;g.strokeRect(X(S.start),1,X(selEnd())-X(S.start),H-2);
+ g.fillStyle=TH.mu;g.font=`${11*dpr}px system-ui`;const mstep=T>600?2:1;for(let m=0;m*60<T-5;m+=mstep)g.fillText(`${m}:00`,X(m*60)+2,H-2*dpr);
+ g.fillStyle=TH.tx;D.drops.forEach(i=>g.fillText("drop "+fmt1(DB[i]),X(DB[i])-20*dpr,12*dpr));
+ g.fillStyle=TH.tx;g.fillRect(X(cursor)-1,0,2*dpr,H)}
 function drawDt(){const dpr=sizeC(dt),g=dt.getContext("2d"),W=dt.width,H=dt.height,[t0,t1]=view(),X=t=>(t-t0)/(t1-t0)*W;g.clearRect(0,0,W,H);
- g.fillStyle="#e0457b26";g.fillRect(X(S.start),0,X(selEnd())-X(S.start),H);
+ g.fillStyle=TH.ac+"14";g.fillRect(X(S.start),0,X(selEnd())-X(S.start),H);
  for(let i=0;i<N;i++){if(DB[i]+D.bar<t0||DB[i]>t1)continue;g.fillStyle=kcol(D.kind[i]);g.globalAlpha=.9;g.fillRect(X(DB[i]),H-14*dpr,X(DB[i]+D.bar)-X(DB[i])-1,8*dpr);g.globalAlpha=1}
  BT.forEach(b=>{if(b<t0||b>t1)return;g.fillStyle="#ffffff22";g.fillRect(X(b),16*dpr,1*dpr,H-34*dpr)});
- g.font=`${11*dpr}px system-ui`;const bw=X(DB[1])-X(DB[0]),every=bw>95*dpr?1:bw>48*dpr?2:4;DB.forEach((b,i)=>{if(b<t0||b>t1)return;g.fillStyle="#ffffff66";g.fillRect(X(b),12*dpr,2*dpr,H-30*dpr);if(i%every==0){g.fillStyle="#bbb";g.fillText(bw>95*dpr?`bar ${i+1} · ${fmt1(b)}`:`${i+1}`,X(b)+4*dpr,11*dpr)}});
- wavePath(g,t0,t1,W,18*dpr,H-40*dpr,"#c8c8c8");
+ g.font=`${11*dpr}px system-ui`;const bw=X(DB[1])-X(DB[0]),every=bw>95*dpr?1:bw>48*dpr?2:4;DB.forEach((b,i)=>{if(b<t0||b>t1)return;g.fillStyle="#ffffff66";g.fillRect(X(b),12*dpr,2*dpr,H-30*dpr);if(i%every==0){g.fillStyle=TH.tx2;g.fillText(bw>95*dpr?`bar ${i+1} · ${fmt1(b)}`:`${i+1}`,X(b)+4*dpr,11*dpr)}});
+ wavePath(g,t0,t1,W,18*dpr,H-40*dpr,TH.tx2);
  // slot cut lines inside selection
- starts().slice(1).forEach(c=>{const x=X(S.start+c);g.fillStyle="#e0457b88";g.fillRect(x,18*dpr,1*dpr,H-40*dpr)});
- [[S.start,"start "+fmt(S.start)],[selEnd(),"end "+fmt(selEnd())]].forEach(([t,l],j)=>{const x=X(t);g.fillStyle="#e0457b";g.fillRect(x-2*dpr,0,4*dpr,H-16*dpr);g.fillRect(j?x-10*dpr:x-2*dpr,H/2-14*dpr,12*dpr,28*dpr);
-  g.font=`bold ${12*dpr}px system-ui`;const tw=g.measureText(l).width,lx=j?x-tw-14*dpr:x+8*dpr;g.fillStyle="#000c";g.fillRect(lx-4*dpr,H/2-32*dpr,tw+8*dpr,18*dpr);g.fillStyle="#ff7aa8";g.fillText(l,lx,H/2-18*dpr)});
- D.drops.forEach(i=>{const x=X(DB[i]);if(x<0||x>W)return;g.fillStyle="#fff";g.font=`bold ${12*dpr}px system-ui`;g.fillText("↓ drop",x+4*dpr,30*dpr)});
- g.fillStyle="#45b3e0";g.fillRect(X(cursor)-1*dpr,0,2*dpr,H);
+ starts().slice(1).forEach(c=>{const x=X(S.start+c);g.fillStyle=TH.ac+"66";g.fillRect(x,18*dpr,1*dpr,H-40*dpr)});
+ [[S.start,"start "+fmt(S.start)],[selEnd(),"end "+fmt(selEnd())]].forEach(([t,l],j)=>{const x=X(t);g.fillStyle=TH.ac;g.fillRect(x-2*dpr,0,4*dpr,H-16*dpr);g.fillRect(j?x-10*dpr:x-2*dpr,H/2-14*dpr,12*dpr,28*dpr);
+  g.font=`bold ${12*dpr}px system-ui`;const tw=g.measureText(l).width,lx=j?x-tw-14*dpr:x+8*dpr;g.fillStyle="#000c";g.fillRect(lx-4*dpr,H/2-32*dpr,tw+8*dpr,18*dpr);g.fillStyle=TH.ac;g.fillText(l,lx,H/2-18*dpr)});
+ D.drops.forEach(i=>{const x=X(DB[i]);if(x<0||x>W)return;g.fillStyle=TH.tx;g.font=`bold ${12*dpr}px system-ui`;g.fillText("↓ drop",x+4*dpr,30*dpr)});
+ g.fillStyle=TH.tx;g.fillRect(X(cursor)-1*dpr,0,2*dpr,H);
  if(hover!==null&&!drag){const x=X(hover);g.fillStyle="#ffffff88";g.fillRect(x,0,1*dpr,H);const l=fmt(hover);g.font=`bold ${12*dpr}px ui-monospace,Consolas,monospace`;const tw=g.measureText(l).width;
-  const lx=Math.min(W-tw-8*dpr,x+6*dpr);g.fillStyle="#000d";g.fillRect(lx-3*dpr,H-38*dpr,tw+6*dpr,17*dpr);g.fillStyle="#fff";g.fillText(l,lx,H-25*dpr)}}
+  const lx=Math.min(W-tw-8*dpr,x+6*dpr);g.fillStyle="#000d";g.fillRect(lx-3*dpr,H-38*dpr,tw+6*dpr,17*dpr);g.fillStyle=TH.tx;g.fillText(l,lx,H-25*dpr)}}
 function drawWaves(){drawOv();drawDt()}
 window.addEventListener("resize",drawWaves);
 // ---------- interaction
@@ -341,7 +363,7 @@ document.getElementById("bpre").onclick=()=>playFrom(S.start-2,"listen",selEnd()
 document.getElementById("bsong").onclick=()=>playFrom(cursor,"song");
 document.getElementById("bmark").onclick=()=>markStart();
 document.getElementById("bstop").onclick=()=>stopAll();
-document.getElementById("bloop").onclick=e=>{loop=!loop;e.target.textContent="⟳ Loop: "+(loop?"on":"off");e.target.classList.toggle("on",loop)};
+document.getElementById("bloop").onclick=e=>{loop=!loop;e.target.textContent="Loop: "+(loop?"on":"off");e.target.classList.toggle("on",loop)};
 function markStart(){const t=playing?pos():cursor;setStart(t)}
 document.addEventListener("keydown",e=>{const tg=e.target;if(tg&&tg.closest&&(/^(INPUT|SELECT|TEXTAREA)$/.test(tg.tagName)||tg.isContentEditable||tg.closest("#studioPop,#studioConflict")))return;const k=e.key;
  if(k==" "){e.preventDefault();playing?stopAll():playFrom(S.start,"listen",selEnd())}
@@ -357,16 +379,16 @@ function render(){
  uiTimes();drawWaves();
  const T=slots.map(x=>x.t),cnt=k=>T.filter(x=>x==k).length,ST=starts();
  const t0=S.start,t1=selEnd(),dropT=D.drops.map(i=>DB[i]).find(t=>t>=t0-0.05&&t<t1),[ob,oc]=cutsOnBeat();
- document.getElementById("secinfo").innerHTML=`Song <b>${fmt(t0)} to ${fmt(t1)}</b> (${S.len.toFixed(2)} s, ${REEL.shots.length} shots). `+(dropT!==undefined?`<b>Drop at ${(dropT-t0).toFixed(2)} s</b> into the reel. `:`<span style="color:#f3c37a">No drop in this part.</span> `)+
-  (oc?(ob>=oc*0.8?`<span style="color:#7fd18b">${ob} of ${oc} cuts land on a hit in the music.</span>`:`<span style="color:#f3c37a">Only ${ob} of ${oc} cuts land on a hit in the music. If you just moved the start, the music slid under the cuts.</span>`):"");
+ document.getElementById("secinfo").innerHTML=`Song <b>${fmt(t0)} to ${fmt(t1)}</b> (${S.len.toFixed(2)} s, ${REEL.shots.length} shots). `+(dropT!==undefined?`<b>Drop at ${(dropT-t0).toFixed(2)} s</b> into the reel. `:`<span class="wn">${STUDIO.icon("alert")}No drop in this part.</span> `)+
+  (oc?(ob>=oc*0.8?`<span>${ob} of ${oc} cuts land on a hit in the music.</span>`:`<span class="wn">${STUDIO.icon("alert")}Only ${ob} of ${oc} cuts land on a hit in the music. If you just moved the start, the music slid under the cuts.</span>`):"");
  const used=[...new Set(T)].sort((a,b)=>ORDER.indexOf(a)-ORDER.indexOf(b));
- document.getElementById("legend").innerHTML=used.map(k=>`<span><i style="background:${COL[k]}"></i>${SEQ[k].label} (${cnt(k)})</span>`).join("")+`<span class="mut">This is your reel from the shot console: edits here and there are the same reel.</span>`;
+ document.getElementById("legend").innerHTML=used.map(k=>`<span>${SEQ[k].label}<b>${cnt(k)}</b></span>`).join("");
  document.getElementById("legend").title=used.map(k=>SEQ[k].label+": "+SEQ[k].desc).join("\n");
  const strip=document.getElementById("strip");strip.innerHTML="";stripVids=[];strip.ondragover=e=>{if(dnd&&dnd.kind=="shot")e.preventDefault()};strip.ondrop=e=>{if(dnd&&dnd.kind=="shot"){e.preventDefault();dnd.dropped=true}};
- REEL.shots.forEach((x,i)=>{const d=document.createElement("div");d.className="s"+(sel===i?" sel":"");d.style.borderColor=COL[T[i]];d.draggable=true;d.dataset.i=i;
+ REEL.shots.forEach((x,i)=>{const d=document.createElement("div");d.className="s"+(sel===i?" sel":"");d.dataset.t=T[i];d.draggable=true;d.dataset.i=i;
   const img=document.createElement("img");img.className="th";d.appendChild(img);thumb(img,x);stripVids.push(x);
   d.insertAdjacentHTML("beforeend",`<span class="n">${i+1}</span>`+(x.trans&&x.trans!="cut"&&i>0?`<span class="tg">${x.trans}</span>`:"")+
-   `<div class="t"><span>${fmt1(S.start+ST[i]).slice(2)}</span><span>${x.dur.toFixed(2)}s</span></div>`);
+   `<div class="t"><span>${fmt1(S.start+ST[i]).slice(2)}</span><span>${x.dur.toFixed(2)}s</span></div><div class="k">${SEQ[T[i]].label}</div>`);
   if(T[i]=="drop")d.insertAdjacentHTML("beforeend",`<div class="drop"><span>drop</span></div>`);
   d.title=`Shot ${i+1}: ${x.file}, ${x.dur.toFixed(2)} s at ${(ST[i]).toFixed(2)} s into the reel (${SEQ[T[i]].label}). Drag to move it.`;
   d.onclick=()=>{sel=sel===i?null:i;render()};
@@ -382,7 +404,7 @@ function render(){
   d.addEventListener("drop",e=>{e.preventDefault();if(dnd&&dnd.kind=="shot")dnd.dropped=true;if(dnd&&dnd.kind=="clip"){const it=CAT.find(c=>c.id==dnd.id);if(it){useClip(i,it);sel=i;load();render()}}});
   strip.appendChild(d)});
  if(!REEL.shots.length){const e=document.createElement("div");e.className="stage-empty";
-  e.innerHTML=PICKED.length?`The reel has no shots yet. <button class="btn pri" id="bfill">Fill ${S.len.toFixed(1)} s from your picks</button> <span class="mut">one shot per bar, from your Love and Maybe clips; then rearrange them here.</span>`:`The reel has no shots yet. Mark clips <b>Love</b> or <b>Maybe</b> in <a href="picks.html" style="color:#45b3e0">1. Clips</a>, then fill the reel from them here.`;
+  e.innerHTML=PICKED.length?`The reel has no shots yet. <button class="btn primary" id="bfill">Fill ${S.len.toFixed(1)} s from your picks</button> <span class="mut">one shot per bar, from your Love and Maybe clips; then rearrange them here.</span>`:`The reel has no shots yet. Mark clips <b>Love</b> or <b>Maybe</b> in <a href="picks.html">Clips</a>, then fill the reel from them here.`;
   strip.appendChild(e);const fb=e.querySelector("#bfill");if(fb)fb.onclick=()=>{stopAll();REEL.music.start=+S.start.toFixed(3);fitReel(S.len);syncLen();storeReel();save();load();render()}}
  // ---- the tray: every picked clip, the ones not in the reel first
  const pool=document.getElementById("pool");pool.innerHTML="";
@@ -395,24 +417,24 @@ function render(){
  items.filter(it=>trayFilter=="all"||(trayFilter=="out"?!inReel(it):it.cat==trayFilter))
   .sort((a,b)=>(inReel(a)-inReel(b))||(loved(b)-loved(a))||(a.id-b.id)).forEach(it=>{
   const p=document.createElement("div");p.className="pc";p.draggable=true;const u=inReel(it);
-  p.appendChild(vid(it));p.insertAdjacentHTML("beforeend",`<span class="id">${loved(it)?"\u2665 ":""}#${it.id}</span>${u?'<span class="used">in reel</span>':""}<div class="cap"><b>${it.file}</b><br>${String(it.subject||"").slice(0,70)}${it.vertical?"":'<br><span class="mut">cropped from landscape</span>'}</div>`);
+  p.appendChild(vid(it));p.insertAdjacentHTML("beforeend",`<span class="id">${loved(it)?STUDIO.icon("heart"):""}#${it.id}</span>${u?'<span class="used">in reel</span>':""}<div class="cap"><b>${it.file}</b><br>${String(it.subject||"").slice(0,70)}${it.vertical?"":'<br><span class="mut">cropped from landscape</span>'}</div>`);
   p.addEventListener("dragstart",e=>{dnd={kind:"clip",id:it.id};e.dataTransfer.effectAllowed="copy";e.dataTransfer.setData("text/plain","clip:"+it.id);p.classList.add("dragging")});
   p.addEventListener("dragend",()=>{p.classList.remove("dragging");document.querySelectorAll(".strip .s").forEach(t=>t.classList.remove("drop-on"));dnd=null});
   p.onclick=()=>{if(sel===null){toastLite("Click a shot on the stage first, or drag this clip onto one.");return}useClip(sel,it);load();render()};
   pool.appendChild(p)});
  document.getElementById("sum").textContent=` ${REEL.shots.length} shots, ${total().toFixed(2)} s`;drawIdle()}
-function drawIdle(){cx.fillStyle="#000";cx.fillRect(0,0,360,640);cx.fillStyle="#888";cx.font="22px system-ui";cx.textAlign="center";cx.fillText("Press Play",180,320)}
+function drawIdle(){cx.fillStyle="#000";cx.fillRect(0,0,360,640);cx.fillStyle=TH.mu;cx.font="22px system-ui";cx.textAlign="center";cx.fillText("Press Play",180,320)}
 function tick(){if(!playing)return;const p=pos();cursor=Math.max(0,p);const t=p-S.start;
  if(stopAt!==null&&p>=stopAt){if(loop){const m=mode;playFrom(S.start,m,selEnd());return}else{stopAll();return}}
  document.getElementById("tm").textContent=Math.max(0,t).toFixed(1)+" s";uiTimes();drawOv();drawDt();
  if(mode=="shots"&&REEL.shots.length){if(!SBP){SBP=new PFX.Player({canvas:cv,getReel:()=>REEL,clipOf});SBP.auto=window.__LOOKAUTO||null}   // final look, from preview_fx.js
   const i=SBP.frame(Math.max(0,t),true);
   if(i!=curSlot){curSlot=i;document.querySelectorAll(".strip .s").forEach((s,k)=>s.classList.toggle("now",k==i))}
-  const ST=starts();cx.fillStyle=HEX[slots[i]?slots[i].t:"ride"];cx.fillRect(0,630,360*Math.min(1,Math.max(0,(t-ST[i])/REEL.shots[i].dur)),10)}
+  const ST=starts();cx.fillStyle=TH.tx2;cx.fillRect(0,630,360*Math.min(1,Math.max(0,(t-ST[i])/REEL.shots[i].dur)),10)}
  requestAnimationFrame(tick)}
-function start(m){if(!abuf){alert(abufErr?songMissing():"The song is still loading, try again in a second.");return}playFrom(S.start,"shots",selEnd());document.getElementById("play").innerHTML="&#9632; Stop"}
+function start(m){if(!abuf){alert(abufErr?songMissing():"The song is still loading, try again in a second.");return}playFrom(S.start,"shots",selEnd());document.getElementById("play").textContent="Stop"}
 var SBP=null;
-function stopAll(){playing=false;if(SBP)SBP.pause();Object.values(pv).forEach(v=>v.pause());if(src){try{src.stop()}catch(e){}src.disconnect();src=null}curSlot=-1;stopAt=null;document.getElementById("play").innerHTML="&#9654; Play with shots";
+function stopAll(){playing=false;if(SBP)SBP.pause();Object.values(pv).forEach(v=>v.pause());if(src){try{src.stop()}catch(e){}src.disconnect();src=null}curSlot=-1;stopAt=null;document.getElementById("play").innerHTML=STUDIO.icon("play")+"Play with shots";
  document.querySelectorAll(".strip .s").forEach(s=>s.classList.remove("now"));drawIdle()}
 document.getElementById("play").onclick=()=>{playing&&mode=="shots"?stopAll():start("shots")};
 function resetSec(){}

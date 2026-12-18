@@ -1,28 +1,42 @@
-<!DOCTYPE html><html><head><script src="studio.js"></script><meta charset="utf-8"><title>Transitions</title><style>
-*{box-sizing:border-box}body{margin:0;background:#111;color:#eee;font:14px/1.4 system-ui,Segoe UI,sans-serif;padding:16px 16px 110px}
-h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:26px 0 4px}.mut{color:#999}.how{background:#1a1a1a;border:1px solid #333;border-radius:8px;padding:10px 14px;margin:10px 0}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:10px}
-.card{background:#1c1c1c;border-radius:8px;overflow:hidden;border:3px solid transparent;cursor:pointer;position:relative}
-.card.on{border-color:#e0457b}.card video{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000}
-.card .t{padding:6px 8px 2px;font-weight:700}.card .d{padding:0 8px 8px;font-size:12px;color:#bbb}
-.card .chk{position:absolute;top:6px;right:6px;background:#000c;border-radius:12px;padding:1px 8px;font-size:13px}
-.card.on .chk{background:#e0457b}.tag{display:inline-block;font-size:10px;padding:1px 6px;border-radius:8px;background:#173a4a;color:#8fd6f3;margin-left:4px;font-weight:600}
-.use{margin:0 8px 8px;width:calc(100% - 16px);background:#000;color:#eee;border:1px solid #444;border-radius:6px;padding:4px;font-size:12px;display:none}.card.on .use{display:block}
-.snd{display:block;margin:0 8px 8px;width:calc(100% - 16px);background:#45b3e0;color:#000;border:0;border-radius:6px;padding:6px;font-weight:700;cursor:pointer}
-.bar{position:fixed;left:0;right:0;bottom:0;background:#000e;border-top:1px solid #333;padding:10px 16px}
-.bar button{background:#e0457b;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer}.card .nodemo{width:100%;aspect-ratio:9/16;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;background:#161616;color:#777;font-size:12px}
+<!DOCTYPE html><html data-theme="graphite"><head><script src="studio.js"></script><meta charset="utf-8"><title>Transitions</title>
+<link rel="stylesheet" href="studio.css">
+<style>
+.sec{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:28px 0 4px}html .sec h2{margin:0}
+.sec .mut{font-size:12px}
+.tag{display:inline-flex;align-items:center;height:20px;font-size:11px;padding:0 8px;border-radius:10px;border:1px solid var(--line-2);color:var(--tx-2)}
+.lead{color:var(--mu);font-size:12px;margin:0 0 4px;max-width:760px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:22px 14px;margin-top:12px}
+.card{min-width:0;cursor:pointer;position:relative}
+.card video,.card .nodemo{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000;border-radius:8px;box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
+.card:hover video,.card:hover .nodemo{box-shadow:0 0 0 2px var(--line-2)}
+.card.on video,.card.on .nodemo{box-shadow:0 0 0 2px var(--ac)}
+.card .nodemo{display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;background:var(--panel);color:var(--mu);font-size:12px}
+.card .chk{position:absolute;top:8px;right:8px;height:24px;display:inline-flex;align-items:center;gap:4px;padding:0 9px;border-radius:12px;background:rgba(0,0,0,.62);color:#fff;font-size:12px}
+.card .chk .ico{width:12px;height:12px;flex-basis:12px}
+.card.on .chk{background:var(--ac);color:var(--on-ac);font-weight:500}
+.card .t{margin-top:8px;font-weight:600;font-size:13px}.card .d{font-size:12px;color:var(--tx-2);line-height:1.45}
+.use{display:none;width:100%;margin-top:8px;height:28px;background:var(--panel-2);color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);padding:0 6px;font:12px var(--font);accent-color:var(--ac)}.card.on .use{display:block}
+.snd{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;margin-top:8px;height:28px;background:transparent;color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);font:500 12px var(--font);cursor:pointer}
+.snd:hover{background:var(--panel-2)}.snd .ico{width:14px;height:14px;flex-basis:14px}
+#reelbox{margin:0 0 8px;color:var(--tx-2)}#reelbox b{color:var(--tx);font-weight:600}
+#reelbox .w{display:flex;align-items:flex-start;gap:6px;color:var(--tx);margin-top:6px}#reelbox .w .ico{width:14px;height:14px;flex-basis:14px;margin-top:3px;color:var(--mu)}
+#motion{margin-bottom:72px}
+.bar{position:fixed;left:var(--rail-w);right:0;bottom:0;z-index:50;background:var(--rail);border-top:1px solid var(--line);padding:10px 32px;display:flex;align-items:center;gap:12px}
+#sum{color:var(--tx-2);font-size:13px}
 </style></head><body>
-<h1>Transitions and pacing for your reel</h1>
-<div class="mut">Every demo uses clips from this trip. Each one loops. Click a card to choose it.</div>
-<div class="how"><b>1. Pacing:</b> how often the shots switch. Press <b>&#128266; Play with music</b> to hear each one with a section of your song. Choose one.
-<b>2. Transitions:</b> how one shot turns into the next. Pick as many as you like, and for each choose where it goes: every cut, only the strongest hits, or only once or twice.
-<b>3. Motion:</b> optional extras on top. Then press <b>Apply to reel</b> to place them in your reel, and <b>&#128190; Save to master</b> (or Ctrl+S) to keep your choices.</div>
-<div class="how" id="reelbox"></div>
-<h2>1. Pacing <span class="mut" style="font-size:13px;font-weight:400">&middot; for reference: your reel's cuts are set in Music &amp; storyboard and the Shot console</span></h2><div class="grid" id="pace"></div>
-<h2>2a. Cut effects <span class="tag">cut stays exactly on the beat</span></h2><div class="mut">Applied to the first frames of the new shot, so the switch itself lands on the beat. Best for fast pacing.</div><div class="grid" id="head"></div>
-<h2>2b. Blends <span class="tag" style="background:#4a3417;color:#f3c37a"><span class="xflen">0.30 s</span> overlap</span></h2><div class="mut">The two shots overlap for <span class="xflen">0.30 s</span> (your reel style's blend length), centred on the beat, so each shot needs spare footage in its clip beyond the part you chose: before the new shot's in-point and after the old shot's end. Where there is none the render plays a hard cut, so Apply leaves a hard cut there and tells you. Works best at 2 beats or slower: at every beat, over half of each shot is spent blending.</div><div class="grid" id="xf"></div>
-<h2>3. Motion <span class="mut" style="font-size:13px;font-weight:400">&middot; optional extras</span></h2><div class="grid" id="motion"></div>
-<div class="bar"><button onclick="applyToReel()" style="background:#3fa66b">Apply to reel</button> <span class="mut" id="sum"></span></div>
+<div class="ph">
+ <div><h1>Transitions</h1><div class="sub">Pacing, cut effects, blends and motion, looped on clips from this trip. Click a card to choose it.</div></div>
+</div>
+<div class="help" hidden><b>Pacing</b> is how often the shots switch; press <b>Play with music</b> to hear one with a section of your song. Pick one. It is for reference: the reel's cuts are set in Music and in Shots.<br>
+<b>Transitions</b> are how one shot turns into the next. Pick as many as you like, and for each choose where it goes: every cut, only the strongest hits (by the music's hit strength at each cut), or once or twice.<br>
+<b>Cut effects</b> play on the first frames of the new shot, so the switch stays on the beat; best for fast pacing. <b>Blends</b> overlap the two shots for <span class="xflen">0.30 s</span> (your reel style's blend length), centred on the beat, so both clips need spare footage beyond the part you chose: before the new shot's in-point and after the old shot's end. Where there is none the render plays a hard cut, so Apply leaves a hard cut there and tells you. Blends work best at 2 beats or slower.<br>
+<b>Motion</b> adds optional extras on top. Press <b>Apply to reel</b> to place your choices (this saves the reel), then <b>Save</b> (Ctrl+S) to keep them. You can still change any single shot in Shots.</div>
+<div class="box" id="reelbox"></div>
+<div class="sec"><h2>Pacing</h2><span class="mut">Reference only: cuts are set in Music and Shots</span></div><div class="grid" id="pace"></div>
+<div class="sec"><h2>Cut effects</h2><span class="tag">Cut stays on the beat</span></div><div class="grid" id="head"></div>
+<div class="sec"><h2>Blends</h2><span class="tag"><span class="xflen">0.30 s</span>&nbsp;overlap</span></div><div class="lead">Needs spare footage in both clips; without it the cut stays hard. Best at 2 beats or slower.</div><div class="grid" id="xf"></div>
+<div class="sec"><h2>Motion</h2><span class="mut">Optional</span></div><div class="grid" id="motion"></div>
+<div class="bar"><button class="btn primary" onclick="applyToReel()">Apply to reel</button><span id="sum"></span></div>
 <script>
 const D={"pace": [["every_beat", "Every beat", "A new shot on every beat. Fast and punchy; a lot of footage in a short time."], ["every_2_beats", "Every 2 beats", "A new shot on every second beat. Lively but readable."], ["every_bar", "Every bar", "Calm. Each shot gets time to breathe."], ["mixed", "Mixed: build up", "Starts at 2 beats per shot, then speeds up to every beat. Builds energy."]], "head": [["cut", "Hard cut", "The plain switch. Cleanest, and every cut lands exactly on the beat."], ["flash", "White flash", "A 0.07 s white flash on the cut. Great on the strongest hits."], ["glitch", "Glitch", "RGB split and digital noise for 3 frames. Edgy, energetic."], ["whip", "Whip blur", "Motion blur on the first frames, like a whip pan. Smooth and fast."], ["shutter", "Shutter blink", "2 black frames, like a camera shutter. Subtle rhythm."], ["dip", "Dip from black", "The new shot fades up from black over 0.13 s. Softer."]], "xf": [["slideup", "Slide up", "The new shot pushes the old one up. Feels like a swipe."], ["slideleft", "Slide left", "Sideways push, like scrolling through a story."], ["smoothleft", "Smooth wipe", "A soft-edged wipe from the right."], ["circleopen", "Circle open", "The new shot opens from the centre in a circle."], ["pixelize", "Pixelate", "Pixels out of one shot and into the next. Playful, digital."], ["hblur", "Blur swap", "Horizontal smear between the shots. Dreamy."], ["radial", "Clock wipe", "A radial sweep like a clock hand."], ["squeezev", "Squeeze", "The old shot squeezes in from both sides to a thin strip in the middle."], ["vertopen", "Barn doors", "The new shot opens from a vertical centre line."], ["diagtl", "Diagonal wipe", "A corner-to-corner wipe."], ["fadewhite", "Fade through white", "A bright blink through white. Dreamy, airy."]], "motion": [["punch", "Punch-in on beats", "A quick zoom pulse on each beat, settling in 0.3 s. Makes even calm shots feel like they hit the music."], ["ramp", "Speed ramp", "Fast, slow through the key moment, then fast again. Shot length and cut points stay fixed."]]};const st=JSON.parse(localStorage.getItem("fx_choice")||'{"pace":null,"fx":{},"motion":{}}');
 const save=()=>{localStorage.setItem("fx_choice",JSON.stringify(st));sum()};
@@ -32,26 +46,27 @@ let SONG=null,FX=null;const FXP=fetch("/api/files?dir=fx",{cache:"no-store"}).th
 const SONGP=fetch("/api/song",{cache:"no-store"}).then(r=>{if(!r.ok)throw r.status;return r.json()}).then(j=>{SONG=j||false}).catch(()=>{SONG=false}).then(()=>FXP).then(()=>render());
 const BEATS={every_beat:1,every_2_beats:2,every_bar:4};
 const paceTitle=(k,t)=>{const b=SONG&&SONG.grid&&SONG.grid.bpm,n=BEATS[k];if(!b||!n)return t;const bar=SONG.bar&&n==4?SONG.bar:n*60/b;return `${t} (${bar.toFixed(2)} s)`};
+const ico=n=>window.STUDIO&&STUDIO.icon?STUDIO.icon(n):"",SND_PLAY=ico("music")+"Play with music",SND_MUTE=ico("x")+"Mute";
 const USE=[["all","on every cut"],["accents","on the strongest hits only"],["rare","once or twice, as a surprise"]];
 function card(box,file,title,desc,on,click,extra){const c=document.createElement("div");c.className="card"+(on?" on":"");
- c.innerHTML=`<video src="fx/${file}" muted loop autoplay playsinline></video><span class="chk">${on?"&#10003; chosen":"choose"}</span><div class="t">${title}</div><div class="d">${desc}</div>`;
+ c.innerHTML=`<video src="fx/${file}" muted loop playsinline preload="metadata"></video><span class="chk">${on?ico("check")+"Chosen":"Choose"}</span><div class="t">${title}</div><div class="d">${desc}</div>`;
  c.onclick=e=>{if(e.target.tagName=="SELECT"||e.target.tagName=="BUTTON")return;click()};if(extra)extra(c);document.getElementById(box).appendChild(c);
  // no demo file (setup has not made it yet): the card stays, without the video
  const v=c.querySelector("video"),none=()=>{const d=document.createElement("div");d.className="nodemo";
   d.textContent=/^pace_/.test(file)&&SONG===false?"demo made once a song is chosen":"demo not made yet";v.replaceWith(d);const b=c.querySelector(".snd");if(b)b.remove()};
- if(FX&&!FX.has(file)){v.removeAttribute("src");none()}else v.addEventListener("error",none);return c}
+ if(FX&&!FX.has(file)){v.removeAttribute("src");none()}else{v.addEventListener("error",none);if(window.STUDIO&&STUDIO.hoverPlay)STUDIO.hoverPlay(v,c)}return c}
 function render(){["pace","head","xf","motion"].forEach(b=>document.getElementById(b).innerHTML="");
  D.pace.forEach(([k,t,d])=>card("pace",`pace_${k}.mp4`,paceTitle(k,t),d,st.pace==k,()=>{st.pace=st.pace==k?null:k;save();render()},c=>{const v=c.querySelector("video");
-  const b=document.createElement("button");b.className="snd";b.innerHTML="&#128266; Play with music";b.onclick=e=>{e.stopPropagation();document.querySelectorAll("video").forEach(x=>{if(x!==v)x.muted=true});
-  document.querySelectorAll(".snd").forEach(x=>{if(x!==b)x.innerHTML="&#128266; Play with music"});   // the other cards were just muted
-  if(v.muted){v.muted=false;v.currentTime=0;v.play();b.innerHTML="&#128264; Mute"}else{v.muted=true;b.innerHTML="&#128266; Play with music"}};c.appendChild(b)}));
+  const b=document.createElement("button");b.className="snd";b.innerHTML=SND_PLAY;b.onclick=e=>{e.stopPropagation();document.querySelectorAll("video").forEach(x=>{if(x!==v){x.muted=true;const cc=x.closest(".card");if(!cc||cc.dataset.hover!=="1")x.pause()}});
+  document.querySelectorAll(".snd").forEach(x=>{if(x!==b)x.innerHTML=SND_PLAY});   // the other cards were just muted
+  if(v.muted){v.muted=false;v.currentTime=0;v.play();b.innerHTML=SND_MUTE}else{v.muted=true;b.innerHTML=SND_PLAY;if(c.dataset.hover!=="1")v.pause()}};c.appendChild(b)}));
  const fxCard=(box,pre)=>([k,t,d])=>card(box,`${pre}_${k}.mp4`,t,d,!!st.fx[k],()=>{st.fx[k]?delete st.fx[k]:st.fx[k]="accents";save();render()},c=>{
   const s=document.createElement("select");s.className="use";s.innerHTML=USE.map(([v,l])=>`<option value="${v}" ${st.fx[k]==v?"selected":""}>Use it ${l}</option>`).join("");
   s.onchange=()=>{st.fx[k]=s.value;save()};c.appendChild(s)});
  D.head.forEach(fxCard("head","head"));D.xf.forEach(fxCard("xf","xf"));
  D.motion.forEach(([k,t,d])=>card("motion",`mo_${k}.mp4`,t,d,!!st.motion[k],()=>{st.motion[k]?delete st.motion[k]:st.motion[k]=1;save();render()}));sum()}
 const name=k=>{for(const g of [D.pace,D.head,D.xf,D.motion])for(const x of g)if(x[0]==k)return x[1];return k};
-function sum(){const n=Object.keys(st.fx).length;document.getElementById("sum").textContent=` Pacing: ${st.pace?name(st.pace):"not chosen"} · ${n} transition${n==1?"":"s"} chosen · ${Object.keys(st.motion).length} motion extra${Object.keys(st.motion).length==1?"":"s"}`}
+function sum(){const n=Object.keys(st.fx).length;document.getElementById("sum").textContent=`Pacing: ${st.pace?name(st.pace):"not chosen"} · ${n} transition${n==1?"":"s"} chosen · ${Object.keys(st.motion).length} motion extra${Object.keys(st.motion).length==1?"":"s"}`}
 // ---------- the reel these choices apply to (shared with the storyboard and the shot console)
 let HITS=null;SONGP.then(()=>{if(!SONG)throw 404;return fetch("audio/hits.json")}).then(r=>{if(!r.ok)throw r.status;return r.json()}).then(h=>{HITS=h;reelBox()}).catch(()=>{HITS=false;reelBox()});   // false: missing
 let DUR=null;fetch("clips.json").then(r=>{if(!r.ok)throw r.status;return r.json()}).then(c=>{DUR={};c.forEach(i=>DUR[i.file]=i.dur);reelBox()}).catch(()=>{DUR=false;reelBox()});
@@ -76,10 +91,9 @@ function reelBox(){const r=reel(),b=document.getElementById("reelbox");if(!r||!r
  const c={};r.shots.forEach((x,i)=>{if(i>0&&x.trans&&x.trans!="cut")c[x.trans]=(c[x.trans]||0)+1});const ramps=r.shots.map((x,i)=>x.ramp?i+1:0).filter(Boolean);
  const asCut=DUR?r.shots.map((x,i)=>i>0&&isBlend(x.trans)&&!blendLen(r.shots,i)?i+1:0).filter(Boolean):[];
  b.innerHTML=`<b>In your reel now</b> (${r.shots.length} shots): `+(Object.keys(c).length?Object.entries(c).map(([k,n])=>`${name(k)} &times;${n}`).join(", "):"hard cuts only")+(ramps.length?` &middot; speed ramp on shot ${ramps.join(", ")}`:"")+
-  (asCut.length?`<br><span style="color:#f3c37a">The blend on shot ${asCut.join(", ")} will render as a hard cut: no spare footage in the clip for the overlap.</span>`:"")+
-  (HITS===false?`<br><span style="color:#f3c37a">The music's hit data (audio/hits.json) is missing, so "strongest hits" cannot follow the music.</span>`:"")+
-  (NOTE?`<br><span style="color:#f3c37a">Last Apply: ${NOTE}</span>`:"")+
-  `<br><span class="mut">Choose transitions below and press <b>Apply to reel</b> to place them: "strongest hits" uses the music's hit strength at each cut. You can still change any single shot in the Shot console.</span>`}
+  (asCut.length?`<div class="w">${ico("alert")}<span>The blend on shot ${asCut.join(", ")} will render as a hard cut: no spare footage in the clip for the overlap.</span></div>`:"")+
+  (HITS===false?`<div class="w">${ico("alert")}<span>The music's hit data (audio/hits.json) is missing, so "strongest hits" cannot follow the music.</span></div>`:"")+
+  (NOTE?`<div class="w">${ico("alert")}<span>Last Apply: ${NOTE}</span></div>`:"")}
 const BLENDS=new Set(D.xf.map(x=>x[0]));
 function applyToReel(){const r=reel();if(!r){alert("No reel to apply to yet.");return}const fx=Object.entries(st.fx);
  if(HITS===null||DUR===null){alert("Still loading the music's hits and the clip lengths. Try again in a moment.");return}

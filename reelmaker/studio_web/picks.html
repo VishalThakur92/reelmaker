@@ -68,7 +68,9 @@ function chips(){document.querySelectorAll(".chip").forEach(c=>c.remove());
 // cards
 // HAVE: the loops made so far while setup runs (null: all of them); a loop not made yet waits (no 404)
 let HAVE=null;const ready=v=>!HAVE||HAVE.has(v.dataset.src.replace(/^clips\//,""));
-const obs=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting){if(!v.getAttribute("src")){if(!ready(v)){v.dataset.wait="1";return}v.src=v.dataset.src}v.play().catch(()=>{})}else v.pause()}),{rootMargin:"200px"});
+// a preview loads its frame when it comes into view, and plays only while the mouse is over it
+const hov=v=>v.parentElement&&v.parentElement.dataset.hover==="1",go=v=>{if(hov(v))v.play().catch(()=>{})};
+const obs=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting){if(!v.getAttribute("src")){if(!ready(v)){v.dataset.wait="1";return}v.src=v.dataset.src}go(v)}else v.pause()}),{rootMargin:"200px"});
 const G=document.getElementById("groups");let cards=[];
 const esc=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
 function setPick(d,it,k){reloadPicks();if(k)st[it.id]=k;else delete st[it.id];localStorage.setItem("picks",JSON.stringify(st));paint(d,it);apply()}
@@ -80,10 +82,10 @@ function build(){obs.disconnect();G.innerHTML="";cards=[];plan();chips();
   ITEMS.filter(i=>gk(i)==c).forEach(it=>{const d=document.createElement("div");d.className="card";d.dataset.id=it.id;
    const info=[`#${it.id}`,`${it.start}\u2013${it.end} s`,it.when,it.trip?tripLabel(it.trip):"",knownLight(it.light)&&BY!=="light"?(LIGHTS[it.light]||titleCase(it.light)):"",it.hdr?"HDR":""].filter(Boolean).map(esc).join(" \u00B7 ");
    const warn=[it.vertical===false?"Cropped from landscape":"",it.lowres?"Low-res":""].filter(Boolean).join(", ");
-   d.innerHTML=`<div class="vid"><video muted loop playsinline preload="none" data-src="${esc(it.clip)}"></video><span class="state"></span></div>
+   d.innerHTML=`<div class="vid"><video muted loop playsinline preload="metadata" data-src="${esc(it.clip)}"></video><span class="state"></span></div>
    <div class="pick"><button type="button" data-k="love">Love</button><button type="button" data-k="ok">Maybe</button><button type="button" data-k="no">No</button></div>
    <div class="meta"><div class="f" title="${esc(it.file)} \u00B7 ${it.start}-${it.end} s of ${it.dur} s">${esc(it.file)}</div><div class="i" title="${info}">${info}</div>${warn?`<div class="w">${ico("alert")}${esc(warn)}</div>`:""}${it.subject?`<div class="s">${esc(it.subject)}</div>`:""}${it.issues?`<div class="x">${esc(it.issues)}</div>`:""}</div>`;
-   const v=d.querySelector("video");v.onerror=()=>{v.dataset.err="1"};   // its loop is not made yet: tried again while setup runs
+   const v=d.querySelector("video");v.onerror=()=>{v.dataset.err="1"};if(window.STUDIO&&STUDIO.hoverPlay)STUDIO.hoverPlay(v,d.querySelector(".vid"));   // its loop is not made yet: tried again while setup runs
    // the preview steps through Love, Maybe, No, none; a button sets its own pick (or clears it if it is already set)
    d.querySelector(".vid").onclick=()=>{reloadPicks();const cur=st[it.id]||"";setPick(d,it,CYC[(CYC.indexOf(cur)+1)%4])};
    d.querySelectorAll(".pick button").forEach(b=>b.onclick=e=>{e.stopPropagation();reloadPicks();setPick(d,it,st[it.id]===b.dataset.k?"":b.dataset.k)});
@@ -116,8 +118,8 @@ async function poll(){let j=null;try{const r=await fetch("/api/setup",{cache:"no
  else el.style.display="none";
  if(run){try{HAVE=new Set((await (await fetch("/api/files?dir=clips",{cache:"no-store"})).json()).files)}catch(e){HAVE=null}}else HAVE=null;
  if(run||was){if(await loadItems())build();
-  document.querySelectorAll("video[data-wait]").forEach(v=>{if(ready(v)){delete v.dataset.wait;v.src=v.dataset.src;v.play().catch(()=>{})}});
-  document.querySelectorAll("video[data-err]").forEach(v=>{delete v.dataset.err;if(v.getAttribute("src")){v.src=v.dataset.src+"?t="+Date.now();v.play().catch(()=>{})}})}
+  document.querySelectorAll("video[data-wait]").forEach(v=>{if(ready(v)){delete v.dataset.wait;v.src=v.dataset.src;go(v)}});
+  document.querySelectorAll("video[data-err]").forEach(v=>{delete v.dataset.err;if(v.getAttribute("src")){v.src=v.dataset.src+"?t="+Date.now();go(v)}})}
  if(run)setTimeout(poll,2500)}
 (async()=>{try{const j=await (await fetch("/api/setup",{cache:"no-store"})).json();if(j&&j.state==="running")HAVE=new Set((await (await fetch("/api/files?dir=clips",{cache:"no-store"})).json()).files)}catch(e){}
  await loadItems();build();

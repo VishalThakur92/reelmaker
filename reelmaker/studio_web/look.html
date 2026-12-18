@@ -1,46 +1,62 @@
-<!DOCTYPE html><html><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Studio - look</title>
+<!DOCTYPE html><html data-theme="graphite"><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Look</title>
+<link rel="stylesheet" href="studio.css">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#111;color:#eee;font:14px/1.4 system-ui,Segoe UI,sans-serif;padding:16px}
-h1{font-size:21px;margin:0 0 4px}h2{font-size:16px;margin:0 0 8px}.mut{color:#999}
-.top{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
-.pv{flex:0 0 240px}.pv canvas{width:240px;height:427px;background:#000;border-radius:8px;display:block}
-.btn{background:#262626;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 10px;cursor:pointer;font-weight:600;font-size:13px;font-family:inherit}
-.btn:hover{border-color:#888}.btn.pri{background:#45b3e0;color:#000;border:0}
-.pv .btn{width:100%;margin-top:8px}.clock{text-align:center;margin-top:4px;font:600 13px ui-monospace,Consolas,monospace;color:#aaa}
-.panel{flex:1 1 520px;min-width:380px;background:#181818;border-radius:10px;padding:14px}
-.row{display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid #242424}.row .l{width:110px;flex:0 0 110px}
-.row input[type=range]{flex:1;min-width:120px}.row .val{width:60px;text-align:right;font:600 13px ui-monospace,Consolas,monospace}
-.row .def{width:120px;font-size:12px;color:#888}.row.off .l,.row.off .val{color:#666}.row.off input[type=range]{opacity:.35}
-.row .rs{font-size:12px;padding:3px 8px}
-select{background:#000;color:#eee;border:1px solid #555;border-radius:6px;padding:4px 6px;font:13px system-ui}
-table{width:100%;border-collapse:collapse;margin-top:10px}th,td{text-align:left;padding:6px 6px;border-bottom:1px solid #262626;vertical-align:middle;font-size:13px}
-th{color:#aaa;font-weight:600;font-size:12px}td canvas.loop{width:72px;height:128px;border-radius:5px;background:#222;display:block;cursor:pointer}
-td .auto{font-size:11.5px;color:#9ab}.ls{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11.5px;color:#aaa}.ls input{width:120px}.ls span{width:34px;font:600 12px ui-monospace,Consolas,monospace}
-.note{font-size:12px;color:#999;margin-top:6px}.warn{color:#f3c37a}
-.films{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 6px}.film{width:100px;padding:5px;border:2px solid #2a2a2a;border-radius:8px;cursor:pointer;background:#141414;text-align:center}
-.film:hover{border-color:#666}.film.on{border-color:#45b3e0;background:#10222b}.film canvas{width:90px;height:160px;border-radius:4px;display:block;background:#000;margin:0 auto 4px}
-.film b{display:block;font-size:13px}.film span{display:block;font-size:11px;color:#999;line-height:1.25}
+/* Two big 9:16 previews side by side (the reel, and the film look at its playhead), settings compact beside them.
+   --pvh: as tall as the window allows under the header, the button and the clock. */
+.top{--pvh:clamp(427px,calc(100vh - var(--bar-h) - 210px),920px);display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}
+.pv{flex:0 0 auto;width:calc(var(--pvh) * 9 / 16)}.pv canvas{width:100%;height:var(--pvh);background:#000;border-radius:12px;display:block;cursor:crosshair}
+.pv .btn{width:100%;justify-content:center;margin-top:10px}
+#fpv{cursor:default}
+.fcap{display:flex;align-items:center;justify-content:center;gap:6px;height:32px;margin-top:10px;font-size:13px;color:var(--tx-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fcap b{color:var(--ac);font-weight:500}
+.clock{text-align:center;margin-top:6px;font:500 12px var(--mono);color:var(--mu)}
+.panel{flex:1 1 300px;min-width:300px;max-width:620px}
+.panel>h2:first-child{margin-top:0}
+.row{display:flex;gap:12px;align-items:center;padding:6px 0}.row .l{width:72px;flex:0 0 72px;color:var(--tx-2)}
+.row input[type=range]{flex:1;min-width:120px;max-width:320px}
+.row .val{width:44px;text-align:right;font:500 13px var(--mono);color:var(--tx)}
+.row .def{font-size:12px;color:var(--mu);white-space:nowrap}
+.row.off .l,.row.off .val{color:var(--mu)}.row.off input[type=range]{opacity:.35}
+.row .note{margin:0}
+select{background:var(--panel-2);color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);height:32px;padding:0 8px;font:13px var(--font);max-width:100%}
+select:hover{border-color:#4a4a4a}
+input[type=range]{accent-color:var(--ac)}
+.note{font-size:12px;color:var(--mu);margin-top:6px}
+.films{display:grid;grid-template-columns:repeat(auto-fill,minmax(82px,1fr));gap:8px;margin:0 0 12px}
+.film{min-width:0;padding:5px;border:1px solid var(--line);border-radius:12px;cursor:pointer;background:transparent;text-align:center}
+.film:hover{border-color:var(--line-2);background:var(--panel)}
+.film.on{border-color:var(--ac);background:var(--ac-soft)}
+.film canvas{width:100%;max-width:72px;aspect-ratio:9/16;height:auto;border-radius:6px;display:block;background:#000;margin:0 auto 5px}
+.film b{display:block;font-size:13px;font-weight:500}.film.on b{color:var(--ac)}
+.film span{display:block;font-size:11px;color:var(--mu);line-height:1.25}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:middle;font-size:13px}
+th{color:var(--mu);font-weight:500;font-size:12px}
+td b{font-weight:500}
+td canvas.loop{width:72px;height:128px;border-radius:8px;background:var(--panel-2);display:block;cursor:pointer}
+td .auto{font-size:12px;color:var(--mu)}
+.ls{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;color:var(--tx-2)}.ls input{width:120px}
+.ls span{width:36px;font:500 12px var(--mono);color:var(--tx)}
 </style></head><body>
-<h1>Look</h1>
-<div class="mut">The film look of your reel, and motion blur on sped-up clips. Choose one film look for the whole reel, then give any clip its own look, its own strength or none in the table below. Changes show in the preview straight away; <b>Save</b> keeps them and <b>Render</b> makes the video with them.</div>
-<div class="top" style="margin-top:12px">
- <div class="pv"><canvas id="pv" width="360" height="640"></canvas><button class="btn pri" id="bplay">&#9654; Play reel</button><div class="clock" id="clock">0.000 s</div>
-  <div class="note">Preview of the look on your proxies.</div></div>
+<div class="ph">
+ <div><h1>Look</h1><div class="sub">Film look and motion blur</div></div>
+</div>
+<div class="help" hidden><b>Film look.</b> Pick one colour preset from classic film stocks for the whole reel and set its strength. The big frame beside the preview shows that look on the frame at the preview's playhead (hover a thumbnail to see its look there); click the preview to pick another moment. In the <b>Per clip</b> table any clip can follow the reel's look, turn it off, or have its own look and strength.<br><b>Motion blur</b> blends frames on clips played faster than 1.05&times;; each clip can override it.<br>Hover a clip's thumbnail to play it as it plays in the reel; click it to jump the preview there. Changes show straight away; <b>Save</b> keeps them and <b>Render</b> makes the video.</div>
+<div class="top">
+ <div class="pv"><canvas id="pv" width="360" height="640"></canvas><button class="btn" id="bplay"></button><div class="clock" id="clock">0.000 s</div></div>
+ <div class="pv" id="fpvBox"><canvas id="fpv" width="360" height="640" title="The frame at the preview's playhead with a film look. Hover a look on the right to compare it here."></canvas><div class="fcap" id="fcap"></div></div>
  <div class="panel">
-  <div class="row"><span class="l">Motion blur</span><select id="mBlur"><option value="auto">Auto: blend 2&ndash;5 frames on sped-up clips</option><option value="light">Light: blend 2 frames</option><option value="off">Off</option></select>
-   <span class="note" style="margin:0">for clips played faster than 1.05&times;. Each clip can override this below.</span></div>
-  <h2 style="margin-top:14px">Film look <span class="mut" style="font-size:12px;font-weight:400">&middot; for the whole reel</span></h2>
-  <div class="note" style="margin-top:0">A colour preset from classic film stocks. Thumbnails show the frame at the preview's playhead (click the preview to pick another moment). Each clip can follow it, turn it off, or have its own look in the table below.</div>
-  <div class="films" id="films">loading film looks&hellip;</div>
-  <div class="row" id="fStrRow"><span class="l">Strength</span><input type="range" id="fStr" min="0" max="1" step="0.05"><span class="val" id="fStrL"></span><span class="def" id="fStrD"></span><button class="btn rs" id="fStrReset">Reset</button></div>
+  <h2>Film look</h2>
+  <div class="films" id="films"><span class="mut">Loading film looks&hellip;</span></div>
+  <div class="row" id="fStrRow"><span class="l">Strength</span><input type="range" id="fStr" min="0" max="1" step="0.05"><span class="val" id="fStrL"></span><span class="def" id="fStrD"></span><button class="btn ghost rs" id="fStrReset">Reset</button></div>
   <div class="note" id="filmCredit"></div>
+  <h2>Motion blur</h2>
+  <div class="row"><select id="mBlur"><option value="auto">Auto: blend 2&ndash;5 frames on sped-up clips</option><option value="light">Light: blend 2 frames</option><option value="off">Off</option></select>
+   <span class="note">On clips faster than 1.05&times;</span></div>
  </div>
 </div>
-<div class="panel" style="margin-top:16px">
- <h2>Per clip</h2>
- <div class="note" style="margin-top:0">Each clip's film look and motion blur. Each clip loops as it plays in the reel (its moment, speed, direction and film look); clips play while they are on screen. Click a loop to jump the big preview there.</div>
- <table><thead><tr><th></th><th>#</th><th>Clip</th><th>Film look</th><th>Motion blur</th></tr></thead><tbody id="tb"></tbody></table>
-</div>
+<h2>Per clip</h2>
+<table><thead><tr><th></th><th>#</th><th>Clip</th><th>Film look</th><th>Motion blur</th></tr></thead><tbody id="tb"></tbody></table>
 <script>
 const $=id=>document.getElementById(id);
 let REEL=window.STUDIO.reel()||{shots:[],music:{start:0}}; REEL.look=REEL.look||{};
@@ -77,34 +93,40 @@ function buildTable(){const tb=$("tb");tb.innerHTML="";const L=look();
 // ---------- per-clip loops: each clip as it plays in the reel, with its film look.
 // A small PFX.Player per row, given a one-shot reel, so speed, reverse, crop,
 // push-in, motion blur and the clip's own look all match the big preview.
-// Only rows on screen play (at most MAX_LOOPS), to keep the CPU down.
+// Only rows on screen get a player (at most MAX_LOOPS). Each shows a still frame (mid-clip) and plays only
+// while the mouse is over it, then stays on the frame it reached.
 const MAX_LOOPS=8,LOOPS=new Map();let loopObs=null,loopT0=performance.now();
 function watchLoop(cv,i){if(!loopObs)loopObs=new IntersectionObserver(es=>es.forEach(e=>{const j=+e.target.dataset.i;
    if(e.isIntersecting){if(!LOOPS.has(e.target)&&LOOPS.size<MAX_LOOPS)LOOPS.set(e.target,new PFX.Player({canvas:e.target,clipOf,getReel:()=>oneShot(+e.target.dataset.i)}))}
    else stopLoop(e.target)}),{rootMargin:"40px"});
  cv.dataset.i=i;loopObs.observe(cv)}
-function stopLoop(cv){const p=LOOPS.get(cv);if(p){p.release();LOOPS.delete(cv)}}
+function stopLoop(cv){const p=LOOPS.get(cv);if(p){p.release();LOOPS.delete(cv)}delete cv._ls}
 function oneShot(i){const s=REEL.shots[i];return s?{shots:[Object.assign({},s,{trans:"cut"})],look:REEL.look,music:REEL.music}:null}
 let loopLast=0;
 function loopTick(){const now=performance.now();
  if(now-loopLast>=1000/15){loopLast=now;                       // 15 frames a second is plenty for these small loops
   for(const [cv,p] of LOOPS){if(!cv.isConnected){stopLoop(cv);continue}const s=REEL.shots[+cv.dataset.i];if(!s)continue;
-   const e=p.vids.get(0);if(e&&e.v.seeking&&!s.reverse)continue;          // keep the last frame while the loop restarts (no dark flash)
-   const d=Math.max(0.2,s.dur);p.frame(((now-loopT0)/1000)%d,true)}}
+   const d=Math.max(0.2,s.dur),st=cv._ls||(cv._ls={t:d/2,base:0,hov:false,settle:0}),e=p.vids.get(0);
+   if(STUDIO.hovering(cv)){if(!st.hov){st.hov=true;st.base=now-st.t*1000}
+    if(e&&e.v.seeking&&!s.reverse)continue;                                 // keep the last frame while the loop restarts (no dark flash)
+    st.t=((now-st.base)/1000)%d;p.frame(st.t,true)}
+   else{if(st.hov){st.hov=false;st.settle=0;p.pause()}
+    if(st.settle<3){p.frame(st.t,false);if(e&&e.v.readyState>=2&&!e.v.seeking)st.settle++}}}}   // draw the still, then stop drawing
  if(LOOPS.size<MAX_LOOPS&&loopObs)for(const cv of document.querySelectorAll("canvas.loop")){if(LOOPS.size>=MAX_LOOPS)break;      // start rows that became free slots
   if(!LOOPS.has(cv)){const r=cv.getBoundingClientRect();if(r.bottom>-40&&r.top<innerHeight+40)LOOPS.set(cv,new PFX.Player({canvas:cv,clipOf,getReel:()=>oneShot(+cv.dataset.i)}))}}
  requestAnimationFrame(loopTick)}
 requestAnimationFrame(loopTick);
 function clipOf(f){return CL.find(c=>c.file==f)||(()=>{const it=CAT.find(i=>i.file==f);return it?{file:f,proxy:STUDIO.proxyOf(f,CAT),dur:it.dur,vertical:it.vertical}:null})()}
 // ---------- film look (a LUT bundled with reelmaker; look.film = {on, name, value})
-let FILMS=[],FILM_BASE=null;
+let FILMS=[],FILM_BASE=null,FILM_BIG=null,FILM_HOVER=null;   // FILM_HOVER: the look a hovered thumbnail shows in the big frame (undefined = none hovered)
 function film(){return look().film}
 function filmOn(){const f=film();return !!(f&&f.on!==false&&f.name)}
 fetch("/api/luts").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(j=>{FILMS=j.looks||[];$("filmCredit").textContent=j.credit||"";FILMS.forEach(f=>PFX.loadLut(f.id));buildFilms();buildTable();filmBase()})
- .catch(()=>{$("films").innerHTML="<span class='warn'>Film looks are not available: restart the Studio (close its window and open Studio.bat again) so it loads the new version.</span>"});
+ .catch(()=>{$("films").innerHTML="<div class='box err' style='margin:0'>Film looks are not available: restart the Studio (close its window and open Studio.bat again) so it loads the new version.</div>"});
 function buildFilms(){const box=$("films");if(!FILMS.length)return;box.innerHTML="";const cur=film(),sel=filmOn()?cur.name:"";
  [{id:"",title:"None",desc:"Your footage's own colours"},...FILMS].forEach(f=>{const d=document.createElement("div");d.className="film"+(f.id===sel?" on":"");
   d.innerHTML=`<canvas width="90" height="160" data-id="${f.id}"></canvas><b>${f.title}</b><span>${f.desc}</span>`;
+  d.onmouseenter=()=>{FILM_HOVER=f.id;paintBig()};d.onmouseleave=()=>{if(FILM_HOVER===f.id){FILM_HOVER=null;paintBig()}};
   d.onclick=()=>{if(!f.id)delete look().film;else if(sel!==f.id)look().film={on:true,name:f.id,value:f.strength};store();buildFilms();buildTable()};box.appendChild(d)});
  const on=!!sel,f=FILMS.find(x=>x.id===sel),v=on?(cur.value==null?1:+cur.value):0;
  $("fStrRow").classList.toggle("off",!on);$("fStr").disabled=!on;$("fStr").value=v;$("fStrL").textContent=on?Math.round(v*100)+"%":"–";$("fStrD").textContent=f?`default ${Math.round(f.strength*100)}%`:"";
@@ -116,12 +138,20 @@ function filmBase(){if(!REEL.shots.length||!CAT.length)return;let a=0,i=0;for(;i
  const s=REEL.shots[i],c=clipOf(s.file);if(!c)return;const v=document.createElement("video");v.muted=true;v.preload="auto";v.src=c.proxy;
  v.addEventListener("loadedmetadata",()=>{v.currentTime=Math.min(v.duration-0.05,PFX.source(s,Math.max(0,still-a)).t)},{once:true});
  v.addEventListener("seeked",()=>{const cv=document.createElement("canvas");cv.width=90;cv.height=160;const g=cv.getContext("2d",{willReadFrequently:true});const[sx,sy,sw,sh]=PFX.cropRect(c,v,s);
-  g.drawImage(v,sx,sy,sw,sh,0,0,90,160);FILM_BASE=g.getImageData(0,0,90,160);v.removeAttribute("src");v.load();paintFilms()},{once:true})}
-function paintFilms(){if(!FILM_BASE)return;let wait=false;const cur=film();
+  g.drawImage(v,sx,sy,sw,sh,0,0,90,160);FILM_BASE=g.getImageData(0,0,90,160);
+  const big=document.createElement("canvas");big.width=360;big.height=640;const gb=big.getContext("2d",{willReadFrequently:true});gb.drawImage(v,sx,sy,sw,sh,0,0,360,640);FILM_BIG=gb.getImageData(0,0,360,640);v.removeAttribute("src");v.load();paintFilms()},{once:true})}
+function paintFilms(){if(!FILM_BASE)return paintBig();let wait=false;const cur=film();
  document.querySelectorAll("#films canvas").forEach(cv=>{const id=cv.dataset.id,img=new ImageData(new Uint8ClampedArray(FILM_BASE.data),90,160);
   if(id){const lut=PFX.loadLut(id);if(lut==="loading"){wait=true;return}if(typeof lut!=="object")return;const f=FILMS.find(x=>x.id===id);PFX.applyLut(img,lut,filmOn()&&cur.name===id?(cur.value==null?1:+cur.value):f.strength)}
   cv.getContext("2d").putImageData(img,0,0)});
- if(wait)setTimeout(paintFilms,300)}
+ if(wait)setTimeout(paintFilms,300);paintBig()}
+// the big frame: the hovered thumbnail's look, else the reel's look, at the strength its thumbnail shows
+function paintBig(){const cap=$("fcap"),cur=film(),id=FILM_HOVER!=null?FILM_HOVER:(filmOn()?cur.name:""),f=FILMS.find(x=>x.id===id);
+ const v=!f?0:filmOn()&&cur.name===id?(cur.value==null?1:+cur.value):f.strength;
+ cap.innerHTML=(FILM_HOVER!=null?"Hover: ":"Reel look: ")+(f?`<b>${f.title}</b> ${pct(Math.max(0,Math.min(1,v)))}`:`<b>None</b> your footage's own colours`);
+ if(!FILM_BIG)return;const img=new ImageData(new Uint8ClampedArray(FILM_BIG.data),360,640);
+ if(f){const lut=PFX.loadLut(id);if(typeof lut!=="object")return;PFX.applyLut(img,lut,v)}
+ $("fpv").getContext("2d").putImageData(img,0,0)}
 // ---------- preview with music
 const AC=new (window.AudioContext||window.webkitAudioContext)();let abuf=null,src=null,t0=0,playing=false,P=null;
 let abufErr=null;
@@ -133,9 +163,9 @@ fetch("/api/song",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null
 function total(){return REEL.shots.reduce((a,s)=>a+s.dur,0)}
 function pos(){return AC.currentTime-t0-(AC.outputLatency||0)}
 function player(){if(!P)P=new PFX.Player({canvas:$("pv"),getReel:()=>REEL,clipOf});return P}
-function play(){if(!abuf){alert(abufErr?"The music file "+AUDIO+" could not be loaded ("+(abufErr.message||abufErr)+"). Choose the song again on the Music & storyboard page, or check that the file is in the audio folder.":"The music is still loading, try again in a second.");return}AC.resume();src=AC.createBufferSource();src.buffer=abuf;src.connect(AC.destination);
- src.start(0,+(REEL.music&&REEL.music.start||0));t0=AC.currentTime;playing=true;$("bplay").innerHTML="&#9632; Stop"}
-function stop(){playing=false;if(src){try{src.stop()}catch(e){}src=null}if(P)P.pause();$("bplay").innerHTML="&#9654; Play reel"}
+function play(){if(!abuf){alert(abufErr?"The music file "+AUDIO+" could not be loaded ("+(abufErr.message||abufErr)+"). Choose the song again on the Music page, or check that the file is in the audio folder.":"The music is still loading, try again in a second.");return}AC.resume();src=AC.createBufferSource();src.buffer=abuf;src.connect(AC.destination);
+ src.start(0,+(REEL.music&&REEL.music.start||0));t0=AC.currentTime;playing=true;$("bplay").innerHTML="Stop"}
+function stop(){playing=false;if(src){try{src.stop()}catch(e){}src=null}if(P)P.pause();$("bplay").innerHTML=STUDIO.icon("play")+"Play reel"}
 $("bplay").onclick=()=>playing?stop():play();
 let still=0.5;
 function tick(){const p=player();let t=still;if(playing){t=pos();if(t>=total()){stop();t=0}}$("clock").textContent=Math.max(0,t).toFixed(3)+" s";p.frame(Math.max(0,t),playing);requestAnimationFrame(tick)}
@@ -143,8 +173,9 @@ $("pv").onclick=e=>{if(playing)return;const r=$("pv").getBoundingClientRect();st
 // ---------- shared reel: another console changed it
 window.studioRefresh=k=>{if(k!=="shots_state")return;REEL=window.STUDIO.reel()||REEL;REEL.look=REEL.look||{};paintBlur();buildFilms();buildTable()};
 // ---------- start
+$("bplay").innerHTML=STUDIO.icon("play")+"Play reel";
 paintBlur();
 fetch("clips.json").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).catch(e=>{console.log(e);
-  const n=document.createElement("div");n.className="note warn";n.textContent="The clip catalogue (clips.json) is missing from the project, so there are no thumbnails or previews. The settings below still work and save.";document.querySelector("h1").after(n);return []})
+  const n=document.createElement("div");n.className="box err";n.textContent="The clip catalogue (clips.json) is missing from the project, so there are no thumbnails or previews. The settings below still work and save.";document.querySelector(".ph").after(n);return []})
  .then(c=>{CAT=c;CL=window.STUDIO.pickedClips(CAT);buildTable();filmBase();requestAnimationFrame(tick)});
 </script></body></html>

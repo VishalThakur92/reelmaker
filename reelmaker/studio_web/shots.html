@@ -1,78 +1,134 @@
-<!DOCTYPE html><html><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Studio - shot console</title>
+<!DOCTYPE html><html data-theme="graphite"><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Shots</title>
+<link rel="stylesheet" href="studio.css">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#111;color:#eee;font:14px/1.4 system-ui,Segoe UI,sans-serif;padding:16px}
-h1{font-size:21px;margin:0 0 4px}h2{font-size:16px;margin:0 0 8px}.mut{color:#999}
-.top{display:flex;gap:16px;align-items:flex-start}
-.pv{flex:0 0 216px}.pv canvas{width:216px;height:384px;background:#000;border-radius:8px;display:block}
-.btn{background:#262626;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 10px;cursor:pointer;font-weight:600;font-size:13px;font-family:inherit}
-.btn:hover{border-color:#888}.btn.pri{background:#45b3e0;color:#000;border:0}.btn.on{background:#eee;color:#111}
-.pv .btn{width:100%;margin-top:8px}.clock{text-align:center;margin-top:4px;font:600 13px ui-monospace,Consolas,monospace;color:#aaa}
-.tl{flex:1;min-width:0}.strip{display:flex;gap:2px;margin-top:6px}.strip .s{position:relative;cursor:pointer;border-bottom:4px solid #444;min-width:0}
-.strip .s.sel{outline:3px solid #fff;outline-offset:1px;z-index:2}.strip .s.now{border-bottom-color:#e0457b}
-.strip img{width:100%;height:104px;object-fit:cover;display:block;background:#222;border-radius:3px}.strip .s{min-width:34px}
-.strip .n{position:absolute;top:2px;left:2px;font-size:10px;background:#000b;padding:0 4px;border-radius:5px}
-.strip .tr{position:absolute;top:2px;right:2px;font-size:9px;background:#e0457bcc;padding:0 4px;border-radius:5px}
-.times{display:flex;justify-content:space-between;font-size:11px;color:#888;margin-top:2px}
-.ed{display:flex;gap:16px;margin-top:16px;background:#181818;border-radius:10px;padding:14px;align-items:flex-start;flex-wrap:wrap}
-.src{flex:1 1 460px;min-width:340px;max-width:820px}.srcbox{position:relative;background:#000;border-radius:6px;overflow:hidden;user-select:none}
-.srcbox{display:flex;justify-content:center;background:#000}.vwrap{position:relative;display:inline-block;line-height:0}.srcbox video{display:block;max-width:100%;max-height:min(46vh,440px);width:auto;height:auto}.crop{position:absolute;top:0;bottom:0;border:3px solid #e0457b;box-shadow:0 0 0 9999px #000a;cursor:grab}
-.crop:active{cursor:grabbing}.crop span{position:absolute;top:4px;left:4px;background:#e0457b;color:#fff;font-size:11px;padding:0 5px;border-radius:4px}
-.res{flex:0 0 200px}.res canvas{width:200px;height:356px;background:#000;border-radius:8px;display:block}
-.ctl{flex:1 1 300px;min-width:280px}.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:7px 0}.row .l{color:#aaa;width:88px;flex:0 0 88px}
-select,input[type=text],input[type=number]{background:#000;color:#eee;border:1px solid #555;border-radius:6px;padding:5px 7px;font:13px system-ui}
-input[type=range]{flex:1;min-width:120px}.val{font:600 13px ui-monospace,Consolas,monospace;min-width:70px}
-.rangebox{margin-top:10px;background:#0d0d0d;border:1px solid #333;border-radius:8px;padding:8px 8px 4px}
-.rangehead{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#aaa;margin-bottom:6px}
-.rangehead b{color:#45b3e0;font:700 13px ui-monospace,Consolas,monospace}
-.film{display:flex;gap:1px;position:relative;cursor:crosshair;border-radius:4px;overflow:hidden;touch-action:none}
-.film canvas{flex:1;min-width:0;height:64px;background:#222;display:block;filter:brightness(.55)}
-.film .win{position:absolute;top:0;bottom:0;border:3px solid #45b3e0;background:#45b3e01f;cursor:grab;box-shadow:0 0 0 1px #000}
-.film .win:active{cursor:grabbing}.film .win .lbl{position:absolute;bottom:2px;left:50%;transform:translateX(-50%);background:#45b3e0;color:#000;font:700 10px system-ui;padding:0 5px;border-radius:4px;white-space:nowrap;pointer-events:none}
-.film .h{position:absolute;top:0;bottom:0;width:12px;cursor:ew-resize;background:#45b3e0}.film .h.l{left:-7px;border-radius:4px 0 0 4px}.film .h.r{right:-7px;border-radius:0 4px 4px 0}
-.film .h::after{content:"";position:absolute;top:50%;left:4px;width:3px;height:18px;margin-top:-9px;border-left:1px solid #000;border-right:1px solid #000}
-.film .ph{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none;box-shadow:0 0 3px #000}
+/* controls */
+select,input[type=text],input[type=number]{height:32px;background:var(--panel-2);color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);padding:0 8px;font:13px var(--font);min-width:0}
+select:focus,input[type=text]:focus{border-color:#4a4a4a;outline:none}select:disabled{opacity:.5}
+input[type=range]{flex:1;min-width:120px;accent-color:var(--ac)}input[type=range]:disabled{opacity:.4}
+.val{font:500 12px var(--font);font-variant-numeric:tabular-nums;color:var(--tx-2);min-width:64px}
+kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-2);border-radius:4px;padding:0 5px;color:var(--tx)}
+/* one screen: [timeline + source] | [result, as tall as the window allows] | [compact settings] */
+:root{--ph-h:47px;--work-h:max(520px,calc(100vh - var(--bar-h) - 24px - var(--ph-h) - 48px))}
+.ph:has(h1){margin-bottom:14px;min-height:30px}.ph:has(h1)>div{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}.ph:has(h1) .sub{margin:0}
+.ed{display:grid;grid-template-columns:minmax(0,1fr) auto 300px;gap:20px;height:var(--work-h);align-items:stretch}
+#ed h2{margin:0 0 8px;display:flex;align-items:baseline;gap:10px}
+.lcol{display:flex;flex-direction:column;gap:16px;min-width:0;min-height:0}
+/* the result: the reel player (#pv, while Play runs) sits over this shot's result (#rc) */
+.res{display:flex;flex-direction:column;min-height:0}
+.res h2 .clock{margin:0 0 0 auto}
+.stage{position:relative;height:calc(var(--work-h) - 108px);aspect-ratio:9/16;background:#000;border-radius:12px;overflow:hidden;flex:0 0 auto}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;background:#000}
+.stage #pv{visibility:hidden}.stage.reel #pv{visibility:visible}
+.stage .hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,.6);color:var(--tx-2);font-size:11px;line-height:18px;padding:0 8px;border-radius:9px;pointer-events:none;white-space:nowrap;transition:opacity .15s}
+.stage[data-hover] .hint,.stage.reel .hint{opacity:0}
+.pv{display:flex;gap:6px;margin-top:8px}.pv .btn{flex:1;justify-content:center;padding:0 8px}
+.clock{font:500 12px var(--font);font-variant-numeric:tabular-nums;color:var(--mu)}
+.res .mut{font-size:12px;margin-top:6px}
+.tl{min-width:0}
+.tlscroll{overflow-x:auto;padding:2px;margin:-2px;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+.strip{display:flex;gap:3px}
+.strip .s{position:relative;cursor:pointer;min-width:34px;border-radius:6px;padding-bottom:4px}
+.strip .s::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:1px;background:var(--line-2)}
+.strip .s.now::after{background:var(--tx)}
+.strip img{width:100%;height:84px;object-fit:cover;display:block;background:var(--panel-2);border-radius:6px;box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
+.strip .s:hover img{box-shadow:0 0 0 2px var(--line-2)}
+.strip .s.sel img{box-shadow:0 0 0 2px var(--ac)}
+.strip .n{position:absolute;top:4px;left:4px;font-size:10px;line-height:16px;background:rgba(0,0,0,.66);color:var(--tx);padding:0 5px;border-radius:4px}
+.strip .tr{position:absolute;top:22px;left:4px;z-index:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:15px;background:rgba(0,0,0,.66);color:var(--tx-2);padding:0 4px;border-radius:4px}
+.strip .tr.rp{top:auto;bottom:10px}
+.times{display:flex;justify-content:space-between;font-size:11px;color:var(--mu);margin-top:4px}
+/* the selected shot's source clip */
+.src{flex:1;min-height:0;display:flex;flex-direction:column}
+.src h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block!important}
+.srcbox{position:relative;display:flex;justify-content:center;background:#000;border-radius:8px;overflow:hidden;user-select:none;flex:1 1 auto;min-height:120px;align-items:center}
+.vwrap{position:relative;display:inline-block;line-height:0}.srcbox video{display:block;max-width:100%;max-height:max(120px,calc(var(--work-h) - 400px));width:auto;height:auto}
+.crop{position:absolute;top:0;bottom:0;border:2px solid var(--ac);box-shadow:0 0 0 9999px rgba(0,0,0,.62);cursor:grab}
+.crop:active{cursor:grabbing}.crop span{position:absolute;top:6px;left:6px;background:var(--ac);color:var(--on-ac);font:500 11px/16px var(--font);padding:0 6px;border-radius:4px;white-space:nowrap}
+.src .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0 0}
+.src .row .mut{font-size:12px}
+.rangebox{margin-top:10px}
+.rangehead{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--mu);margin-bottom:6px;gap:12px}
+.rangehead b{color:var(--tx);font-weight:500;font-variant-numeric:tabular-nums}.rangehead span:last-child{text-align:right}
+/* settings: compact, one line per setting, scrolls inside its own box when More is open */
+.ctl{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 12px 10px;overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+.ctl .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:5px 0}
+.ctl .row .l{color:var(--tx-2);width:84px;flex:0 0 84px;font-size:12px;line-height:1.25}
+.ctl select,.ctl input[type=text]{height:28px;font-size:12px;flex:1 1 0;min-width:0;padding:0 6px}
+.ctl input[type=range]{min-width:40px}
+.ctl .val{min-width:38px;font-size:11px}
+.ctl .btn{height:26px;padding:0 7px;font-size:12px}
+.ctl .row .mut{font-size:11px;line-height:1.35}
+.ctl .mut:empty{display:none}
+#lutTxt,#fBlurTxt,#dirTxt{flex:0 0 100%;padding-left:90px;margin-top:-2px}
+.ctl .row:has(#transout){margin-top:-3px;flex-wrap:nowrap}.ctl #transout{font-size:11px;flex:1 1 0;min-width:0}
+.ctl .row:has(#durlbl) .mut{flex:0 0 100%;padding-left:90px;margin-top:-4px}
+.ctl details.more{margin-top:10px;padding-top:8px}
+@media (max-width:1100px){.ed{grid-template-columns:minmax(0,1fr) auto;height:auto}.ctl{grid-column:1/-1;overflow:visible}.lcol{min-height:560px}}
+@media (max-width:760px){.ed{grid-template-columns:1fr}.stage{height:70vh;margin:0 auto}}
+.film{display:flex;gap:1px;position:relative;cursor:crosshair;border-radius:6px;overflow:hidden;touch-action:none}
+.film canvas{flex:1;min-width:0;height:64px;background:var(--panel-2);display:block;filter:brightness(.55)}
+.film .win{position:absolute;top:0;bottom:0;border:2px solid var(--ac);background:var(--ac-soft);cursor:grab;box-shadow:0 0 0 1px #000}
+.film .win:active{cursor:grabbing}.film .win .lbl{position:absolute;bottom:3px;left:50%;transform:translateX(-50%);background:var(--ac);color:var(--on-ac);font:600 10px/15px var(--font);padding:0 5px;border-radius:4px;white-space:nowrap;pointer-events:none}
+.film .h{position:absolute;top:0;bottom:0;width:12px;cursor:ew-resize;background:var(--ac)}.film .h.l{left:-7px;border-radius:4px 0 0 4px}.film .h.r{right:-7px;border-radius:0 4px 4px 0}
+.film .h::after{content:"";position:absolute;top:50%;left:4px;width:3px;height:18px;margin-top:-9px;border-left:1px solid var(--on-ac);border-right:1px solid var(--on-ac)}
+/* the playhead: the page header's .ph class is shared, so undo its layout here */
+.film .ph{display:block;margin:0;position:absolute;top:0;bottom:0;width:2px;background:var(--tx);pointer-events:none;box-shadow:0 0 3px #000}
 .film .win .clear{position:absolute;inset:0;backdrop-filter:brightness(1.8);pointer-events:none}
-.ruler{position:relative;height:16px;font-size:10px;color:#777}.ruler span{position:absolute;transform:translateX(-50%)}
-.warn{color:#f3c37a;font-size:12px}.keys{font-size:12px;color:#888;margin-top:6px}.keys kbd{background:#2a2a2a;border:1px solid #444;border-radius:4px;padding:0 5px;color:#ddd;font-size:11px}
-.fbox{margin-top:10px;padding:10px;border:1px solid #2c2c2c;border-radius:8px;background:#141414}.fbox .auto{font-size:12px;color:#9ab;margin-bottom:4px}
-.fsw{position:relative;display:inline-block;width:38px;height:20px;flex:0 0 38px}.fsw input{opacity:0;width:0;height:0}.fsw span{position:absolute;inset:0;background:#555;border-radius:10px;cursor:pointer}
-.fsw span:before{content:"";position:absolute;width:14px;height:14px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}.fsw input:checked+span{background:#3fa66b}.fsw input:checked+span:before{transform:translateX(18px)}
+.ruler{position:relative;height:16px;font-size:10px;color:var(--mu)}.ruler span{position:absolute;transform:translateX(-50%)}
+.nudge .btn{height:28px;padding:0 8px;font-size:12px}.nudge .val{text-align:center;color:var(--tx)}
+.warn:not(:empty){margin-top:10px;background:var(--panel-2);border-radius:var(--r);padding:8px 10px;font-size:12px;color:var(--tx)}
+.ctl h3{font-size:13px;font-weight:600;color:var(--tx-2);margin:12px 0 2px;display:flex;align-items:baseline;gap:10px}
+.ctl h3 a{font-size:12px;font-weight:400;color:var(--mu)}
+details.more{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+details.more>summary{cursor:pointer;color:var(--tx-2);font-size:13px;font-weight:600;list-style:none;display:flex;align-items:center;gap:6px;user-select:none}
+details.more>summary::-webkit-details-marker{display:none}
+details.more>summary .ico{width:14px;height:14px;flex-basis:14px;transition:transform .15s;transform:rotate(-90deg)}
+details.more[open]>summary .ico{transform:none}
+details.more>summary:hover{color:var(--tx)}
+details.more>summary .mut{font-weight:400;font-size:12px}
+.warmnote{position:fixed;bottom:16px;right:16px;max-width:380px;background:var(--panel);border:1px solid var(--line-2);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--tx-2);z-index:99;box-shadow:0 12px 40px rgba(0,0,0,.5)}
 </style></head><body>
-<h1>Shot console</h1>
-<div class="mut">Every shot in the reel. Pick a shot on the strip, then set exactly what gets rendered: the clip, which moment of it, the crop, speed, push-in, transition and speed ramp. <b>Play reel</b> previews it all with the music. Save writes it to the master file, and I build the reel from that.</div>
-<div class="top" style="margin-top:12px">
- <div class="pv"><canvas id="pv" width="360" height="640"></canvas><button class="btn pri" id="bplay">&#9654; Play reel</button><button class="btn" id="bplayfrom">&#9654; Play from this shot</button><div class="clock" id="clock">0.000 s</div></div>
- <div class="tl"><h2>Timeline <span class="mut" id="tlinfo" style="font-size:13px;font-weight:400"></span></h2><div class="strip" id="strip"></div><div class="times" id="times"></div>
-  <div class="mut" style="font-size:12px;margin-top:8px">The cut points come from the music and pacing you chose, so a shot's length is fixed here. A pink tag marks a transition into that shot. The preview shows the final look: transitions, flashes and whips, speed ramps, push-in, motion blur and each clip's film look.</div></div>
+<div class="ph">
+ <div><h1>Shots</h1><div class="sub" id="tlinfo"></div></div>
 </div>
+<div class="help" hidden><b>Shots.</b> Every shot in the reel. Pick one on the timeline, then set exactly what gets rendered: the clip, which moment of it, the crop, speed, push-in, transition and speed ramp. <b>Play reel</b> previews the whole reel with the music; the preview shows the final look (transitions, flashes and whips, speed ramps, push-in, motion blur and each clip's film look). <b>Save</b> writes it to the master file, and the reel is built from that.<br><br>
+<b>Timing.</b> Cut points come from the music and pacing you chose, so a shot's length is fixed here. A tag on a shot names the transition into it.<br><br>
+<b>Editing a shot.</b> Drag the crop box on the clip to move the 9:16 crop (use Frame zoom to reframe vertical clips or go tighter). On the filmstrip under it, drag the highlighted box to choose what plays, drag its edges to change speed, or click anywhere to jump it there. Crop sliders, speed, push-in, direction and speed ramp are under <b>More</b>.<br><br>
+<b>Keys.</b> <kbd>&larr;</kbd> <kbd>&rarr;</kbd> nudge the moment 0.1 s (<kbd>Shift</kbd> 1 frame) &middot; <kbd>,</kbd> <kbd>.</kbd> previous / next shot &middot; <kbd>Space</kbd> pause or resume the loop.</div>
 <div class="ed" id="ed">
- <div class="src"><h2 id="edtitle">Shot</h2><div class="srcbox"><div class="vwrap" id="srcbox"><video id="sv" muted playsinline preload="auto"></video><div class="crop" id="crop"><span>9:16 crop</span></div></div></div>
-  <div class="rangebox"><div class="rangehead"><span><b id="rngtxt"></b> &middot; this part plays, on a loop</span><span>drag the blue box to choose the moment &middot; drag its edges to change speed</span></div>
+ <div class="lcol">
+  <div class="tl"><h2>Timeline</h2><div class="tlscroll"><div class="tlin"><div class="strip" id="strip"></div><div class="times" id="times"></div></div></div></div>
+  <div class="src"><h2 id="edtitle">Shot</h2><div class="srcbox" id="srcarea"><div class="vwrap" id="srcbox"><video id="sv" muted playsinline preload="auto"></video><div class="crop" id="crop"><span>9:16 crop</span></div></div></div>
+  <div class="rangebox"><div class="rangehead"><span><b id="rngtxt"></b> &middot; loops while the mouse is over the clip or the result</span><span>Drag to choose the moment, drag the edges to change speed</span></div>
    <div class="film" id="film"></div><div class="ruler" id="ruler"></div></div>
-  <div class="row"><span class="l">Moment</span><button class="btn" data-m="-0.5">&minus;0.5 s</button><button class="btn" data-m="-0.1">&minus;0.1 s</button><button class="btn" data-m="-0.0333">&minus;1 frame</button>
+  <div class="row nudge"><button class="btn" data-m="-0.5">&minus;0.5 s</button><button class="btn" data-m="-0.1">&minus;0.1 s</button><button class="btn" data-m="-0.0333">&minus;1 frame</button>
    <span class="val" id="inlbl"></span><button class="btn" data-m="0.0333">+1 frame</button><button class="btn" data-m="0.1">+0.1 s</button><button class="btn" data-m="0.5">+0.5 s</button></div>
-  <div class="row"><button class="btn" id="bshot">&#10073;&#10073; Pause loop</button><span class="mut" style="font-size:12px" id="spdtxt"></span><input type="range" id="inr" min="0" max="10" step="0.001" style="display:none"></div>
-  <div class="keys">Drag the pink box to move the crop (use Frame zoom to reframe vertical clips or go tighter). Drag the blue box on the clip's filmstrip to choose what plays; click anywhere on the strip to jump the box there. <kbd>&larr;</kbd><kbd>&rarr;</kbd> nudge the moment 0.1 s (<kbd>Shift</kbd> 1 frame) &middot; <kbd>,</kbd><kbd>.</kbd> previous/next shot &middot; <kbd>Space</kbd> pause/resume the loop</div></div>
- <div class="res"><h2>Result</h2><canvas id="rc" width="360" height="640"></canvas><div class="mut" style="font-size:12px;margin-top:6px" id="resinfo"></div></div>
+  <div class="row"><button class="btn" id="bshot"></button><span class="mut" id="spdtxt"></span><input type="range" id="inr" min="0" max="10" step="0.001" style="display:none"></div></div>
+ </div>
+ <div class="res"><h2>Result <span class="clock" id="clock">0.000 s</span></h2>
+  <div class="stage" id="stage"><canvas id="rc" width="360" height="640"></canvas><canvas id="pv" width="360" height="640"></canvas><span class="hint">Hover to play</span></div>
+  <div class="pv"><button class="btn" id="bplay"></button><button class="btn" id="bplayfrom"></button></div>
+  <div class="mut" id="resinfo"></div></div>
  <div class="ctl"><h2>Settings</h2>
   <div class="row"><span class="l">Clip</span><select id="clip" style="flex:1"></select></div>
-  <div class="row"><span class="l">Frame zoom</span><input type="range" id="zr" min="1" max="3" step="0.01"><span class="val" id="zlbl"></span><button class="btn" id="zc">Reset</button></div>
-  <div class="row"><span class="l">Crop left/right</span><input type="range" id="xr" min="0" max="1" step="0.005"><span class="val" id="xlbl"></span><button class="btn" id="xc">Centre</button></div>
-  <div class="row"><span class="l">Crop up/down</span><input type="range" id="yr" min="0" max="1" step="0.005"><span class="val" id="ylbl"></span><button class="btn" id="yc">Centre</button></div>
-  <div class="row"><span class="l">Length</span><span class="val" id="durlbl"></span><span class="mut" style="font-size:12px">set by the music</span></div>
+  <div class="row"><span class="l">Frame zoom</span><input type="range" id="zr" min="1" max="3" step="0.01"><span class="val" id="zlbl"></span><button class="btn ghost" id="zc">Reset</button></div>
+  <div class="row"><span class="l">Length</span><span class="val" id="durlbl"></span><span class="mut">set by the music</span></div>
+  <div class="row"><span class="l">Transition in</span><select id="trans"></select></div>
+  <div class="row" style="margin-top:-2px"><span class="l"></span><span class="mut" id="transout"></span></div>
+  <div class="row"><span class="l">Note</span><input type="text" id="note" style="flex:1" placeholder="Anything to know about this shot"></div>
+  <h3>Look <a href="look.html">Open Look</a></h3>
+  <div class="row"><span class="l">Film look</span><select id="lut"><option value="reel">Reel look</option><option value="off">Off</option></select><span class="mut" id="lutTxt"></span></div>
+  <div class="row" id="lutStrRow"><span class="l">Look strength</span><input type="range" id="lutStr" min="0" max="1" step="0.05"><span class="val" id="lutStrL"></span></div>
+  <div class="row"><span class="l">Motion blur</span><select id="fBlur"><option value="default">Reel default</option><option value="auto">Auto</option><option value="light">Light (2 frames)</option><option value="off">Off</option></select><span class="mut" id="fBlurTxt"></span></div>
+  <details class="more" id="more"><summary><span id="moreIco"></span>More <span class="mut" id="moreSum"></span></summary>
+  <div class="row"><span class="l">Crop left/right</span><input type="range" id="xr" min="0" max="1" step="0.005"><span class="val" id="xlbl"></span><button class="btn ghost" id="xc">Centre</button></div>
+  <div class="row"><span class="l">Crop up/down</span><input type="range" id="yr" min="0" max="1" step="0.005"><span class="val" id="ylbl"></span><button class="btn ghost" id="yc">Centre</button></div>
   <div class="row"><span class="l">Speed</span><select id="speed"><option value="0.5">0.5&times; slow</option><option value="0.75">0.75&times;</option><option value="1">1&times; normal</option><option value="1.25">1.25&times;</option><option value="1.5">1.5&times;</option><option value="2">2&times; fast</option></select></div>
   <div class="row"><span class="l">Push-in</span><select id="zoom"><option value="1">On (slow 4% push)</option><option value="0">Off (still frame)</option></select></div>
-  <div class="row"><span class="l">Direction</span><select id="dir"><option value="0">Forwards</option><option value="1">Reverse (the same moment, played backwards)</option></select><span class="mut" style="font-size:12px" id="dirTxt"></span></div>
-  <div class="row"><span class="l">Transition in</span><select id="trans"></select></div>
-  <div class="row" style="margin-top:-2px"><span class="l"></span><span class="mut" style="font-size:12px" id="transout"></span></div>
+  <div class="row"><span class="l">Direction</span><select id="dir"><option value="0">Forwards</option><option value="1">Reverse (the same moment, played backwards)</option></select><span class="mut" id="dirTxt"></span></div>
   <div class="row"><span class="l">Speed ramp</span><select id="ramp"><option value="">None</option><option value="smash">Smash: fast, then slow from the hit</option><option value="bounce">Bounce: fast, slow on the hit, fast out</option><option value="rush">Rush: slow, then fast</option></select></div>
   <div class="row" id="hitrow"><span class="l">Ramp hit at</span><input type="range" id="hitr" min="0" max="2" step="0.01"><span class="val" id="hitlbl"></span></div>
-  <div class="row"><span class="l">Note</span><input type="text" id="note" style="flex:1" placeholder="anything you want me to know about this shot"></div>
-  <div class="fbox"><h2 style="margin:4px 0 6px">Look of this shot <a href="look.html" style="font-size:12px;font-weight:400;color:#45b3e0">open the Look console</a></h2>
-   <div class="row"><span class="l">Film look</span><select id="lut"><option value="reel">Reel look</option><option value="off">Off</option></select><span class="mut" style="font-size:12px" id="lutTxt"></span></div>
-   <div class="row" id="lutStrRow"><span class="l">Look strength</span><input type="range" id="lutStr" min="0" max="1" step="0.05"><span class="val" id="lutStrL"></span></div>
-   <div class="row"><span class="l">Motion blur</span><select id="fBlur"><option value="default">Reel default</option><option value="auto">Auto</option><option value="light">Light (2 frames)</option><option value="off">Off</option></select><span class="mut" style="font-size:12px" id="fBlurTxt"></span></div>
-  </div>
+  </details>
   <div class="warn" id="warn"></div>
  </div>
 </div>
@@ -89,6 +145,12 @@ const TRANS=[["cut","Hard cut"],["whip","Whip blur"],["flash","White flash"],["g
  ["smoothleft","Smooth wipe"],["slideup","Slide up"],["slideleft","Slide left"],["circleopen","Circle open"],["pixelize","Pixelate"],["hblur","Blur swap"],
  ["radial","Clock wipe"],["squeezev","Squeeze"],["vertopen","Barn doors"],["diagtl","Diagonal wipe"],["fadewhite","Fade through white"],["fade","Crossfade"]];
 const $=id=>document.getElementById(id);
+// button icons: play from the shared set; stop and pause are drawn here
+const IC={play:STUDIO.icon("play"),stop:'<svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>',pause:'<svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'};
+$("bplay").innerHTML=IC.play+"Play reel";$("bplayfrom").innerHTML=IC.play+"Play from this shot";$("bshot").innerHTML=IC.play+"Play loop";$("moreIco").outerHTML=STUDIO.icon("chev");
+// More (crop sliders, speed, push-in, direction, ramp): opens by itself when the shot uses any of them
+function paintMore(s){const u=[];if((s.speed||1)!=1)u.push(`${(+(s.speed||1)).toFixed(2)}\u00d7`);if(s.zoom===false)u.push("no push-in");if(s.reverse)u.push("reversed");if(s.ramp)u.push("ramp");if((s.x!=null&&Math.abs(s.x-0.5)>0.005)||(s.y!=null&&Math.abs(s.y-0.5)>0.005))u.push("crop moved");
+ $("moreSum").textContent=u.length?"\u00b7 "+u.join(", "):"";if(u.length)$("more").open=true}
 function store(){SH.music=SH.music||MUS;window.STUDIO.setReel(SH)}
 document.addEventListener("DOMContentLoaded",()=>{
  $("fBlur").onchange=()=>fxEdit(f=>f.motion_blur=$("fBlur").value);
@@ -106,10 +168,10 @@ function cropRect(c,v,s){const W=v.videoWidth||16,H=v.videoHeight||9;const x=s?s
 function draw(cv,v,c,s){const g=cv.getContext("2d");if(!v||v.readyState<2){g.fillStyle="#222";g.fillRect(0,0,cv.width,cv.height);return}
  const[sx,sy,sw,sh]=cropRect(c,v,s);g.drawImage(v,sx,sy,sw,sh,0,0,cv.width,cv.height)}
 // ---------- timeline strip
-function buildStrip(){const st=$("strip");st.innerHTML="";const T=total(),S=starts();
+function buildStrip(){const st=$("strip");st.innerHTML="";const T=total(),S=starts();st.parentNode.style.minWidth=(SH.shots.length*37)+"px";   // many shots: the timeline scrolls sideways
  SH.shots.forEach((s,i)=>{const d=document.createElement("div");d.className="s"+(i==sel?" sel":"");d.style.flex=String(s.dur);
   const cv=document.createElement("img");d.appendChild(cv);
-  d.insertAdjacentHTML("beforeend",`<span class="n">${i+1}</span>`+(s.trans&&s.trans!="cut"&&i>0?`<span class="tr">${s.trans}</span>`:"")+(s.ramp?`<span class="tr" style="top:auto;bottom:2px;background:#45b3e0cc">ramp</span>`:""));
+  d.insertAdjacentHTML("beforeend",`<span class="n">${i+1}</span>`+(s.trans&&s.trans!="cut"&&i>0?`<span class="tr">${s.trans}</span>`:"")+(s.ramp?`<span class="tr rp">ramp</span>`:""));
   d.onclick=()=>{select(i)};st.appendChild(d);thumb(cv,s)});
  $("times").innerHTML=`<span>0.0 s</span><span>${(T/2).toFixed(1)} s</span><span>${T.toFixed(2)} s</span>`;
  $("tlinfo").textContent=`${SH.shots.length} shots, ${T.toFixed(2)} s, music from ${(+MUS.start).toFixed(3)} s`}
@@ -148,12 +210,12 @@ function loadShot(){const s=SH.shots[sel],c=clip(s.file);paintFx();
  $("edtitle").textContent=`Shot ${sel+1} of ${SH.shots.length}: ${s.file}`;
  $("clip").value=s.file;syncSpeed();$("zoom").value=s.zoom===false?"0":"1";$("dir").value=s.reverse?"1":"0";$("dir").disabled=!!s.ramp;$("dirTxt").textContent=s.ramp?"(not with a speed ramp)":"";$("trans").value=s.trans||"cut";$("trans").disabled=sel==0;
  {const nx=SH.shots[sel+1],nm=v=>(TRANS.find(t=>t[0]==v)||[v,v])[1];
-  $("transout").innerHTML=`<b>In:</b> ${sel==0?"start of the reel":nm(s.trans||"cut")} &nbsp;&middot;&nbsp; <b>Out:</b> `+(nx?`${nm(nx.trans||"cut")} into shot ${sel+2} <a href="#" onclick="select(${sel+1});return false" style="color:#45b3e0">(set on shot ${sel+2})</a>`:"end of the reel");}
- $("ramp").value=s.ramp?s.ramp.preset:"";$("hitrow").style.display=s.ramp?"":"none";$("note").value=s.note||"";
+  $("transout").innerHTML=`<b>In:</b> ${sel==0?"start of the reel":nm(s.trans||"cut")} &nbsp;&middot;&nbsp; <b>Out:</b> `+(nx?`${nm(nx.trans||"cut")} into shot ${sel+2} <a href="#" onclick="select(${sel+1});return false">(set on shot ${sel+2})</a>`:"end of the reel");}
+ paintMore(s);$("ramp").value=s.ramp?s.ramp.preset:"";$("hitrow").style.display=s.ramp?"":"none";$("note").value=s.note||"";
  
  if(sv.dataset.f!==s.file){sv.dataset.f=s.file;sv.src=c.proxy;paintSrc();sv.addEventListener("loadedmetadata",()=>{paintSrc();seek()},{once:true})}else{paintSrc();seek()}
  buildFilm()}
-function seek(){const s=SH.shots[sel];if(sv.readyState>=1){sv.currentTime=s.in+0.001;sv.playbackRate=Math.min(4,Math.max(0.25,s.speed||1));if(loopShot&&!rdrag)sv.play().catch(()=>{});else sv.pause()}}
+function seek(){const s=SH.shots[sel];if(sv.readyState>=1){sv.currentTime=s.in+0.001;sv.playbackRate=Math.min(4,Math.max(0.25,s.speed||1));if(loopShot&&!rdrag&&hov())sv.play().catch(()=>{});else sv.pause()}}
 function span(s){return s.dur*(s.speed||1)}
 function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||16,H=sv.videoHeight||9;
  const[sx,sy,sw,sh]=cropRect(c,sv,s);const box=$("srcbox").getBoundingClientRect();const k=box.width/W;
@@ -169,7 +231,7 @@ function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||
  $("resinfo").textContent=`plays ${s.in.toFixed(2)} to ${(s.in+span(s)).toFixed(2)} s of the clip`;
  const w=[];if(fitNote)w.push(fitNote);if(s.in+span(s)>c.dur+0.02)w.push("This runs past the end of the clip.");if(s.ramp&&s.ramp.preset)w.push("A ramp uses more or less of the clip than shown; the render checks it fits.");
  $("warn").textContent=w.join(" ");posWin()}
-function change(fn){fn(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").textContent=sel+1}
+function change(fn){fn(SH.shots[sel]);paintMore(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").textContent=sel+1}
 // filmstrip of the whole clip; the blue box is the part that plays and can be dragged
 let rdrag=null;
 function buildFilm(){const s=SH.shots[sel],c=clip(s.file),f=$("film");f.innerHTML="";const n=14;
@@ -230,25 +292,41 @@ $("note").oninput=()=>change(s=>s.note=$("note").value);
 $("clip").onchange=()=>{const f=$("clip").value,c=clip(f);change(s=>{s.file=f;s.in=+Math.min(c.windows[0][0],Math.max(0,c.dur-span(s)-0.05)).toFixed(3);s.x=c.vertical?null:0.5;fit(s,c)});loadShot();syncSpeed();paintSrc();refreshThumb(sel)};
 // ---------- playback (source loop for one shot, or the whole reel with music)
 let loopShot=true;
+// Nothing plays by itself: the shot loops (source clip and result together) only while the mouse
+// is over the source clip or the result; leaving pauses both where they are. Play reel is unchanged.
+// the shot loops while the mouse is over the clip or the result, or after Play loop (Space) until Stop loop
+let forced=false;
+const hov=()=>forced||STUDIO.hovering($("srcarea"))||STUDIO.hovering($("stage"));
+hov();   // wire the hover flags first, so they are already updated when the listener below runs
+["srcarea","stage"].forEach(id=>$(id).addEventListener("mouseleave",()=>{if(!hov()&&!rdrag&&!playing)sv.pause()}));
 // a second guard: timeupdate still fires when the tab is in the background and frames are throttled
 sv.addEventListener("timeupdate",()=>{const s=SH&&SH.shots[sel];if(!s||rdrag)return;if(sv.currentTime>=s.in+span(s)-0.01||sv.currentTime<s.in-0.05)sv.currentTime=s.in+0.001});
-$("bshot").onclick=()=>{loopShot=!loopShot;$("bshot").innerHTML=loopShot?"&#10073;&#10073; Pause loop":"&#9654; Resume loop";if(loopShot){seek()}else sv.pause()};
+$("bshot").onclick=()=>{forced=!forced;loopShot=true;$("bshot").innerHTML=forced?IC.pause+"Stop loop":IC.play+"Play loop";if(forced)seek();else if(!hov())sv.pause()};
 function tickEd(){const s=SH.shots[sel];if(s){const c=clip(s.file);
-  if(!rdrag&&(sv.currentTime>=s.in+span(s)-0.01||sv.currentTime<s.in-0.05)){sv.currentTime=s.in+0.001;if(loopShot&&sv.paused&&!playing)sv.play().catch(()=>{})}
-  if(loopShot&&sv.paused&&!rdrag&&!playing&&sv.readyState>=2)sv.play().catch(()=>{});
+  const on=loopShot&&hov();
+  if(!rdrag&&(sv.currentTime>=s.in+span(s)-0.01||sv.currentTime<s.in-0.05)){sv.currentTime=s.in+0.001;if(on&&sv.paused&&!playing)sv.play().catch(()=>{})}
+  if(on&&sv.paused&&!rdrag&&!playing&&sv.readyState>=2)sv.play().catch(()=>{});
+  if(!on&&!sv.paused&&!rdrag&&!playing)sv.pause();
   if(playing&&!sv.paused)sv.pause();
   const ph=document.querySelector("#film .ph");if(ph&&c)ph.style.left=(sv.currentTime/c.dur*100)+"%";
   drawResult()}requestAnimationFrame(tickEd)}
 // ---- the Result panel: the final look of this shot, looping from just before its cut (so the
-// incoming transition shows) to its end, with its ramp, push-in and film look
-let PV=null,RES=null,resT0=performance.now(),resSel=-1,resFrozen=0;
+// incoming transition shows) to its end, with its ramp, push-in and film look. It loops only while
+// hovered; otherwise it holds a still (the shot's first full frame, or where the loop was left) and
+// is only redrawn for a moment after something changes, not every frame.
+let PV=null,RES=null,resT0=performance.now(),resSel=-1,resFrozen=0,resLast=0,resKey="",resUntil=0,resDrawn=0;
 function players(){if(!PV){PV=new PFX.Player({canvas:$("pv"),getReel:()=>SH,clipOf:clip});RES=new PFX.Player({canvas:$("rc"),getReel:()=>SH,clipOf:clip})}}
 function resWindow(){const S=starts(),x=SH.shots[sel],b=PFX.blendDur(SH.shots,sel);const pre=sel>0?Math.max(0.4,b/2+0.25):0;return[S[sel]-pre,S[sel]+x.dur]}
 function drawResult(){players();if(playing){RES.pause();return}
- const[a,b]=resWindow();if(resSel!==sel){resSel=sel;resT0=performance.now()}
- let t;if(rdrag){t=starts()[sel];RES.frame(t,false);return}
- if(loopShot){t=a+((performance.now()-resT0)/1000)%Math.max(0.05,b-a);resFrozen=t}else t=resFrozen||a;
- RES.frame(t,loopShot)}
+ const now=performance.now(),[a,b]=resWindow(),on=loopShot&&hov()&&!rdrag;
+ if(resSel!==sel){resSel=sel;const x=SH.shots[sel];resFrozen=starts()[sel]+Math.min(x.dur*0.5,PFX.blendDur(SH.shots,sel)/2+0.05);resT0=now-(resFrozen-a)*1000}
+ if(!on)resT0+=now-(resLast||now);resLast=now;   // the loop clock only runs while hovered
+ let t;if(rdrag)t=starts()[sel];else if(on){t=a+((now-resT0)/1000)%Math.max(0.05,b-a);resFrozen=t}else t=resFrozen||a;
+ if(on){RES.frame(t,true);return}
+ // still: redraw for 1.5 s after anything that changes the picture (videos seeking into place), then once a second
+ const k=sel+"|"+t.toFixed(3)+"|"+JSON.stringify(SH.shots[sel])+"|"+JSON.stringify(SH.look||null)+"|"+FILMS.length;
+ if(k!==resKey){resKey=k;resUntil=now+1500}
+ if(now<resUntil||now-resDrawn>1000){resDrawn=now;RES.frame(t,false)}}
 let abufErr=null;
 let AUDIO="audio/full.mp3";   // the song's browser copy, as named in audio/song.json
 fetch("/api/song",{cache:"no-store"}).then(r=>r.ok?r.json():null).catch(()=>null).then(async j=>{if(j&&j.audio)AUDIO=j.audio;
@@ -260,9 +338,9 @@ function play(from){stop();if(!SH||!SH.shots.length)return;if(!abuf){alert(abufE
  const S=starts();const t=S[from]||0;src=AC.createBufferSource();src.buffer=abuf;
  const g=AC.createGain();src.connect(g);g.connect(AC.destination);const T=total(),fo=+MUS.fade_out||0;
  if(fo>0){g.gain.setValueAtTime(1,AC.currentTime+Math.max(0,T-t-fo));g.gain.linearRampToValueAtTime(0,AC.currentTime+T-t)}
- SH.shots.forEach(s=>{const v=video(s.file);v.pause()});src.start(0,(+MUS.start)+t);t0ctx=AC.currentTime-t;playing=true;curShot=-1;
- $("bplay").innerHTML="&#9632; Stop";requestAnimationFrame(tickPv)}
-function stop(){playing=false;if(PV)PV.pause();if(src){try{src.stop()}catch(e){}src=null}Object.values(vids).forEach(v=>v.pause());$("bplay").innerHTML="&#9654; Play reel";
+ SH.shots.forEach(s=>{const v=video(s.file);v.pause()});src.start(0,(+MUS.start)+t);t0ctx=AC.currentTime-t;playing=true;curShot=-1;$("stage").classList.add("reel");
+ $("bplay").innerHTML=IC.stop+"Stop";requestAnimationFrame(tickPv)}
+function stop(){playing=false;$("stage").classList.remove("reel");resKey="";if(PV)PV.pause();if(src){try{src.stop()}catch(e){}src=null}Object.values(vids).forEach(v=>v.pause());$("bplay").innerHTML=IC.play+"Play reel";
  [...$("strip").children].forEach(d=>d.classList.remove("now"))}
 function tickPv(){if(!playing)return;const t=pos(),T=total();if(t>=T){stop();return}$("clock").textContent=Math.max(0,t).toFixed(3)+" s";
  players();const i=PV.frame(Math.max(0,t),true);                  // final look: transitions, ramps, push-in, film look
@@ -289,15 +367,15 @@ async function ensureClips(){
   // not in the catalogue: its length is unknown, so allow at least what the reel uses of it
   CL.push(it?{file:it.file,proxy:px,dur:it.dur,vertical:it.vertical,hdr:it.hdr,subject:it.subject,ids:[it.id],windows:[[it.start,it.end]],notPicked:true}
    :{file:s.file,proxy:px,dur:Math.max(...SH.shots.filter(x=>x.file==s.file).map(x=>x.in+span(x)))+0.05,vertical:false,subject:"(not in the clip catalogue)",ids:["?"],windows:[[0,0]],notPicked:true})}}
- $("clip").innerHTML=CL.map(c=>`<option value="${c.file}">${c.love?"\u2665 ":""}#${c.ids.join("/")} ${c.file} - ${c.subject.slice(0,55)}${c.notPicked?" (not in your picks)":""}</option>`).join("");}
-function note(t){document.body.insertAdjacentHTML("beforeend",`<p class='warn'>${t}</p>`)}
+ $("clip").innerHTML=CL.map(c=>`<option value="${c.file}">#${c.ids.join("/")}${c.love?" \u00b7 Love":""} ${c.file} - ${c.subject.slice(0,55)}${c.notPicked?" (not in your picks)":""}</option>`).join("");}
+function note(t){document.querySelector(".ph").insertAdjacentHTML("afterend",`<div class='box err'>${t}</div>`)}
 function start(){
  if(!SH||!SH.shots||!SH.shots.length){SH=null;$("bplay").disabled=$("bplayfrom").disabled=true;note("No shot list in the master file yet.");return}
  $("bplay").disabled=$("bplayfrom").disabled=false;
  $("trans").innerHTML=TRANS.map(([v,l])=>`<option value="${v}">${l}</option>`).join("");
  buildStrip();select(0);requestAnimationFrame(tickEd)}
 ensureClips().then(()=>{
- window.STUDIO.warmProxies(CL,(c,i,n)=>{let w=document.getElementById("warmnote");if(!w){w=document.createElement("div");w.id="warmnote";w.style.cssText="position:fixed;bottom:12px;right:12px;background:#000e;border:1px solid #444;border-radius:8px;padding:8px 12px;font-size:13px;z-index:99";document.body.appendChild(w)}
+ window.STUDIO.warmProxies(CL,(c,i,n)=>{let w=document.getElementById("warmnote");if(!w){w=document.createElement("div");w.id="warmnote";w.className="warmnote";document.body.appendChild(w)}
   if(!c){w.remove();return}w.textContent=`Preparing a preview of ${c.file} (${i+1} of ${n})... new picks take about a minute each the first time.`});
  start()});
 </script></body></html>

@@ -27,7 +27,7 @@
   const page = PAGES.find(p => p[0] === file) || PAGES[0];
   const section = page[1];
   window.STUDIO = { section, master: null };
-  // Graphite: pages that opt in (<html data-theme="graphite">) get the step rail and the new top bar.
+  // Graphite: pages that opt in (<html data-theme="graphite">) get the new top bar, with the steps as tabs.
   // Pages not converted yet keep the old bar, so the Studio can move over one page at a time.
   const GRAPHITE = document.documentElement.dataset.theme === "graphite";
   const ICON = {
@@ -51,6 +51,25 @@
   const ico = n => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n] || ""}</svg>`;
   window.STUDIO.icon = ico;
   window.STUDIO.graphite = GRAPHITE;
+  // Hover to play: no video plays by itself. It shows its frame and plays only while the mouse is over
+  // `area` (default: the video itself), then pauses where it is. Returns a function that says whether
+  // it is hovered, for previews drawn on a canvas (STUDIO.hovering(el) does the same for any element).
+  window.STUDIO.hoverPlay = function (v, area) {
+    area = area || v;
+    v.autoplay = false; v.removeAttribute("autoplay"); v.muted = true;
+    if (!v.paused) v.pause();
+    area.addEventListener("mouseenter", () => { area.dataset.hover = "1"; const p = v.play(); if (p) p.catch(() => {}); });
+    area.addEventListener("mouseleave", () => { delete area.dataset.hover; if (v.muted) v.pause(); });   // an unmuted video was started on purpose
+    return () => area.dataset.hover === "1";
+  };
+  window.STUDIO.hovering = function (el) {
+    if (!el.dataset.hoverWired) {
+      el.dataset.hoverWired = "1";
+      el.addEventListener("mouseenter", () => { el.dataset.hover = "1"; });
+      el.addEventListener("mouseleave", () => { delete el.dataset.hover; });
+    }
+    return el.dataset.hover === "1";
+  };
   const RAIL = { "index.html": ["Overview", "home"], "picks.html": ["Clips", "film"], "storyboard.html": ["Music", "music"],
     "transitions.html": ["Transitions", "swap"], "shots.html": ["Shots", "shots"], "look.html": ["Look", "look"], "post.html": ["Post", "send"] };
   // The project the server had open when this page loaded (it names it on every answer). Another
@@ -573,10 +592,10 @@
       s.style.color = m && m.saved || !section ? "#7fd18b" : "#999";
     }
   }
-  // Graphite rail: a dot per step. Filled grey = saved to the master, accent = unsaved edits, empty = not saved yet.
+  // Graphite steps: a dot per step. Filled grey = saved to the master, accent = unsaved edits, empty = not saved yet.
   function paintRail(d) {
-    document.querySelectorAll("#studioRail a.step[data-s]").forEach(a => {
-      const s = a.dataset.s, dot = a.querySelector(".dot"), m = window.STUDIO.master && window.STUDIO.master[s];
+    document.querySelectorAll("#studioSteps a.step[data-step]:not([data-step=\"\"])").forEach(a => {
+      const s = a.dataset.step, dot = a.querySelector(".dot"), m = window.STUDIO.master && window.STUDIO.master[s];
       const st = d.includes(s) ? "dirty" : m ? "saved" : "";
       dot.className = "dot " + st;
       const nm = (RAIL[a.getAttribute("href")] || [""])[0];
@@ -587,21 +606,19 @@
   window.STUDIO.paint = paint;
   window.STUDIO.save = save;
 
-  // Graphite chrome: the step rail on the left, a quiet top bar with one main button.
+  // Graphite chrome: one top bar. Reel name, the steps as tabs, then the reel's actions (Render is the one main button).
   function graphiteChrome() {
-    const rail = document.createElement("nav");
-    rail.id = "studioRail"; rail.setAttribute("aria-label", "Studio steps");
-    rail.innerHTML = `<a class="proj" href="index.html" title="This reel's overview">${ico("home")}<span class="k">Reel</span><span class="v" id="studioReelName">&nbsp;</span></a>` +
-      PAGES.filter(p => p[0] !== "index.html").map((p, i) => `<a class="step${p === page ? " on" : ""}" href="${p[0]}" data-s="${p[1] || ""}"${p === page ? ' aria-current="page"' : ""}>${ico(RAIL[p[0]][1])}<span class="lbl">${RAIL[p[0]][0]}</span><span class="dot"></span></a>`).join("") +
-      `<span class="grow"></span><a class="step" href="projects.html" title="All your reels: open another one or start a new one">${ico("grid")}<span class="lbl">All reels</span></a>`;
-    document.body.prepend(rail);
     const bar = document.createElement("div");
     bar.id = "studioBar";
     const help = document.querySelector(".help");
-    bar.innerHTML = (help ? `<button class="btn ghost icon" id="studioHelp" title="How this page works" aria-label="How this page works" aria-expanded="false">${ico("help")}</button>` : "") +
-      `<span class="sp"></span><span id="studioRender" role="button" tabindex="0">...</span><span id="studioStatus"></span>` +
+    bar.innerHTML = `<a class="proj" href="projects.html" title="All your reels: open another one or start a new one">${ico("grid")}<span class="v" id="studioReelName">Reels</span></a>` +
+      `<nav id="studioSteps" aria-label="Studio steps">` +
+      PAGES.map(p => `<a class="step${p === page ? " on" : ""}${p[1] ? "" : " home"}" href="${p[0]}" data-step="${p[1] || ""}" title="${RAIL[p[0]][0]}"${p === page ? ' aria-current="page"' : ""}>${ico(RAIL[p[0]][1])}${p[1] ? `<span class="lbl">${RAIL[p[0]][0]}</span><span class="dot"></span>` : ""}</a>`).join("") +
+      `</nav><span class="sp"></span>` +
+      (help ? `<button class="btn ghost icon" id="studioHelp" title="How this page works" aria-label="How this page works" aria-expanded="false">${ico("help")}</button>` : "") +
+      `<span id="studioRender" role="button" tabindex="0">...</span><span id="studioStatus"></span>` +
       `<button class="btn ghost" id="studioSave" title="Saves every unsaved change, on every console (Ctrl+S)">Save</button>` +
-      `<button class="btn" id="studioExportBtn" title="Export files for Instagram or for keeping">${ico("up")} Export</button>` +
+      `<button class="btn" id="studioExportBtn" title="Export files for Instagram or for keeping">${ico("up")}<span class="lbl">Export</span></button>` +
       `<button class="btn primary" id="studioRenderBtn" title="Render the reel to watch here: quick preview or best quality">${ico("play")} Render ${ico("chev")}</button>`;
     document.body.prepend(bar);
     if (help) {

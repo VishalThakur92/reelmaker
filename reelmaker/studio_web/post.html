@@ -1,63 +1,73 @@
-<!DOCTYPE html><html><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Studio - post</title>
+<!DOCTYPE html><html data-theme="graphite"><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Post</title>
+<link rel="stylesheet" href="studio.css">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#111;color:#eee;font:14px/1.45 system-ui,Segoe UI,sans-serif;padding:16px}
-h1{font-size:21px;margin:0 0 4px}h2{font-size:16px;margin:0 0 8px}.mut{color:#999}
-.top{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
-.pv{flex:0 0 240px;position:sticky;top:60px}.pv canvas{width:240px;height:427px;background:#000;border-radius:8px;display:block}
-.note{font-size:12px;color:#999;margin-top:6px}.warn{color:#f3c37a}
-.col{flex:1 1 560px;min-width:380px;display:flex;flex-direction:column;gap:14px}
-.panel{background:#181818;border-radius:10px;padding:14px}
-.btn{background:#262626;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 10px;cursor:pointer;font-weight:600;font-size:13px;font-family:inherit}
-.btn:hover{border-color:#888}.btn.pri{background:#45b3e0;color:#000;border:0}.btn.copy{background:#2c6b45;border-color:#3fa66b}.btn.big{font-size:15px;padding:9px 14px}
-input[type=text],textarea{width:100%;background:#0c0c0c;color:#eee;border:1px solid #444;border-radius:6px;padding:7px 9px;font:14px/1.45 system-ui,Segoe UI,sans-serif}
+.top{display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap}
+.pv{flex:0 0 auto;position:sticky;top:calc(var(--bar-h) + 24px)}
+/* as tall as the window allows (the reel is 9:16), between a small and a large screen's size */
+.pv canvas{height:clamp(427px,calc(100vh - var(--bar-h) - 140px),880px);width:auto;aspect-ratio:9/16;background:#000;border-radius:12px;display:block;cursor:pointer}
+.pv .note{width:0;min-width:100%}
+.note{font-size:12px;color:var(--mu);margin-top:6px}.warn{color:var(--bad)}
+.col{flex:1 1 420px;min-width:340px;max-width:760px;display:flex;flex-direction:column}
+.sh{display:flex;align-items:center;gap:10px;margin:32px 0 12px}html[data-theme] .sh h2{margin:0;flex:1}
+.col>section:first-child .sh{margin-top:0}
+h2 .x{color:var(--mu);font-weight:400;margin-left:6px}
+input[type=text],textarea{width:100%;background:var(--panel-2);color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);padding:7px 10px;font:14px/1.45 var(--font)}
+input[type=text]:focus,textarea:focus{outline:none;border-color:var(--tx-2)}
+input[type=range],input[type=radio]{accent-color:var(--ac)}
 textarea{resize:vertical;min-height:120px}
-.row{display:flex;gap:10px;align-items:center;margin:6px 0}.row .l{width:120px;flex:0 0 120px;color:#bbb}
-.sw{position:relative;display:inline-block;width:42px;height:22px;flex:0 0 42px}.sw input{opacity:0;width:0;height:0}
-.sw span{position:absolute;inset:0;background:#555;border-radius:11px;cursor:pointer;transition:.15s}.sw span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
-.sw input:checked+span{background:#3fa66b}.sw input:checked+span:before{transform:translateX(20px)}
-.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{background:#222;border:1px solid #444;border-radius:14px;padding:3px 10px;font-size:13px;cursor:pointer}.chip:hover{border-color:#45b3e0}
-.cap{border:2px solid #2a2a2a;border-radius:8px;padding:10px;margin-top:10px;background:#141414}.cap.on{border-color:#45b3e0;background:#10222b}
-.cap .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}.cap .hd b{flex:1}.cap .cnt{font-size:12px;color:#999;margin-top:4px}
-.tags{font:600 14px ui-monospace,Consolas,monospace;color:#7fc4e8}
-ul.tips{margin:4px 0 0 18px;padding:0}ul.tips li{margin:4px 0}
-#toastC{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#2c6b45;color:#fff;padding:8px 16px;border-radius:8px;font-weight:600;opacity:0;transition:.2s;pointer-events:none;z-index:99}
+.row{display:flex;gap:12px;align-items:center;margin:8px 0}.row .l{width:88px;flex:0 0 88px;color:var(--tx-2)}
+.mono{font:500 13px var(--mono);color:var(--tx-2)}
+.sw{position:relative;display:inline-block;width:36px;height:20px;flex:0 0 36px}.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;background:var(--line-2);border-radius:10px;cursor:pointer;transition:.15s}.sw span:before{content:"";position:absolute;width:14px;height:14px;left:3px;top:3px;background:var(--tx);border-radius:50%;transition:.15s}
+.sw input:checked+span{background:var(--ac)}.sw input:checked+span:before{transform:translateX(16px);background:var(--on-ac)}
+.sw input:focus-visible+span{outline:2px solid var(--ac);outline-offset:2px}
+.cap{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px;background:var(--panel)}.cap.on{border-color:var(--ac)}
+.cap .hd{display:flex;align-items:center;gap:8px;margin-bottom:8px}.cap .hd b{flex:1;font-weight:600}.cap .cnt{font-size:12px;color:var(--mu);margin-top:6px}
+#extras>div:first-child{margin-top:0!important}#extras b{font-weight:500;color:var(--tx-2)}#extras input{margin-top:6px}
+#music{font-size:13px;color:var(--tx-2)}#music b{color:var(--tx);font-weight:600}#music li{margin:4px 0}
+ul.tips{margin:0 0 0 18px;padding:0;color:var(--tx-2)}ul.tips li{margin:4px 0}
+#toastC{position:fixed;left:calc(50% + var(--rail-w) / 2);bottom:24px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line-2);color:var(--tx);padding:8px 16px;border-radius:var(--r);font-weight:500;font-size:13px;box-shadow:0 12px 40px rgba(0,0,0,.5);opacity:0;transition:.2s;pointer-events:none;z-index:99}
 </style></head><body>
-<h1>Post</h1>
-<div class="mut">Everything you paste into Instagram, ready to copy: pick a caption version, check the hashtags, press <b>Copy</b>. The hook text is the only part that goes into the video itself; switch it on and <b>Render</b>. <b>Save</b> keeps your edits.</div>
-<div class="top" style="margin-top:12px">
- <div class="pv"><canvas id="pv" width="360" height="640"></canvas><div class="note" id="pvNote">The opening of your reel, looping, with the hook text as it will be burned in.</div></div>
+<div class="ph">
+ <div><h1>Post</h1><div class="sub">Everything you paste into Instagram, ready to copy.</div></div>
+</div>
+<div class="help" hidden>
+ Pick a caption version, check the hashtags, press <b>Copy</b>. <b>Save</b> keeps your edits.<br><br>
+ <b>Hook text</b> is the only part burned into the video: switch it on and <b>Render</b>. Viewers decide in the first second; a short line (under about 35 characters) reads best. Emoji do not show in burned-in text, so keep them for the caption.<br><br>
+ <b>Caption.</b> Only the first line or so shows before &ldquo;&hellip;more&rdquo;, so it has to hook. Place names help Instagram search find the reel; inviting people to send it to a friend helps it reach people who don't follow you. Edit any version freely.<br><br>
+ <b>Hashtags.</b> Instagram allows at most 5. Specific beats generic: skip #reels, #viral, #explore.
+</div>
+<div class="top">
+ <div class="pv"><canvas id="pv" width="540" height="960"></canvas><div class="note" id="pvNote">The opening with the hook as it will be burned in. Hover to play it.</div></div>
  <div class="col">
-  <div class="panel">
-   <h2>Hook text <span class="mut" style="font-size:12px;font-weight:400">&middot; burned into the first seconds of the video</span></h2>
-   <div class="note" style="margin-top:0">Viewers decide in the first second whether to keep watching. A short line (under about 35 characters reads best) gives them a reason. Emoji do not show in burned-in text; use them in the caption instead.</div>
+  <section>
+   <div class="sh"><h2>Hook text<span class="x">in the video</span></h2></div>
    <div class="row"><span class="l">Show it</span><label class="sw"><input type="checkbox" id="hOn"><span></span></label><span class="note" id="hOnTxt" style="margin:0"></span></div>
    <div class="row"><span class="l">Text</span><input type="text" id="hText" maxlength="120"></div>
-   <div class="row"><span class="l">Stays up</span><input type="range" id="hDur" min="0.8" max="4" step="0.1" style="flex:1"><span id="hDurL" style="width:52px;text-align:right;font:600 13px ui-monospace,Consolas,monospace"></span></div>
+   <div class="row"><span class="l">Stays up</span><input type="range" id="hDur" min="0.8" max="4" step="0.1" style="flex:1"><span id="hDurL" class="mono" style="width:52px;text-align:right"></span></div>
    <div class="note warn" id="hWarn"></div>
-   <div class="row" style="align-items:flex-start"><span class="l">Ideas</span><div class="chips" id="hOpts"></div></div>
-  </div>
-  <div class="panel">
-   <div style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1">Caption</h2><button class="btn copy big" id="copyAll">Copy caption + hashtags</button></div>
-   <div class="note">Only the first line or so shows before "&hellip;more", so it has to hook. Place names help Instagram search find the reel; a line inviting people to send it to a friend helps it reach people who don't follow you. Edit any version freely.</div>
+   <div class="row" style="align-items:flex-start"><span class="l" style="padding-top:4px">Ideas</span><div class="chips" id="hOpts"></div></div>
+  </section>
+  <section>
+   <div class="sh"><h2>Caption</h2><button class="btn copy" id="copyAll">Copy caption + hashtags</button></div>
    <div id="caps"></div>
-  </div>
-  <div class="panel">
-   <div style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1">Hashtags</h2><button class="btn copy" id="copyTags">Copy</button></div>
-   <div class="note" style="margin-top:2px">Instagram allows at most 5 per post. Specific beats generic: skip #reels, #viral, #explore.</div>
-   <input type="text" id="tags" style="margin-top:8px"><div class="note" id="tagNote"></div>
-  </div>
-  <div class="panel">
-   <h2>Music in Instagram <span class="mut" style="font-size:12px;font-weight:400">&middot; for the "no music" export</span></h2>
-   <div id="music" class="note" style="margin-top:0;font-size:13px;color:#ccc"></div>
-  </div>
-  <div class="panel">
-   <h2>Details</h2>
+  </section>
+  <section>
+   <div class="sh"><h2>Hashtags</h2><button class="btn copy" id="copyTags">Copy</button></div>
+   <input type="text" id="tags"><div class="note" id="tagNote"></div>
+  </section>
+  <section>
+   <div class="sh"><h2>Music in Instagram<span class="x">for the no-music export</span></h2></div>
+   <div id="music"></div>
+  </section>
+  <section>
+   <div class="sh"><h2>Details</h2></div>
    <div id="extras"></div>
-  </div>
-  <div class="panel">
-   <h2>Before you post</h2>
+  </section>
+  <section>
+   <div class="sh"><h2>Before you post</h2></div>
    <ul class="tips" id="tips"></ul>
-  </div>
+  </section>
  </div>
 </div>
 <div id="toastC"></div>
@@ -86,7 +96,7 @@ $("hDur").oninput=()=>{POST.hook.dur=+$("hDur").value;store();paintHook()};
 function capText(){const c=POST.captions[POST.chosen]||POST.captions[0];return c?c.text:""}
 function tagsText(){return POST.hashtags.slice(0,5).join(" ")}     // Instagram allows 5
 function paintCaps(){const box=$("caps");box.innerHTML="";
- if(!POST.captions.length){box.innerHTML="<div class='note warn'>No caption drafts yet. Ask Claude to \"write the post for this reel\".</div>";return}
+ if(!POST.captions.length){box.innerHTML="<div class='empty' style='margin-top:0;padding:24px'>No caption drafts yet. Ask Claude to \"write the post for this reel\".</div>";return}
  POST.captions.forEach((c,i)=>{const d=document.createElement("div");d.className="cap"+(i===POST.chosen?" on":"");
   d.innerHTML=`<div class="hd"><label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="radio" name="cap" ${i===POST.chosen?"checked":""}><b></b></label><button class="btn copy">Copy</button></div><textarea></textarea><div class="cnt"></div>`;
   d.querySelector("b").textContent=c.label||("Version "+(i+1));const ta=d.querySelector("textarea");ta.value=c.text||"";
@@ -125,7 +135,8 @@ function paintMusic(){const R=window.STUDIO.reel(),mu=R&&R.music||{},sh=R&&R.sho
   If the song is not in Instagram's library, use the normal export with the song in the file instead (it can be muted if a rights holder claims it).`}
 function paint(){paintHook();paintCaps();paintTags();paintMusic();paintExtras();paintTips()}
 paint();
-// ---------- preview: the reel's opening, looping, with the hook text as the renderer burns it in
+// ---------- preview: the reel's opening, with the hook text as the renderer burns it in. It shows a
+// still frame (with the hook up) and loops only while the mouse is over it.
 // (captions.py "hook" style: Arial Black 96 px on a 1920-high frame, white, dark outline, top
 // margin 300 px, wrapped at 16 characters, a quick pop-in)
 let CAT=[],CL=[],P=null,t0=performance.now();
@@ -135,8 +146,20 @@ function drawHook(g,W,H,t){const h=POST.hook;if(!h.on||!h.text||t<0.12||t>h.dur)
  const lines=wrap(h.text,16),fs=96*H/1920,lh=fs*1.12,u=t-0.12,a=Math.min(1,u/0.08,(h.dur-t)/0.08),sc=u<0.13?0.7+0.34*u/0.13:u<0.2?1.04-0.04*(u-0.13)/0.07:1;
  g.save();g.globalAlpha=Math.max(0,a);g.font=`900 ${fs}px "Arial Black", Arial, sans-serif`;g.textAlign="center";g.textBaseline="top";g.lineJoin="round";
  g.translate(W/2,300*H/1920);g.scale(sc,sc);lines.forEach((l,i)=>{g.lineWidth=2*8*H/1920;g.strokeStyle="#101010";g.strokeText(l,0,i*lh);g.fillStyle="#fff";g.fillText(l,0,i*lh)});g.restore()}
-function tick(){const R=window.STUDIO.reel();if(P&&R&&R.shots&&R.shots.length){const loopLen=Math.min(R.shots.reduce((a,s)=>a+s.dur,0),Math.max(2.5,(+POST.hook.dur||2.2)+0.8));
-  const t=((performance.now()-t0)/1000)%loopLen;P.frame(t,true);const cv=$("pv");drawHook(cv.getContext("2d"),cv.width,cv.height,t)}requestAnimationFrame(tick)}
+// The still is redrawn only when something it shows changes, or while its video is still loading or seeking.
+let wasHover=false,stillSig="",settle=0;
+function tick(){const R=window.STUDIO.reel(),cv=$("pv"),now=performance.now();
+ if(P&&R&&R.shots&&R.shots.length){const total=R.shots.reduce((a,s)=>a+s.dur,0),dur=+POST.hook.dur||2.2,loopLen=Math.min(total,Math.max(2.5,dur+0.8));
+  const hov=window.STUDIO.hovering(cv);
+  if(hov){if(!wasHover)t0=now;
+   const t=((now-t0)/1000)%loopLen;P.frame(t,true);drawHook(cv.getContext("2d"),cv.width,cv.height,t)}
+  else{if(wasHover){P.pause();settle=now+1500}
+   const ts=Math.min(loopLen,Math.max(0.45,dur*0.5),Math.max(0.33,dur-0.1));   // after the pop-in, before the text leaves
+   const sig=JSON.stringify([POST.hook,R.shots[0],total]);if(sig!==stillSig){stillSig=sig;settle=now+1500}
+   const busy=[...P.vids.values()].some(e=>!e.v.error&&(e.v.readyState<2||e.v.seeking));
+   if(busy||now<settle){P.frame(ts,false);drawHook(cv.getContext("2d"),cv.width,cv.height,ts)}}
+  wasHover=hov}
+ requestAnimationFrame(tick)}
 fetch("clips.json").then(r=>r.ok?r.json():[]).catch(()=>[]).then(c=>{CAT=c;CL=window.STUDIO.pickedClips(CAT);
  if(!window.STUDIO.reel()){$("pvNote").textContent="No reel yet: the preview appears once the storyboard has shots.";return}
  P=new PFX.Player({canvas:$("pv"),getReel:()=>window.STUDIO.reel(),clipOf});requestAnimationFrame(tick)});

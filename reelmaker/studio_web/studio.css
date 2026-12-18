@@ -5,7 +5,7 @@
 
 :root {
   --bg: #141414;        /* page */
-  --rail: #0e0e0e;      /* step rail, top bar */
+  --rail: #0e0e0e;      /* top bar, bottom bars */
   --panel: #1b1b1b;     /* raised boxes */
   --panel-2: #232323;   /* hover, inputs */
   --line: #2a2a2a;      /* hairlines */
@@ -19,7 +19,7 @@
   --bad: #e5645a;       /* errors only */
   --bad-soft: rgba(229, 100, 90, .12);
   --r: 8px;
-  --rail-w: 196px;
+  --rail-w: 0px;        /* no side rail: the steps are tabs in the top bar */
   --bar-h: 52px;
   --font: system-ui, "Segoe UI", -apple-system, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -30,7 +30,7 @@
 html[data-theme=graphite] body {
   margin: 0; background: var(--bg); color: var(--tx);
   font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased;
-  padding: calc(var(--bar-h) + 24px) 32px 48px calc(var(--rail-w) + 32px) !important;
+  padding: calc(var(--bar-h) + 24px) 32px 48px !important;
 }
 
 /* ---------- type ---------- */
@@ -44,9 +44,10 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 .sec-tx { color: var(--tx-2) }
 
 /* ---------- page header ---------- */
-.ph { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px }
-.ph .sub { color: var(--tx-2); margin-top: 4px }
-.ph .tools { display: flex; align-items: center; gap: 8px }
+/* :has(h1) keeps this off other .ph elements (the Shots filmstrip playhead) */
+.ph:has(h1) { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px }
+.ph:has(h1) .sub { color: var(--tx-2); margin-top: 4px }
+.ph:has(h1) .tools { display: flex; align-items: center; gap: 8px }
 
 /* ---------- buttons ---------- */
 .btn {
@@ -87,37 +88,25 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 .chip:hover { border-color: #666 }
 .chip.off { color: var(--mu); border-style: dashed; text-decoration: line-through; text-decoration-color: var(--mu) }
 
-/* ---------- step rail ---------- */
-#studioRail {
-  position: fixed; top: 0; left: 0; bottom: 0; width: var(--rail-w); z-index: 9998;
-  background: var(--rail); border-right: 1px solid var(--line);
-  display: flex; flex-direction: column; padding: 14px 10px; font: 13px var(--font)
-}
-#studioRail .proj { display: block; padding: 6px 10px 14px; text-decoration: none; color: var(--tx); border-bottom: 1px solid var(--line); margin-bottom: 10px }
-#studioRail .proj .k { display: block; font-size: 11px; color: var(--mu); letter-spacing: .02em }
-#studioRail .proj .v { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-#studioRail .proj:hover .k { color: var(--tx-2) }
-#studioRail a.step {
-  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--r);
-  color: var(--tx-2); text-decoration: none; white-space: nowrap
-}
-#studioRail a.step:hover { background: var(--panel); color: var(--tx) }
-#studioRail a.step.on { background: var(--panel-2); color: var(--tx) }
-#studioRail a.step .num { width: 14px; color: var(--mu); font-size: 12px; text-align: right }
-#studioRail a.step .lbl { flex: 1; overflow: hidden; text-overflow: ellipsis }
-#studioRail .dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--line-2); flex: 0 0 7px }
-#studioRail .dot.saved { background: var(--tx-2); border-color: var(--tx-2) }
-#studioRail .dot.dirty { background: var(--ac); border-color: var(--ac) }
-#studioRail .grow { flex: 1 }
-#studioRail .foot { padding: 10px; font-size: 11px; color: var(--mu); line-height: 1.6 }
-#studioRail .foot span { display: block }
-
 /* ---------- top bar ---------- */
 #studioBar {
-  position: fixed; top: 0; left: var(--rail-w); right: 0; height: var(--bar-h); z-index: 9999;
-  background: rgba(20, 20, 20, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
-  display: flex; align-items: center; gap: 8px; padding: 0 20px 0 24px; font: 13px var(--font)
+  position: fixed; top: 0; left: 0; right: 0; height: var(--bar-h); z-index: 9999;
+  background: var(--rail); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 6px; padding: 0 16px; font: 13px var(--font)
 }
+#studioBar .proj { display: flex; align-items: center; gap: 8px; max-width: 180px; padding: 0 10px; height: 32px; border-radius: var(--r); color: var(--tx); text-decoration: none; font-weight: 600; flex-shrink: 1; min-width: 0 }
+#studioBar .proj .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#studioBar .proj .ico { color: var(--mu) }
+#studioBar .proj:hover { background: var(--panel-2) }
+#studioSteps { display: flex; align-items: center; gap: 2px; margin-left: 8px; padding-left: 12px; border-left: 1px solid var(--line); flex-shrink: 0 }
+#studioSteps a.step { position: relative; display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 11px; border-radius: var(--r); color: var(--tx-2); text-decoration: none; white-space: nowrap }
+#studioSteps a.step.home { padding: 0 9px }
+#studioSteps a.step:hover { background: var(--panel); color: var(--tx) }
+#studioSteps a.step.on { background: var(--panel-2); color: var(--tx) }
+#studioSteps a.step.on::after { content: ""; position: absolute; left: 11px; right: 11px; bottom: -9px; height: 2px; border-radius: 1px; background: var(--ac) }
+#studioSteps .dot { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--line-2); flex: 0 0 6px }
+#studioSteps .dot.saved { background: var(--tx-2); border-color: var(--tx-2) }
+#studioSteps .dot.dirty { background: var(--ac); border-color: var(--ac) }
 #studioBar .sp { flex: 1 }
 #studioStatus { color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4em; flex-shrink: 2; margin-right: 6px }
 #studioStatus.dirty { color: var(--ac) }
@@ -185,17 +174,36 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioWatch video { height: min(80vh, 860px); aspect-ratio: 9/16; background: #000; border-radius: 8px; display: block }
 #studioWatch .row { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font: 13px var(--font); color: var(--tx-2) }
 
-/* ---------- narrow windows: the rail folds to icons ---------- */
-@media (max-width: 1000px) {
-  :root { --rail-w: 60px }
-  html[data-theme=graphite] body { padding-left: calc(var(--rail-w) + 20px) !important; padding-right: 20px !important }
-  #studioRail { padding: 14px 8px }
-  #studioRail .proj { padding: 6px 4px 12px; text-align: center }
-  #studioRail .proj .k, #studioRail .proj .v, #studioRail .foot { display: none }
-  #studioRail .proj .ico { display: inline-block }
-  #studioRail a.step { justify-content: center; padding: 9px 0; position: relative }
-  #studioRail a.step .lbl { display: none }
-  #studioRail a.step .dot { position: absolute; top: 6px; right: 8px }
-  #studioBar #studioStatus { display: none }
+/* ---------- narrower windows: drop the least needed text first ---------- */
+@media (max-width: 1600px) { #studioRender span[style] { display: none } }
+@media (max-width: 1320px) { #studioBar #studioStatus { display: none } #studioExportBtn .lbl { display: none } #studioExportBtn { width: 32px; padding: 0; justify-content: center } }
+@media (max-width: 1100px) { #studioSteps a.step .lbl { display: none } #studioSteps a.step { padding: 0 9px } #studioBar .proj { max-width: 130px } }
+@media (max-width: 900px) { html[data-theme=graphite] body { padding-left: 16px !important; padding-right: 16px !important } #studioBar .proj .v { display: none } }
+
+/* ---------- pages without the rail (Projects): <html data-theme="graphite" class="norail"> ---------- */
+html.norail body { padding: 48px 40px 64px !important; max-width: 1100px; margin: 0 auto !important }
+
+/* ---------- shared form controls and parts (merged from the converted pages) ---------- */
+html[data-theme=graphite] a.btn { text-decoration: none }
+html[data-theme=graphite] a.btn.primary { color: var(--on-ac) }
+html[data-theme=graphite] select, html[data-theme=graphite] input[type=text], html[data-theme=graphite] input[type=number], html[data-theme=graphite] input:not([type]) {
+  height: 32px; background: var(--panel-2); color: var(--tx); border: 1px solid var(--line-2); border-radius: var(--r);
+  padding: 0 8px; font: 13px var(--font); min-width: 0; max-width: 100%
 }
-@media (min-width: 1001px) { #studioRail .proj .ico { display: none } }
+html[data-theme=graphite] select:hover, html[data-theme=graphite] input:not([type=range]):not([type=checkbox]):not([type=radio]):hover { border-color: #4a4a4a }
+html[data-theme=graphite] select:focus, html[data-theme=graphite] input:not([type=range]):not([type=checkbox]):not([type=radio]):focus, html[data-theme=graphite] textarea:focus { outline: none; border-color: var(--tx-2) }
+input[type=range]:focus-visible, input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px }
+html[data-theme=graphite] textarea { background: var(--panel-2); color: var(--tx); border: 1px solid var(--line-2); border-radius: var(--r); padding: 7px 10px; font: 14px/1.45 var(--font) }
+html[data-theme=graphite] input::placeholder, html[data-theme=graphite] textarea::placeholder { color: var(--mu) }
+html[data-theme=graphite] select:disabled, html[data-theme=graphite] input:disabled { opacity: .5 }
+input[type=range], input[type=radio], input[type=checkbox] { accent-color: var(--ac) }
+kbd { font: 11px var(--mono); background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 5px; color: var(--tx) }
+.tag { display: inline-flex; align-items: center; height: 20px; font-size: 11px; padding: 0 8px; border-radius: 10px; border: 1px solid var(--line-2); color: var(--tx-2) }
+.err { color: var(--bad); font-size: 13px }
+.err:empty { display: none }
+details.more { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px }
+details.more > summary { cursor: pointer; color: var(--tx-2); font-size: 13px; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 6px; user-select: none }
+details.more > summary::-webkit-details-marker { display: none }
+details.more > summary:hover { color: var(--tx) }
+
+@media (max-width: 1250px) { #studioRender { font-size: 0; gap: 0; min-width: 0 } #studioRender .ico { width: 16px; height: 16px } #studioBar .proj { max-width: 120px } }
