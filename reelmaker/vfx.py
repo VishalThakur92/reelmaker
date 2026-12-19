@@ -442,7 +442,7 @@ def auto_exposure(log_avg: float, p995: float, highlight_share: float, scene: st
 
 # Highlight shoulder, after the look: as a pixel's brightest channel (max RGB)
 # nears white, its chroma eases off (OKLab a, b scaled by 1 - s at constant L,
-# s = SHOULDER_DESAT * t**2 over the top 12%), then one gain on linear RGB puts
+# s = SHOULDER_DESAT * t**3 over the top 12.5%), then one gain on linear RGB puts
 # back the pixel's own display luminance (BT.1886, gamma 2.4). So hue holds,
 # luminance holds, and a clipped channel comes back below 255: a sky runs into
 # white instead of hitting a flat one-channel clip. White stays 1.0 and
@@ -455,9 +455,16 @@ def auto_exposure(log_avg: float, p995: float, highlight_share: float, scene: st
 # output got darker as the input got brighter (luminance -64..-77% at full
 # level) and 38% of random rays went backwards; a grey mix in linear light
 # held luminance but turned blue 9-13 deg toward purple.
-SHOULDER_KNEE = 0.88
+# The knee sits on a lattice point of the 65^3 cube (56/64), so every cell below
+# it is exact identity: at 0.88 the cells straddling it moved saturated colours
+# with a near-zero channel up to 6 codes below the knee (now 16-bit rounding,
+# 0.004). The cube of t: that near-zero channel is lifted as s**(1/2.4) once
+# encoded, so with t**2 its slope at the knee was unbounded (~23 codes per code
+# just above it; t**3: <= 3) and the first cell above the knee was off by more
+# than a code for 5.5% of colours (0.9% now).
+SHOULDER_KNEE = 56 / 64
 SHOULDER_DESAT = 0.5
-SHOULDER_POWER = 2.0
+SHOULDER_POWER = 3.0
 SHOULDER_GAMMA = 2.4   # display EOTF the luminance is held in (BT.1886)
 SHOULDER_SIZE = 65
 
@@ -495,7 +502,7 @@ def shoulder_cube(size: int = SHOULDER_SIZE, **kw) -> str:
     return "\n".join(lines) + "\n"
 
 
-SHOULDER_FILE = "reelmaker_shoulder_v3.cube"
+SHOULDER_FILE = "reelmaker_shoulder_v4.cube"
 
 
 _SHOULDER_TEXT: str | None = None

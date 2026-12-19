@@ -260,7 +260,7 @@ Each shot is graded in 16-bit RGB between one zscale conversion in and one out
    Grey-Edge, bright pixels, grey pixels) read 8–14% casts into correctly balanced iPhone
    clips — skies and water — which is more than the 10% test cast it was meant to remove.
 2. **Film look** — the LUT, at its strength.
-3. **Highlight shoulder** — as a pixel's brightest channel passes 0.88, its chroma eases off
+3. **Highlight shoulder** — as a pixel's brightest channel passes 0.875, its chroma eases off
    (OKLab, at constant lightness) and one gain puts back its display luminance, so skies run
    into white instead of hitting a one-channel clip. Hue and luminance are kept, white stays
    1.0 and nothing below the knee changes. On saturated ramps (R, G, B, C, M, Y, 0.5 → 1.0)
