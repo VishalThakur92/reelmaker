@@ -287,6 +287,132 @@ def write_generated(folder: Path, name: str, text: str) -> Path:
     return p
 
 
+# The per-shot grade (scene contrast, saturation and gamma, warmth, the look's
+# saturation, warmth, contrast and brightness), as one 3D LUT inside the 16-bit
+# block. These used to be eq and colorbalance filters ahead of it, and eq only
+# takes 8 bits: every HDR shot was cut to 8 bits before the grade even when
+# libplacebo had kept 10. The cube reproduces what those filters do (colorbalance
+# to 0.004 codes, eq including its rounding: see eq_codes).
+# An op is ("eq", contrast, brightness, gamma, saturation) or ("cb", {colorbalance
+# options}), applied in order as the filters were.
+GRADE_SIZE = 65
+_KR, _KB = 0.2126, 0.0722
+_KG = 1.0 - _KR - _KB
+
+
+def _rgb_to_codes(rgb):
+    """Full-range R'G'B' (0..1) -> 8-bit-scale limited-range Y, Cb, Cr (floats)."""
+    y = rgb @ np.array([_KR, _KG, _KB])
+    cb = (rgb[..., 2] - y) / (2 * (1 - _KB))
+    cr = (rgb[..., 0] - y) / (2 * (1 - _KR))
+    return 16 + 219 * y, 128 + 224 * cb, 128 + 224 * cr
+
+
+def _codes_to_rgb(Y, Cb, Cr):
+    y = (Y - 16) / 219
+    pb, pr = (Cb - 128) / 224, (Cr - 128) / 224
+    r = y + 2 * (1 - _KR) * pr
+    b = y + 2 * (1 - _KB) * pb
+    g = (y - _KR * r - _KB * b) / _KG
+    return np.clip(np.stack([r, g, b], axis=-1), 0.0, 1.0)
+
+
+# eq's own rounding, reproduced so moving the grade into the block does not
+# change the picture: its fixed-point path (gamma 1) truncates and pivots one
+# code low, and its gamma path scales by 256 and truncates. Averaged over a
+# continuous input these are the offsets below (bit-exact against ffmpeg 8.1 on
+# every 8-bit code with the integer model; brightness aside).
+EQ_ROUNDING = True
+
+
+def eq_codes(Y, C1, C2, contrast=1.0, brightness=0.0, gamma=1.0, saturation=1.0,
+             rounding: bool | None = None):
+    """ffmpeg's eq on 8-bit-scale codes: luma v = contrast*(Y/255 - 0.5) + 0.5 +
+    brightness, clipped, then v**(1/gamma); chroma scaled by saturation about 128."""
+    rounding = EQ_ROUNDING if rounding is None else rounding
+
+    def fixed(x, c, b):
+        if not rounding:
+            return np.clip(c * (x - 128.0) + 128.0 + 255.0 * b, 0.0, 255.0)
+        cfp = int(c * 256 * 16)
+        # (eq quantises brightness to 0.01 with float truncation, off by up to
+        # 3 codes either way; that part is not reproduced)
+        off = 127 - cfp // 32 + 255.0 * b
+        return np.clip(x * cfp / 4096.0 - 0.5 + off, 0.0, 255.0)
+
+    if contrast == 1.0 and brightness == 0.0 and gamma == 1.0:
+        Yo = Y
+    elif gamma == 1.0 and abs(contrast) < 7.9:
+        Yo = fixed(Y, contrast, brightness)
+    else:
+        v = np.clip(contrast * (Y / 255.0 - 0.5) + 0.5 + brightness, 0.0, 1.0) ** (1.0 / gamma)
+        Yo = np.clip(256.0 * v - 0.5, 0.0, 255.0) if rounding else 255.0 * v
+    if saturation == 1.0:
+        return Yo, C1, C2
+    return Yo, fixed(C1, saturation, 0.0), fixed(C2, saturation, 0.0)
+
+
+def colorbalance_rgb(rgb, rs=0.0, gs=0.0, bs=0.0, rm=0.0, gm=0.0, bm=0.0,
+                     rh=0.0, gh=0.0, bh=0.0):
+    """ffmpeg's colorbalance (without preserve-lightness), measured identical to
+    0.004 codes on a 33^3 lattice in gbrp16le."""
+    a, b, sc = 4.0, 0.333, 0.7
+    l = rgb.max(axis=-1) + rgb.min(axis=-1)
+    ws = np.clip((b - l) * a + 0.5, 0, 1) * sc
+    wm = np.clip((l - b) * a + 0.5, 0, 1) * np.clip((1.0 - l - b) * a + 0.5, 0, 1) * sc
+    wh = np.clip((l + b - 1) * a + 0.5, 0, 1) * sc
+    out = np.empty_like(rgb)
+    for i, (s, m, h) in enumerate(((rs, rm, rh), (gs, gm, gh), (bs, bm, bh))):
+        out[..., i] = np.clip(rgb[..., i] + s * ws + m * wm + h * wh, 0.0, 1.0)
+    return out
+
+
+def grade_apply(rgb, ops) -> np.ndarray:
+    """Apply grade ops to full-range R'G'B'. Consecutive eq ops stay in YUV (as
+    the filters did, so only colorbalance and the end clip to RGB)."""
+    rgb = np.asarray(rgb, dtype=np.float64)
+    yuv = None
+    for op in ops:
+        if op[0] == "eq":
+            if yuv is None:
+                yuv = _rgb_to_codes(rgb)
+            yuv = eq_codes(*yuv, *op[1:])
+        elif op[0] == "cb":
+            if yuv is not None:
+                rgb, yuv = _codes_to_rgb(*yuv), None
+            rgb = colorbalance_rgb(rgb, **op[1])
+        else:
+            raise ValueError(f"unknown grade op {op[0]!r}")
+    return _codes_to_rgb(*yuv) if yuv is not None else np.clip(rgb, 0.0, 1.0)
+
+
+def grade_cube(ops, size: int = GRADE_SIZE) -> str:
+    g = np.linspace(0.0, 1.0, size)
+    b, gg, r = np.meshgrid(g, g, g, indexing="ij")
+    out = grade_apply(np.stack([r, gg, b], axis=-1).reshape(-1, 3), ops)
+    lines = [f"# reelmaker grade {ops!r}", f"LUT_3D_SIZE {size}"]
+    lines += [f"{v[0]:.6f} {v[1]:.6f} {v[2]:.6f}" for v in out]
+    return "\n".join(lines) + "\n"
+
+
+_GRADE_CACHE: dict[str, tuple[str, str]] = {}
+
+
+def grade_filters(ops) -> tuple[list[str], dict[str, str]]:
+    """(filters, generated files) for the per-shot grade in the 16-bit block."""
+    ops = [op for op in ops if op[0] != "eq" or any(abs(x - d) > 1e-6 for x, d in zip(op[1:], (1, 0, 1, 1)))]
+    ops = [op for op in ops if op[0] != "cb" or any(abs(v) > 1e-6 for v in op[1].values())]
+    if not ops:
+        return [], {}
+    key = repr(ops)
+    if key not in _GRADE_CACHE:
+        import hashlib
+        text = grade_cube(ops)
+        _GRADE_CACHE[key] = (f"reelmaker_grade_{hashlib.sha1(text.encode('ascii')).hexdigest()[:16]}.cube", text)
+    name, text = _GRADE_CACHE[key]
+    return [f"lut3d=file={name}:interp=tetrahedral"], {name: text}
+
+
 # Exposure: one constant gain per clip, from the log-average linear luma of the
 # whole clip (clipped and near-black pixels left out). The target is what well
 # exposed daylight iPhone footage measured (log-average 0.22-0.29); a high-key

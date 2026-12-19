@@ -226,28 +226,37 @@ def _blur_frames(seg: Segment, L: dict, opts: RenderOptions) -> int | None:
     return {"off": 0, "light": 2}.get(mode)
 
 
-def _look_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: dict, damp: float) -> list[str]:
-    """The reel-wide filters (saturation, warmth, contrast, vignette, sharpen,
-    fringe), applied to one clip in 8 bits before the 16-bit finishing block.
-    Per clip rather than after the join, so a clip can opt out, and because one
-    setting cannot serve a dark and a bright shot alike."""
+def _look_ops(seg: Segment, L: dict) -> list[tuple]:
+    """The reel-wide grade (saturation, warmth, contrast, brightness) as grade
+    ops for the 16-bit block (vfx.grade_filters). Per clip rather than after the
+    join, so a clip can opt out, and because one setting cannot serve a dark and
+    a bright shot alike."""
     if not _clip_on(seg, L):
         return []
-    f: list[str] = []
+    ops: list[tuple] = []
     if abs(L["saturation"] - 1.0) > 0.01:
-        f.append(f"eq=saturation={L['saturation']:.3f}")
+        ops.append(("eq", 1.0, 0.0, 1.0, L["saturation"]))
     if abs(L["warmth"]) > 0.005:
         w = L["warmth"]
-        f.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rs={w * 0.5:.3f}:bs={-w * 0.5:.3f}")
+        ops.append(("cb", {"rh": w, "bh": -w, "rs": w * 0.5, "bs": -w * 0.5}))
     if abs(L["contrast"] - 1.0) > 0.005 or abs(L["brightness"]) > 0.005:
-        f.append(f"eq=contrast={L['contrast']:.3f}:brightness={L['brightness']:.3f}")
-    if L["vignette"] > 0.01:
-        f.append(f"vignette=angle={math.pi / 5 * min(1.0, L['vignette']):.4f}:mode=forward")
-    if L["sharpen"] > 0.01:
-        f.append(f"unsharp=5:5:{L['sharpen']:.2f}:5:5:0.0")
-    if L["fringe_on"]:
-        f += vfx.chroma_fringe(style.fringe * max(0.0, opts.film_look), scale=_look_scale(opts))
-    return f
+        ops.append(("eq", L["contrast"], L["brightness"], 1.0, 1.0))
+    return ops
+
+
+def _look_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: dict, damp: float) -> list[str]:
+    """Sharpening, ahead of the 16-bit block (unsharp keeps 10 bits)."""
+    if not _clip_on(seg, L) or L["sharpen"] <= 0.01:
+        return []
+    return [f"unsharp=5:5:{L['sharpen']:.2f}:5:5:0.0"]
+
+
+def _post_filters(seg: Segment, L: dict) -> list[str]:
+    """The vignette, after the block: vignette only takes 8 bits, and the
+    output is 8 bits from there on anyway."""
+    if not _clip_on(seg, L) or L["vignette"] <= 0.01:
+        return []
+    return [f"vignette=angle={math.pi / 5 * min(1.0, L['vignette']):.4f}:mode=forward"]
 
 
 def _base_ev(seg: Segment, L: dict) -> tuple[float, float]:
@@ -258,14 +267,19 @@ def _base_ev(seg: Segment, L: dict) -> tuple[float, float]:
 
 def _finish_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: dict,
                     files: dict) -> list[str]:
-    """The 16-bit block: base correction -> film look -> highlight shoulder ->
-    halation and bloom, between one zscale entry and one dithered zscale exit.
+    """The 16-bit block: grade (scene and look, one 3D LUT) -> base correction
+    -> fringe -> film look -> highlight shoulder -> halation and bloom, between
+    one zscale entry and one dithered zscale exit.
     Empty (no round trip at all) when none of them applies. Generated LUTs it
     names are added to `files` (name -> text) for the caller to write out."""
     f: list[str] = []
+    grade, gen = vfx.grade_filters(_scene_ops(seg, opts, style) + _look_ops(seg, L))
+    f += grade; files.update(gen)
     ev, warm = _base_ev(seg, L)
     base, gen = vfx.base_filters(ev, warm)
     f += base; files.update(gen)
+    if _clip_on(seg, L) and L["fringe_on"]:
+        f += vfx.chroma_fringe(style.fringe * max(0.0, opts.film_look), scale=_look_scale(opts))
     # The film look (a LUT) is its own switch: it applies with the clip's other
     # filters off too, unless the clip opts out (shot list lut=off).
     # A shot's own film look (shot list lut=name@strength) wins over the reel's.
@@ -294,16 +308,15 @@ def _finish_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L
     return [vfx.ENTRY_16, *f, vfx.EXIT_16]
 
 
-def _scene_filters(seg: Segment, opts: RenderOptions,
-                   style: Style | None = None) -> list[str]:
-    """Per-shot grading.
+def _scene_ops(seg: Segment, opts: RenderOptions,
+               style: Style | None = None) -> list[tuple]:
+    """Per-shot grading, as grade ops for the 16-bit block (vfx.grade_filters).
 
-    Contrast and the highlight shoulder live here rather than after the concat,
-    because one setting cannot serve a dark forest and a bright overcast summit
-    in the same reel - the average just splits the difference and clips the
-    brighter shot. Each frame passes through either way, so this costs nothing.
+    Contrast lives here rather than after the concat, because one setting cannot
+    serve a dark forest and a bright overcast summit in the same reel - the
+    average just splits the difference and clips the brighter shot.
     """
-    out: list[str] = []
+    out: list[tuple] = []
     L = resolve_look(opts, style) if style is not None else {"enabled": True, "auto_grade": True}
     if not (L["enabled"] and seg.fx_enabled) or seg.grade_mode == "off":
         return out
@@ -311,28 +324,27 @@ def _scene_filters(seg: Segment, opts: RenderOptions,
         c = seg.grade_custom or {}
         sat, con, bri = c.get("saturation", 1.0), c.get("contrast", 1.0), c.get("brightness", 0.0)
         if abs(sat - 1) > 0.005 or abs(con - 1) > 0.005 or abs(bri) > 0.005:
-            out.append(f"eq=saturation={sat:.3f}:contrast={con:.3f}:brightness={bri:.3f}")
+            out.append(("eq", con, bri, 1.0, sat))
         w = c.get("warmth", 0.0)
         if abs(w) > 0.005:
-            out.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rm={w * 0.6:.3f}:bm={-w * 0.6:.3f}")
+            out.append(("cb", {"rh": w, "bh": -w, "rm": w * 0.6, "bm": -w * 0.6}))
         return out
     if not L["auto_grade"]:
         return out
     if style is not None:
         contrast = 1.0 + (style.contrast - 1.0) * vfx.contrast_damping(seg.highlight_share)
         if abs(contrast - 1.0) > 0.005:
-            out.append(f"eq=contrast={contrast:.3f}")
-        # (the highlight roll-off is the 16-bit shoulder in _finish_filters now)
+            out.append(("eq", contrast, 0.0, 1.0, 1.0))
     if not opts.scene_grade:
         return out
     g = SCENE_GRADE.get(seg.scene)
     if not g:
         return out
     if abs(g["sat"] - 1) > 0.005 or abs(g["con"] - 1) > 0.005 or abs(g["gamma"] - 1) > 0.005:
-        out.append(f"eq=saturation={g['sat']:.3f}:contrast={g['con']:.3f}:gamma={g['gamma']:.3f}")
+        out.append(("eq", g["con"], 0.0, g["gamma"], g["sat"]))
     if abs(g["warm"]) > 0.005:
         w = g["warm"]
-        out.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rm={w * 0.6:.3f}:bm={-w * 0.6:.3f}")
+        out.append(("cb", {"rh": w, "bh": -w, "rm": w * 0.6, "bm": -w * 0.6}))
     return out
 
 
@@ -540,9 +552,9 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
         # still starts where the blend expects it.
         parts.append(f"tpad=start_mode=clone:start_duration={short_head:.4f}")
     L = resolve_look(opts, style)
-    parts += _scene_filters(seg, opts, style)
     parts += _look_filters(idx, seg, opts, style, L, extra.get("damp", 1.0))
     parts += _finish_filters(idx, seg, opts, style, L, extra.setdefault("files", {}))
+    parts += _post_filters(seg, L)
     if _clip_on(seg, L):
         parts += vfx.grain(L["grain"] * max(0.0, opts.film_look))
 
