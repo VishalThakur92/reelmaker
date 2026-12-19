@@ -141,6 +141,14 @@ def tonemap_filters(method: str = "auto", *, out: str = "yuv420p10le",
     ]
 
 
+def gamut_filters(*, out: str = "yuv420p10le") -> list[str]:
+    """SDR footage in BT.2020 primaries to BT.709: a colour conversion only, no
+    tone curve (tone mapping it made it 36% darker; see ffutil.is_wide_sdr).
+    Out at 10 bits by default, like tonemap_filters, so the matrix and gamut
+    rounding does not land on 8-bit codes before the 16-bit grade."""
+    return ["zscale=pin=bt2020:p=bt709:m=bt709:r=tv", f"format={out}"]
+
+
 _LIBPLACEBO: bool | None = None
 
 

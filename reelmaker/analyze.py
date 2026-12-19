@@ -105,6 +105,7 @@ class ClipAnalysis:
     capture_time: float = 0.0      # epoch seconds; 0 when unknown
     place: str = ""
     source_path: Path | None = None   # original file, when info.path is a conversion
+    gamut_709: bool = True         # wide-gamut SDR measured after its BT.2020 -> BT.709 conversion
 
     @property
     def label(self) -> str:
@@ -214,6 +215,11 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
     # The same conversion the renderer uses, so the base correction is measured
     # on the signal it is applied to.
     tm = vfx.tonemap_filters(tonemap) if (info.is_hdr and tonemap != "none") else []
+    if not info.is_hdr and info.is_wide_sdr:
+        # SDR in BT.2020 primaries: the renderer converts its gamut, so measure
+        # it converted too (read raw, the control clip classified as overcast,
+        # not daylight, and the grade differed from the BT.709 original)
+        tm = vfx.gamut_filters()
 
     sharp_l: list[float] = []
     lum_l: list[float] = []
@@ -371,7 +377,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
         print(f"  {shown}{' (stabilised)' if source_path else ''}: "
               f"{info.duration:.1f}s {info.width}x{info.height}, "
               f"{len(shots)} shot(s), q={quality.mean():.2f}, {colour.label}"
-              + (" HDR>SDR" if tm else "")
+              + (" HDR>SDR" if tm and info.is_hdr else " BT.2020>709" if tm else "")
               + (f", exposure {colour.base_ev:+.2f}" if abs(colour.base_ev) >= 0.01 else "")
               + (f", faces {fc*100:.0f}%" if fc > 0.05 else "")
               + (f", horizon {hz:.2f}" if hz > 0.2 else ""))
