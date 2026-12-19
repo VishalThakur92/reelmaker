@@ -8,7 +8,7 @@ in `gbrp16le`). The `.cube` files are a cache and are **not** committed: a
 
 ```
 python -m reelmaker.lookgen bake [--size 33|65] [--out DIR] [--force]
-python -m reelmaker.lookgen check --size 65 --frames "path/frame_*.png"
+python -m reelmaker.lookgen check --size 65 --frames "path/frame_*.png" --controls "path/synthetic_*.png"
 python -m reelmaker.lookgen preview --size 65 --frames "path/frame_*.png" --previews DIR
 ```
 
@@ -28,10 +28,10 @@ correction (exposure, white balance); a LUT cannot adapt per clip.
 | `blockbuster` | Blockbuster | teal-orange | Dense: deep teal shadows, warm highlights, greens to teal, warm tones to orange, skies kept blue |
 | `commercial` | Clean Commercial | teal-orange | Bright ad look: airy mids, gentle teal-peach split, clean skies, flattering skin |
 | `sunset_teal` | Sunset Teal | teal-orange | Warm sunset glow over teal shadows; yellows and reds pulled to orange |
-| `warm_earth` | Warm Earth | teal-orange | Amber highlights over cool slate shadows; olive greens, rich browns and rock |
+| `warm_earth` | Warm Earth | teal-orange | Amber highlights over cool slate shadows, soft contrast; olive greens, rich browns and rock |
 | `bleach_lite` | Bleach Bypass Lite | moody | Silvery: hard contrast, low saturation, slightly cool shadows |
 | `documentary` | Himalayan Documentary | moody | Earthy: muted, slightly warm, olive greens, restrained blues |
-| `faded_matte` | Faded Matte | moody | Faded print: milky lifted blacks with a blue cast, creamy highlights |
+| `faded_matte` | Faded Matte | moody | Faded print: low contrast, milky lifted blacks, blue-cast shadows, creamy highlights |
 | `nordic` | Nordic Muted | moody | Cool and quiet: low saturation, cool shadows, matte blacks |
 | `overcast_steel` | Overcast Steel | moody | Dark steel blue-grey: muted warms, cool highlights and shadows |
 | `clean_pop` | Clean Pop | vivid | Punchy and neutral: strong contrast, rich colour, no tint |
@@ -52,10 +52,10 @@ noticeable difference is about 0.01-0.02.
 | `lift`, `dim` | matte toe lift and highlight pull-down (fade) |
 | `saturation`, `vibrance` | global chroma; extra chroma for muted colours only |
 | `shadow_desat`, `highlight_desat` | less chroma in deep shadows / near white |
-| `density` | subtractive density: rich colours get darker |
-| `shadow_hue`/`shadow_tint`, `highlight_hue`/`highlight_tint` | split toning (OKLCh hue in degrees, OKLab chroma); zero at black, mid-grey and white. The shadow tint also fades with input lightness and is capped at 0.018 on low-chroma input (greys, grey-brown rock) |
+| `density` | subtractive density: rich colours get darker (by at most ~0.07 L) |
+| `shadow_hue`/`shadow_tint`, `highlight_hue`/`highlight_tint` | split toning (OKLCh hue in degrees, OKLab chroma); zero at black (also under a lifted toe), mid-grey and white. The shadow tint comes in over input codes 0-51, fades with input lightness, is capped at 0.018 on low-chroma input and, where it opposes the input hue, at 0.5 x that chroma + 0.006 (grey-brown rock greys, it does not turn teal) |
 | `bands` | hue-selective moves: `hue`, `width` (half-width, degrees), `shift` (degrees), `sat` (multiplier), `light` (L change for a rich colour) |
-| `skin_protect`, `sky_protect` | 0-1, how strongly skin and blue sky are protected |
+| `skin_protect`, `sky_protect` | 0-1, how strongly skin and blue sky are protected. Hue, tints and tone are protected over all skin hues (about 0-110 deg); saturation only on skin-like colour (rosy to golden, hue 28-52 deg, C/L 0.05-0.25, chroma < 0.10, widening to all warm hues below L 0.2), so sand, tan, tents and oranges follow the look |
 | `tint_max` | acceptance: largest neutral-ramp chroma this look intends |
 
 Keep `abs(shift) < 0.6 * width` or the band folds hues over; `check` catches it.
@@ -63,28 +63,39 @@ Keep `abs(shift) < 0.6 * width` or the band folds hues over; `check` catches it.
 ## Acceptance checks (`check`)
 
 Measured on the baked LUT (numpy tetrahedral interpolation, which matches
-ffmpeg `lut3d` to 0.004 of an 8-bit code on a 1920x1080 frame) and on
-synthetic controls:
+ffmpeg `lut3d` to 0.004 of an 8-bit code on a 1920x1080 frame), on the test
+frames and on synthetic controls. `--frames` are real footage; `--controls`
+are synthetic charts, used for clipping and crushing only.
 
 - **Neutral ramp**: mid-grey chroma <= 0.006; realised tint within 0.02 of the
   intended split tone; never more than `tint_max`.
-- **Skin**: 19 skin tones, including deep skin at OKLab L 0.2-0.33, at 3
-  exposures (the patches that still read as skin, L >= 0.2): hue drift
-  <= 5 deg and output chroma >= 0.7 of the input's.
+- **Skin**: 28 skin tones, including deep skin down to OKLab L 0.16 (chroma
+  0.010-0.02), at 3 exposures (the patches that still read as skin, L >=
+  0.155): hue drift <= 5 deg on all; output chroma >= 0.7 of the input's on
+  the skin-like ones (58 of 70; the other 12 are tan and yellow tones at hue
+  59-76, which follow the look's saturation like sand).
+- **Warm non-skin**: sand / tan (chroma 0.08 at hue 70-72) and three saturated
+  oranges keep the chroma the look gives them without skin protection, within
+  12 %: a desaturating look desaturates them too.
+- **Grey-brown rock**: at most 5 % of a grid of grey-browns (hue 40-100,
+  chroma 0.012-0.02, L 0.25-0.55) come out cool (hue 150-300, chroma >= 0.004).
+- **Primaries**: mean OKLab L change on the six saturated primaries at three
+  levels >= -0.12 (Rich Slide took -0.16).
 - **Sky**: 9 blue-sky tones at 3 exposures stay within OKLCh hue 228-290 (not
   cyan-green, not purple).
-- **Clipping**: share of pixels with any channel >= 0.999 on the test frames
-  rises by at most 0.01 % of the frame over the ungraded frame.
+- **Clipping**: share of pixels with any channel >= 0.999 rises by at most
+  0.01 % of any frame or control over the ungraded one.
 - **Crushing**: share of pixels with every channel <= 2/255 rises by at most
-  0.05 % of any test frame; on a grey ramp every input code from 4 to 32 moves
-  the output by at least 0.5 of a code.
+  0.05 % of any frame or control; on a grey ramp every input code from 4 to 32
+  moves **every** channel of the output by at least 0.5 of a code.
 - **Smoothness**: OKLab L never falls along 72 black-to-colour and
   colour-to-white ramps or the grey ramp; along hue sweeps the hue never runs
   backwards by more than 0.002 OKLab (counted where the output has visible
   chroma); no step along a ramp or sweep is more than 6x the median step.
-- **Distinctness**: mean OKLab dE on the test frames >= 0.03 between every
-  pair of looks and between each look and no look (0.02 let pairs through
-  that users called "the same", and Faded Matte measured 0.017 from no look).
+- **Strength and distinctness**: mean OKLab dE on the real frames >= 0.03
+  between every pair of looks and between each look and no look. Synthetic
+  frames are left out: averaged in, they carried Faded Matte (0.028 on real
+  frames) and five pairs (down to 0.027) over the floor.
 
 Deliberately broken control recipes (a folding hue band, no skin protection,
 no sky protection, an over-tinted neutral, a 3-degree spike band, no gamut

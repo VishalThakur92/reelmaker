@@ -4,14 +4,14 @@
   "mood": "moody",
   "description": "Dark, steely blue-grey: muted warms, cool highlights and shadows, heavier mids.",
   "contrast": 0.1,
-  "mid": -0.06,
-  "saturation": 0.55,
+  "mid": -0.08,
+  "saturation": 0.5,
   "shadow_desat": 0.3,
   "highlight_desat": 0.3,
   "shadow_hue": 225,
-  "shadow_tint": 0.022,
+  "shadow_tint": 0.03,
   "highlight_hue": 245,
-  "highlight_tint": 0.035,
+  "highlight_tint": 0.04,
   "bands": [
     {
       "hue": 60,
@@ -27,5 +27,5 @@
     }
   ],
   "skin_protect": 0.9,
-  "tint_max": 0.04
+  "tint_max": 0.05
 }

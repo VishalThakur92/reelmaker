@@ -2,17 +2,17 @@
   "name": "warm_earth",
   "title": "Warm Earth",
   "mood": "teal-orange",
-  "description": "Warm amber highlights over cool slate shadows; olive greens, rich browns and rock.",
-  "contrast": 0.45,
-  "lift": 0.16,
-  "saturation": 0.85,
+  "description": "Warm amber highlights over cool slate shadows, soft contrast and gently rolled highlights; olive greens, rich browns and rock.",
+  "contrast": 0.25,
+  "lift": 0.05,
+  "saturation": 1.15,
   "shadow_desat": 0.3,
   "highlight_desat": 0.2,
-  "density": 0.12,
-  "shadow_hue": 245,
-  "shadow_tint": 0.036,
-  "highlight_hue": 70,
-  "highlight_tint": 0.03,
+  "density": 0.08,
+  "shadow_hue": 250,
+  "shadow_tint": 0.05,
+  "highlight_hue": 66,
+  "highlight_tint": 0.04,
   "bands": [
     {
       "hue": 145,
@@ -35,5 +35,7 @@
     }
   ],
   "skin_protect": 0.9,
-  "tint_max": 0.05
+  "tint_max": 0.065,
+  "mid": -0.03,
+  "dim": 0.08
 }

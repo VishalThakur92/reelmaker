@@ -5,12 +5,12 @@
   "description": "Cool, quiet and soft: low saturation, cool shadows, desaturated teal greens, matte blacks.",
   "contrast": 0.1,
   "lift": 0.06,
-  "dim": 0.03,
-  "saturation": 0.4,
+  "dim": 0.065,
+  "saturation": 0.42,
   "shadow_desat": 0.3,
   "highlight_desat": 0.3,
   "shadow_hue": 235,
-  "shadow_tint": 0.034,
+  "shadow_tint": 0.03,
   "highlight_hue": 235,
   "highlight_tint": 0.02,
   "bands": [
@@ -27,7 +27,7 @@
       "sat": 0.85
     }
   ],
-  "skin_protect": 0.7,
+  "skin_protect": 0.9,
   "tint_max": 0.04,
-  "mid": 0.04
+  "mid": 0.055
 }
