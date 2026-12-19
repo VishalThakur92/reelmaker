@@ -610,6 +610,45 @@ def chroma_fringe(amount: float, *, scale: float = 1.0) -> list[str]:
     return [f"rgbashift=rh=-{n}:bh={n}"]
 
 
+# Film emulations that roll off their own highlights can turn the shoulder off
+# with a sidecar beside the LUT (same name, .json) holding "shoulder": false.
+# Measured after two spektrafilm LUTs (portra400/endura, velvia100/slide) on
+# three snow frames and the control: nothing was clipped with the shoulder off
+# (0.00%, also at strength 0.5 and 0.7), and the shoulder did not add
+# highlight separation (distinct 16-bit luma levels above 0.85 within +-0.1%,
+# std -0.0..-2%, local detail +-0.5%); it only took 15-40% more chroma out of
+# the film's own highlight colour. Not a blanket rule: the bundled portra_400
+# clips 15% of an HDR frame and the shoulder brings that to 0%.
+SHOULDER_BYPASS_MIN = 0.5   # below this strength the ungraded picture dominates: keep the shoulder
+
+_LUT_META: dict[tuple, dict] = {}
+
+
+def lut_meta(lut: Path | str | None) -> dict:
+    """The LUT's sidecar (<name>.json beside it) as a dict; {} when there is none
+    or it does not parse."""
+    if lut is None:
+        return {}
+    side = Path(lut).with_suffix(".json")
+    try:
+        st = side.stat()
+    except OSError:
+        return {}
+    key = (str(side), st.st_size, st.st_mtime_ns)
+    if key not in _LUT_META:
+        import json
+        try:
+            meta = json.loads(side.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        _LUT_META[key] = meta if isinstance(meta, dict) else {}
+    return _LUT_META[key]
+
+
+def lut_wants_shoulder(lut: Path | str | None) -> bool:
+    return lut_meta(lut).get("shoulder", True) is not False
+
+
 def lut_filters(lut: Path | None, strength: float = 1.0) -> list[str]:
     """Apply a .cube/.3dl LUT, or a HALD CLUT image, with optional strength."""
     if lut is None:

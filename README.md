@@ -292,6 +292,14 @@ python -m reelmaker ./trip -m track.mp3 --lut mylook.cube --lut-strength 0.7
 Any `.cube` LUT, at any strength. Five film looks ship with reelmaker in
 `reelmaker/luts/` (Velvia, Kodachrome, Astia, Provia, Portra; MIT, from t3mujinpack, with
 measurements in that folder's README); the Studio's Look console offers them as "Film look", for the whole reel or per clip.
+A film emulation that rolls off its own highlights can turn the highlight shoulder off with a
+sidecar beside it (`mylook.json` next to `mylook.cube`) holding `{"shoulder": false}`; it
+applies when the LUT runs at strength 0.5 or more. After two spektrafilm LUTs (Portra 400 and
+Velvia 100 printed) on snow frames and the control, nothing clipped with the shoulder off
+(also at strength 0.5 and 0.7), and the shoulder added no highlight separation (distinct
+16-bit luma levels above 0.85 within ±0.1%, their spread 0–2% lower with it); it only took
+15–40% more chroma out of the film's highlights. The bundled LUTs keep it: Portra 400 clips
+15% of an HDR frame without it, 0% with it.
 The Studio's Post console keeps what goes on Instagram (hook text, caption versions, at most
 5 hashtags, location, alt text) with Copy buttons; its hook text, when switched on, is burned
 into the opening as `--hook` (emoji are dropped: the caption font has none).

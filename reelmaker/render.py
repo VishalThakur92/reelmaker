@@ -68,6 +68,7 @@ class RenderOptions:
     lut: Path | None = None
     lut_strength: float = 1.0
     lut_map: dict | None = None   # a shot's own film look file -> its copy where ffmpeg runs
+    lut_shoulder: bool | None = None  # the reel LUT's sidecar "shoulder" flag (read before it is copied)
     light_leaks: float = 0.0      # 0 = off
     leak_texture: Path | None = None
     sky: Path | None = None
@@ -289,12 +290,22 @@ def _finish_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L
         strength = seg.lut_strength
     elif opts.lut is not None and seg.lut_enabled:
         src, strength = Path(opts.lut), opts.lut_strength
+    shoulder = L["highlights"]
     if src is not None and strength > 0.005:
         # normal-mode blend for strength < 1: correct in gbrp16le (only screen is not)
         f += [x.replace("[lut_a]", f"[lut{idx}a]").replace("[lut_b]", f"[lut{idx}b]")
                .replace("[lut_g]", f"[lut{idx}g]") for x in vfx.lut_filters(src, strength)
                if x != "format=gbrp16le"]
-    if L["highlights"]:
+        # A film emulation that rolls off its own highlights says so in its
+        # sidecar ("shoulder": false): then the shoulder only desaturates them
+        # further (see vfx.lut_wants_shoulder).
+        if strength >= vfx.SHOULDER_BYPASS_MIN:
+            if seg.lut_path is not None:
+                want = vfx.lut_wants_shoulder(seg.lut_path)
+            else:
+                want = opts.lut_shoulder if opts.lut_shoulder is not None else vfx.lut_wants_shoulder(opts.lut)
+            shoulder = shoulder and want
+    if shoulder:
         sh, gen = vfx.shoulder_filters()
         f += sh; files.update(gen)
     if seg.fx_enabled:
@@ -1264,7 +1275,7 @@ def _render(plan: EditPlan, out_path: Path, opts: RenderOptions, tmpdir: Path, *
             root = _cache_root(opts)
             root.mkdir(parents=True, exist_ok=True)
             _place_lut(src_lut, root)
-        opts = replace(opts, lut=dst)
+        opts = replace(opts, lut=dst, lut_shoulder=vfx.lut_wants_shoulder(src_lut))
     # shots with their own film look: each distinct LUT placed the same way
     own = {str(Path(s.lut_path).resolve()): Path(s.lut_path) for s in plan.segments if s.lut_path is not None}
     if own:
