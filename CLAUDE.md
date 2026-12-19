@@ -45,6 +45,20 @@ Useful checks:
 - Auto-inserted YUV↔RGB conversions use swscale's fast path, which darkens a
   4:2:0 → gbrp → 4:2:0 round trip by ~3.5 levels on real footage. Every graph starts with
   `sws_flags=accurate_rnd+full_chroma_int;` (render.SWS_PREFIX) — keep it.
+- `blend` in screen mode on **gbrp16le** with `all_opacity` < 1 lifts black: black
+  screened on black came out 77/255 at 0.3 (gbrp and gbrpf32le are correct; normal mode
+  is correct in 16-bit). Pre-scale the layer (colorchannelmixer) and blend at opacity 1.
+- `colorlevels` in gbrpf32le does not clamp: `rimin=0.8` maps black to −4.0.
+- swscale converts 8-bit to 16-bit as ×256 (white = 65280), zimg expects 65535: swscale
+  in + zscale out leaves white at Y 234. The grade uses zscale at both ends
+  (vfx.ENTRY_16 / EXIT_16); keep the two ends matched.
+- `lut` / `lutrgb` at 16 bits take `maxval` as 65280 and clamp anything above it — even
+  `lutrgb=r=val` turns white 65535 into 65280 (Y 234 again). Use lut1d, lut3d or curves,
+  which keep 65535.
+- zoompan and minterpolate only work in 8 bits (auto-inserted conversion to yuv420p).
+  An HDR shot skips them through libplacebo's per-frame crop (`n` counts frames).
+- libplacebo `apply_dolbyvision=1` on iPhone Dolby Vision 8.4 clips shifted colour
+  (golden dusk cooler, blue hour turned warm); the plain HLG reading is used.
 - `xfade=transition=dissolve` is a random per-pixel dither, not a crossfade: at its
   midpoint every pixel is wholly one input or the other. Use `fade` to blend.
 - `xfade` refuses inputs with different timebases; `concat` emits its own. Pin

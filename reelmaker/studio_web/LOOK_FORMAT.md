@@ -48,6 +48,25 @@ The preview (`PFX.filmFor(reel, j)`) and the build resolve it the same way. The 
 per-clip table and the Shot console both offer "Reel look", "Off" and each look by title, with a
 strength slider for a clip's own look.
 
+## Finishing (colour pipeline, Dec 2026)
+Applied by the renderer in 16-bit around the film look, with the filters off too.
+No console sets these yet; the build passes them through when present.
+
+Reel-wide, in `reel.look`:
+```json
+{
+  "base": true,                            // automatic exposure correction per clip; false = off
+  "highlights": true,                      // highlight shoulder after the look; false = off
+  "halation": {"on": true, "value": 0.5},  // 0..1.5; missing = none
+  "bloom": {"on": true, "value": 0.3}      // 0..1.5; missing = none
+}
+```
+Per clip, in `shot.fx`: `"base": false` (no automatic exposure on this clip, written as
+`base=off`), `"exposure": 0.3` (stops, -2..2, `exposure=+0.300`) and `"warmth": 0.1`
+(log2 of the red/blue ratio, -1..1, `warmth=+0.100`). Zero or missing = none.
+`GET /api/look_auto` reports each clip's measured correction as `base_ev`, and what
+applies (with the nudges) as `exposure` and `warmth`.
+
 ## Motion blur
 Motion blur blends frames on clips sped up beyond 1.05×. "auto" blends round(speed × 2) frames,
 clamped to 2..5. "light" blends 2. "off" blends none. Never on ramped clips.

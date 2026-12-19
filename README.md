@@ -101,9 +101,27 @@ BT.709 SDR before anything measures or grades them, so the analyser and the
 renderer agree on what the picture looks like. Output is tagged `bt709` properly
 (the `-color_*` flags alone do not reach the H.264 VUI, so x264 is told directly).
 
-- `--tonemap hable` (default) — filmic, keeps the most highlight headroom
-- `--tonemap mobius` / `reinhard` — brighter midtones
+- `--tonemap auto` (default) — libplacebo on the GPU: `spline` curve, fixed peak,
+  Dolby Vision metadata ignored. Where no Vulkan device works it falls back by itself
+  to zscale + `hable` (HLG linearised at 140 nits reference white, tonemap peak set to
+  1000/140 to match).
+- `--tonemap hable` / `mobius` / `reinhard` — force the CPU path with that curve
 - `--tonemap none` — disable
+
+How `auto` was chosen, on three iPhone HLG clips (Dolby Vision 8.4: daylight, golden
+dusk, night): `bt.2390` clipped 13.5% of the daylight frame, `spline` 0.07%. Applying the
+Dolby Vision metadata cooled the golden dusk (log2 R/B +0.245 → +0.193) and turned the
+blue-hour clip warm (−0.158 → +0.235), so it is ignored, as every other player does.
+Dynamic peak detection darkened each scene by a different amount; contrast recovery
+ringed at edges (0.4–1.9% of pixels overshot). The fallback's `hable` lands within about
+0.2 stop of the GPU curve; `mobius` was 0.3 stop brighter and clipped more.
+
+An HDR clip now stays at 10 bits until it is graded. zoompan and minterpolate only work in
+8 bits, so where libplacebo works it does the tone map, zoom, pan and scale in one pass
+(measured: the Y plane entering the grade has 10-bit steps, 401 levels in a test sky
+against 108 before; framing matches the zoompan path to a pixel, scale exactly). Two
+cases still pass through 8 bits: optical-flow slow motion (minterpolate), and the CPU
+fallback (zoompan).
 
 SDR footage is left completely alone.
 
@@ -214,14 +232,56 @@ with one-bar gaps, and the bar after each gap passes the first test alone. On tw
 tracks with known structure it found exactly the real drop on each, and none of the
 breakdown gaps or quiet onset blips.
 
+### Colour pipeline
+
+Each shot is graded in 16-bit RGB between one zscale conversion in and one out
+(error-diffusion dither on the way out), in this order:
+
+1. **Base correction** — exposure, as one linear-light gain per clip, so clips meet the
+   look from a matched base. Measured once per clip in the analysis: the log-average
+   luma (clipped and near-black pixels left out) against a target taken from well exposed
+   daylight iPhone footage (0.25 linear), raised up to 0.3 stop for high-key scenes
+   (snow), with a 0.1-stop dead band, ±0.5 stop at most, and never brightening past a
+   P99.5 luma of 0.95. Blue hour and night are never lifted; golden hour moves at most
+   ±0.25 stop. White stays white (the gain eases off above 0.75 linear), so it cannot clip.
+   On the test reel the spread of daylight clips fell from 0.123 to 0.090 stop and an HDR
+   clip's gap to the SDR ones from −0.32 to −0.23 stop; known shifts of −0.6..+0.3 stop
+   were brought back to a mean error of 0.13–0.24 stop (0.30 uncorrected).
+   Off for the reel with `--look '{"base": false}'`, per shot with `base=off`; hand nudges
+   per shot: `exposure=+0.3` (stops) and `warmth=+0.1` (log2 of the red/blue ratio).
+   **Automatic white balance is not done**: every estimator tried (Shades-of-Grey p=5,
+   Grey-Edge, bright pixels, grey pixels) read 8–14% casts into correctly balanced iPhone
+   clips — skies and water — which is more than the 10% test cast it was meant to remove.
+2. **Film look** — the LUT, at its strength.
+3. **Highlight shoulder** — as a pixel's brightest channel passes 0.88, its colour eases
+   toward a grey of the same luma, so skies run into white instead of hitting a one-channel
+   clip. Hue and luma are kept and white stays 1.0. After a film LUT: hue drift ≤ 0.05°,
+   chroma at the clip point 0.10–0.45 → 0.006–0.05, nothing below the knee changes; bright
+   saturated colours lose about 9% chroma. It replaced a per-channel curves knee that
+   shifted sky hue by up to 2.5° and pulled white down to 0.93. Off with
+   `--look '{"highlights": false}'`.
+4. **Halation and bloom** — see below.
+
+A 16-bit deband before the look was tried and left out: it cut banding on a synthetic
+gradient by 63%, but on real skies (checked against the HDR clips' own 10-bit signal) it
+made the 8-bit result further from the truth (0.07 → 0.29 codes), because camera noise
+already dithers them and deband smooths real cloud gradients.
+
 ### Film look
 
 Per style, scaled by `--film-look` (0 = off):
 
-- **halation** — bloom around highlights, the glow real glass gives a bright sky
-- **bloom** — a wider, softer version, on `cinematic`
+- **halation** — film's red glow around the brightest areas: a tight orange halo and a
+  wider red one, mostly where the surroundings are dark (16-bit, at the output size)
+- **bloom** — the untinted, wider glow of glass, on `cinematic`
 - **grain** — temporal film grain
 - **chromatic fringing** — a whisper of lateral aberration
+
+Halation and bloom have their own strengths in `--look`, which apply with the other filters
+off too (this is how the Studio sets them): `{"halation": {"on": true, "value": 0.5},
+"bloom": {"on": true, "value": 0.3}}`, 0–1.5. Both back off on very high-key clips
+(highlight share above 0.35, down to 40%); undamped at 0.5 they added 0.02–0.5 codes of
+mean luma to snow and overcast scenes, so snow fields do not turn into haze.
 
 ### Colour LUTs
 
@@ -236,7 +296,8 @@ The Studio's Post console keeps what goes on Instagram (hook text, caption versi
 5 hashtags, location, alt text) with Copy buttons; its hook text, when switched on, is burned
 into the opening as `--hook` (emoji are dropped: the caption font has none).
 The Studio has no other filters: its builds render with the look filters and automatic
-grade off (motion blur and HDR-to-SDR conversion still apply). If you already grade your photography, this is how the
+grade off (motion blur, HDR-to-SDR conversion and the colour pipeline's base correction
+and highlight shoulder still apply; halation and bloom when the look sets them). If you already grade your photography, this is how the
 reel comes out matching your stills — no amount of auto-grading will guess your look.
 
 ### Light leaks
@@ -295,7 +356,9 @@ down to the in-point; push-in and blends still run as planned; not with a ramp).
 reel's `--lut` film look off one shot (the LUT otherwise applies even where `fx=off`), and
 `lut=portra_400@0.5` gives one shot its own look: a bundled name (`velvia_50`,
 `kodachrome_64`, `astia_100f`, `provia_100f`, `portra_400`) or a path to a `.cube`, with an
-optional strength. A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
+optional strength. `base=off` skips the automatic exposure correction for one shot;
+`exposure=+0.3` (stops, ±2) and `warmth=+0.1` (log2 of the red/blue ratio, ±1) nudge it
+by hand. A shot list gets automatic ramps only if `--ramps` is given. Levelling, grade, captions and render are unchanged. A name that matches
 no input file, or a shot that runs past the end of its clip, is an error.
 
 ### Two halves, one hard stop
@@ -516,9 +579,11 @@ python -m pip install -r requirements.txt
   you iterate, then leave it on for the final render.
 - Effects that composite (halation, bloom, light leaks, LUT blending) run in RGB. Left in
   YUV, ffmpeg's `blend` screens the *chroma* planes and throws the picture magenta — worth
-  knowing if you add your own. The YUV→RGB→YUV round trip uses swscale's accurate
-  rounding (`sws_flags` on every graph); the default fast path darkened real footage by
-  3.5 levels.
+  knowing if you add your own. The grade's own YUV→RGB→YUV round trip is zscale at both
+  ends with error-diffusion dither: against the exact 16-bit result after a film LUT it
+  left 0.005 codes of low-frequency error (banding) where swscale left 0.07, and no
+  bias. Other conversions use swscale's accurate rounding (`sws_flags` on every graph);
+  the default fast path darkened real footage by 3.5 levels.
 - Stabilisation is opt-in per clip and removed 52% of known synthetic shake in
   testing — useful, not transformative. There is no automatic detection of which
   clips need it.
