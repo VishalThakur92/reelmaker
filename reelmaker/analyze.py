@@ -23,6 +23,10 @@ ANALYSIS_W = 384
 ANALYSIS_H = 216
 DETECT_EVERY = 4          # run face/horizon detection at 2 fps
 LUMA = np.array([0.299, 0.587, 0.114], dtype=np.float32)
+# For exposure: BT.709 luma weights on linear light, and 8-bit code -> linear.
+LUMA_709 = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+TO_LINEAR = vfx.rec709_to_linear(np.arange(256) / 255.0).astype(np.float32)
+EXPO_BINS = 2048           # linear-luma histogram for the clip's P99.5
 
 
 def _norm(x: np.ndarray) -> np.ndarray:
@@ -56,6 +60,10 @@ class SceneColour:
     saturation: float  # 0..1
     label: str         # golden | blue | overcast | daylight | night
     highlight_share: float = 0.0   # fraction of frame above 0.6 luma
+    # exposure in linear light, over the whole clip (base correction)
+    log_avg: float = 0.0           # log-average luma, clipped and near-black pixels left out
+    p995: float = 0.0              # 99.5th percentile luma
+    base_ev: float = 0.0           # automatic exposure correction, stops (vfx.auto_exposure)
 
     @property
     def is_golden(self) -> bool:
@@ -116,6 +124,31 @@ class ClipAnalysis:
         return int(((self.cuts > start + margin) & (self.cuts < end - margin)).sum())
 
 
+class _ExposureAcc:
+    """Accumulates linear-light luma over a clip's analysed frames."""
+
+    def __init__(self) -> None:
+        self.log_sum = 0.0
+        self.n = 0
+        self.hist = np.zeros(EXPO_BINS, dtype=np.int64)
+
+    def add(self, rgb: np.ndarray) -> None:
+        lin = TO_LINEAR[rgb]
+        y = lin @ LUMA_709
+        self.hist += np.bincount(np.minimum((y * EXPO_BINS).astype(np.int64), EXPO_BINS - 1).ravel(),
+                                 minlength=EXPO_BINS)
+        ok = (rgb < 250).all(axis=-1) & (y > 0.004)
+        if ok.any():
+            self.log_sum += float(np.log2(y[ok]).sum())
+            self.n += int(ok.sum())
+
+    def result(self) -> tuple[float, float]:
+        log_avg = 2.0 ** (self.log_sum / self.n) if self.n else 0.0
+        c = np.cumsum(self.hist)
+        p995 = float((np.searchsorted(c, 0.995 * c[-1]) + 0.5) / EXPO_BINS) if c[-1] else 0.0
+        return float(log_avg), p995
+
+
 def _audio_envelope(path: Path, times: np.ndarray, duration: float) -> np.ndarray:
     pcm = pcm_mono(path, sample_rate=16000)
     if pcm.size == 0 or duration <= 0:
@@ -169,7 +202,7 @@ def _stream_frames(path: Path, *, fps: float | None, width: int, height: int,
 def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool = True,
                  max_seconds: float = 600.0,
                  cut_sensitivity: float = 6.0,
-                 tonemap: str = "hable",
+                 tonemap: str = "auto",
                  source_path: "Path | None" = None) -> ClipAnalysis | None:
     path = Path(path)
     info = probe(path)
@@ -178,6 +211,8 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
 
     # HDR has to be converted before anything measures the frame, or exposure,
     # scene classification and highlight share are all read off the wrong curve.
+    # The same conversion the renderer uses, so the base correction is measured
+    # on the signal it is applied to.
     tm = vfx.tonemap_filters(tonemap) if (info.is_hdr and tonemap != "none") else []
 
     sharp_l: list[float] = []
@@ -193,6 +228,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
     sat_sum = 0.0
     det_frames: list[np.ndarray] = []
     det_idx: list[int] = []
+    expo = _ExposureAcc()
 
     prev_gray: np.ndarray | None = None
     for i, rgb in _stream_frames(path, fps=ANALYSIS_FPS, width=ANALYSIS_W,
@@ -200,6 +236,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
                                  tonemap=tm):
         f = rgb.astype(np.float32)
         gray = (f @ LUMA) / 255.0
+        expo.add(rgb)
 
         lap = np.abs(ndimage.laplace(gray, mode="nearest"))
         sharp_l.append(float(lap.var() + lap.mean()))
@@ -299,9 +336,10 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
     brightness = float(mean_lum.mean())
     saturation = float(sat_sum / max(1, n))
     highlight_share = float(np.mean(hi_l)) if hi_l else 0.0
-    colour = SceneColour(warmth, brightness, saturation,
-                         classify_scene(warmth, brightness, saturation),
-                         highlight_share)
+    label = classify_scene(warmth, brightness, saturation)
+    log_avg, p995 = expo.result()
+    colour = SceneColour(warmth, brightness, saturation, label, highlight_share,
+                         log_avg, p995, vfx.auto_exposure(log_avg, p995, highlight_share, label))
 
     motion_interest = _bell(motion, 0.42, 0.40)
     face_bonus = np.zeros(n)
@@ -334,6 +372,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
               f"{info.duration:.1f}s {info.width}x{info.height}, "
               f"{len(shots)} shot(s), q={quality.mean():.2f}, {colour.label}"
               + (" HDR>SDR" if tm else "")
+              + (f", exposure {colour.base_ev:+.2f}" if abs(colour.base_ev) >= 0.01 else "")
               + (f", faces {fc*100:.0f}%" if fc > 0.05 else "")
               + (f", horizon {hz:.2f}" if hz > 0.2 else ""))
 
@@ -467,8 +506,13 @@ def analyze_still(path: str | Path, *, verbose: bool = False,
     saturation = float(((mx - mn) / (mx + 1e-6)).mean())
     rgb_mean = f.reshape(-1, 3).mean(axis=0)
     warmth = float(np.log2((rgb_mean[0] + 4.0) / (rgb_mean[2] + 4.0)))
-    colour = SceneColour(warmth, lum, saturation, classify_scene(warmth, lum, saturation),
-                         float((gray > 0.60).mean()))
+    label = classify_scene(warmth, lum, saturation)
+    expo = _ExposureAcc()
+    expo.add(rgb)
+    log_avg, p995 = expo.result()
+    share = float((gray > 0.60).mean())
+    colour = SceneColour(warmth, lum, saturation, label, share,
+                         log_avg, p995, vfx.auto_exposure(log_avg, p995, share, label))
 
     # A photo is as good as its focus, exposure and framing - there is no motion
     # or audio to judge, so those weights are redistributed rather than scored 0.
@@ -500,7 +544,7 @@ def analyze_still(path: str | Path, *, verbose: bool = False,
 
 
 def analyze_media(path: str | Path, *, raw_opts=None, cut_sensitivity: float = 6.0,
-                  tonemap: str = "hable", source_path=None, **kw) -> ClipAnalysis | None:
+                  tonemap: str = "auto", source_path=None, **kw) -> ClipAnalysis | None:
     from .ffutil import is_image
     if is_image(path):
         return analyze_still(path, raw_opts=raw_opts, **kw)

@@ -71,6 +71,12 @@ class Segment:
     lut_enabled: bool = True         # the reel's film look (--lut) applies here (shot list lut=off: not)
     lut_path: Path | None = None     # this shot's own film look (shot list lut=name@strength)
     lut_strength: float = 1.0
+    # base correction (16-bit, before the look): the clip's measured exposure fix,
+    # whether it applies (shot list base=off), and hand nudges on top of it
+    base_ev: float = 0.0             # automatic, stops (analysis)
+    base_on: bool = True
+    exposure_nudge: float = 0.0      # shot list exposure=+0.3 (stops)
+    warmth_nudge: float = 0.0        # shot list warmth=+0.1 (log2 R/B)
 
 
 @dataclass
@@ -119,6 +125,14 @@ class EditPlan:
                 extra.append(f"lut:{s.lut_path.stem}@{s.lut_strength:g}" if s.lut_strength > 0.005 else "lut:off")
             elif not s.lut_enabled:
                 extra.append("lut:off")
+            if not s.base_on:
+                extra.append("base:off")
+            elif abs(s.base_ev) >= 0.01:
+                extra.append(f"ev{s.base_ev:+.2f}")
+            if abs(s.exposure_nudge) >= 0.005:
+                extra.append(f"exposure{s.exposure_nudge:+g}")
+            if abs(s.warmth_nudge) >= 0.005:
+                extra.append(f"warmth{s.warmth_nudge:+g}")
             extra_txt = (" " + " ".join(extra)) if extra else ""
             lines.append(
                 f" {mark}{i:2d}. {s.timeline_start:6.2f}s +{s.duration:4.2f}s  "
@@ -206,6 +220,7 @@ def _make_segment(chosen: Candidate, src_in: float, src_out: float, *,
         scene=clip.colour.label, highlight_share=clip.colour.highlight_share,
         is_hdr=clip.info.is_hdr,
         pan_from=pan[0], pan_to=pan[1],
+        base_ev=float(getattr(clip.colour, "base_ev", 0.0)),
     )
 
 
@@ -871,6 +886,9 @@ class ShotSpec:
     lut: bool = True             # lut=off: the reel's film look skips this shot
     lut_path: Path | None = None # lut=name[@strength]: this shot's own film look
     lut_strength: float = 1.0
+    base: bool = True            # base=off: no automatic base correction on this shot
+    exposure: float = 0.0        # exposure=+0.3: stops, on top of the automatic correction
+    warmth: float = 0.0          # warmth=+0.1: log2 of the red/blue ratio (+ warmer)
     line: int = 0
 
 
@@ -902,7 +920,8 @@ def parse_shots(path: Path) -> list[ShotSpec]:
 
     Keys: speed, x (crop centre 0..1), zoom (on/off), ramp (smash|bounce|rush,
     optionally @seconds into the shot for the hit), trans (transition into
-    the shot). Blank lines and anything after # are ignored. A file name with
+    the shot), base (on/off: automatic exposure correction), exposure (stops)
+    and warmth (log2 red/blue) nudges. Blank lines and anything after # are ignored. A file name with
     spaces or # in it goes in double quotes: "My Clip (1).MOV"  0.5  2.0
     """
     specs: list[ShotSpec] = []
@@ -998,6 +1017,12 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                         name, _, st = val.partition("@")
                         spec.lut_path = resolve_lut(name, f"{path}:{n}", Path(path).parent)
                         spec.lut_strength = clamped("lut strength", num(st), 0.0, 1.0) if st else 1.0
+                elif key == "base":
+                    spec.base = onoff("base", val)
+                elif key == "exposure":
+                    spec.exposure = clamped("exposure", num(val), -2.0, 2.0)
+                elif key == "warmth":
+                    spec.warmth = clamped("warmth", num(val), -1.0, 1.0)
                 elif key == "ramp":
                     from .motion import parse_ramp
                     spec.ramp = parse_ramp(val)
@@ -1008,7 +1033,8 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                     spec.trans_set = True
                 else:
                     raise SystemExit(f"{path}:{n}: unknown key {key!r} "
-                                     "(speed, x, y, scale, zoom, trans, ramp, fx, grade, gsat, gcon, gwarm, gbri, blur, reverse, lut)")
+                                     "(speed, x, y, scale, zoom, trans, ramp, fx, grade, gsat, gcon, gwarm, gbri, blur, reverse, lut, "
+                                     "base, exposure, warmth)")
             except ValueError:
                 raise SystemExit(f"{path}:{n}: bad value in {kv!r}")
         if spec.duration <= 0 or spec.speed <= 0 or spec.src_in < 0:
@@ -1113,6 +1139,9 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
         segments[-1].lut_enabled = spec.lut
         segments[-1].lut_path = spec.lut_path
         segments[-1].lut_strength = spec.lut_strength
+        segments[-1].base_on = spec.base
+        segments[-1].exposure_nudge = spec.exposure
+        segments[-1].warmth_nudge = spec.warmth
         if spec.reverse and spec.ramp is not None:
             print(f"  warning: shot {idx + 1}: reverse is not supported on a ramped shot; it plays forwards",
                   file=sys.stderr)

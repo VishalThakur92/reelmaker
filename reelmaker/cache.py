@@ -7,7 +7,8 @@ from pathlib import Path
 
 CACHE_DIR = Path.home() / ".cache" / "reelmaker"
 # Bump when ClipAnalysis changes shape, so stale pickles are ignored.
-CACHE_VERSION = "3"   # 3: camera roll on vertical footage measured in source pixels (was ~3x too weak)
+CACHE_VERSION = "4"   # 3: camera roll on vertical footage measured in source pixels (was ~3x too weak)
+                      # 4: exposure stats for the base correction; HDR measured through libplacebo
 
 
 def _key(path: Path, options: str = "") -> str:
