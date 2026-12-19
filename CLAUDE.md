@@ -63,6 +63,16 @@ Useful checks:
   midpoint every pixel is wholly one input or the other. Use `fade` to blend.
 - `xfade` refuses inputs with different timebases; `concat` emits its own. Pin
   every shot and join with `settb=1/fps`.
+- `eq` and `vignette` only take 8 bits: anything 10-bit that reaches them is cut
+  to 8. `eq`'s fixed-point path (gamma 1) also takes 1 code off luma and off both
+  chroma planes per call; three calls leave greys ~6 codes green. The grade is a
+  generated 3D LUT inside the 16-bit block instead (vfx.grade_filters); it keeps
+  that rounding (vfx.EQ_ROUNDING) so existing looks did not move.
+- `lut3d` tetrahedral's x86 SIMD path misreads frames whose rows are tightly
+  packed (rawvideo from a pipe) when the width is not a multiple of 8: the first
+  8 - w%8 pixels of every row come out up to 24 codes wrong. Frames from any
+  filter are padded, so renders are fine — but a test that pipes raw frames
+  straight into lut3d must put a filter (e.g. `hflip,hflip`) in front.
 - `crop` in ffmpeg 8 has no `eval` option — x/y expressions are per-frame already.
 - `zoompan` needs `d=1` plus a matching `fps` to pass frames through 1:1.
 - Composition zoom is for converting landscape to 9:16. On native vertical

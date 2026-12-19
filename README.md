@@ -237,6 +237,13 @@ breakdown gaps or quiet onset blips.
 Each shot is graded in 16-bit RGB between one zscale conversion in and one out
 (error-diffusion dither on the way out), in this order:
 
+0. **Grade** — the shot's automatic grade and the look's saturation, warmth, contrast and
+   brightness, as one generated 3D LUT that reproduces the `eq` and `colorbalance` filters
+   they used to be (eq only takes 8 bits, so every HDR shot was cut to 8 bits before its
+   grade: the sky of an HDR shot entered the block with 114 levels, one per 8-bit step, and
+   now enters with ~3.6x as many). Sharpening runs just before the block (it keeps 10 bits),
+   the vignette just after it (8 bits only). Old vs new on three clips and the control:
+   mean RGB within 0.7 codes, luma percentiles within 0.8.
 1. **Base correction** — exposure, as one linear-light gain per clip, so clips meet the
    look from a matched base. Measured once per clip in the analysis: the log-average
    luma (clipped and near-black pixels left out) against a target taken from well exposed
@@ -253,13 +260,15 @@ Each shot is graded in 16-bit RGB between one zscale conversion in and one out
    Grey-Edge, bright pixels, grey pixels) read 8–14% casts into correctly balanced iPhone
    clips — skies and water — which is more than the 10% test cast it was meant to remove.
 2. **Film look** — the LUT, at its strength.
-3. **Highlight shoulder** — as a pixel's brightest channel passes 0.88, its colour eases
-   toward a grey of the same luma, so skies run into white instead of hitting a one-channel
-   clip. Hue and luma are kept and white stays 1.0. After a film LUT: hue drift ≤ 0.05°,
-   chroma at the clip point 0.10–0.45 → 0.006–0.05, nothing below the knee changes; bright
-   saturated colours lose about 9% chroma. It replaced a per-channel curves knee that
-   shifted sky hue by up to 2.5° and pulled white down to 0.93. Off with
-   `--look '{"highlights": false}'`.
+3. **Highlight shoulder** — as a pixel's brightest channel passes 0.88, its chroma eases off
+   (OKLab, at constant lightness) and one gain puts back its display luminance, so skies run
+   into white instead of hitting a one-channel clip. Hue and luminance are kept, white stays
+   1.0 and nothing below the knee changes. On saturated ramps (R, G, B, C, M, Y, 0.5 → 1.0)
+   the output never gets darker as the input gets brighter and hue drifts ≤ 0.16°; on real
+   frames the clipped pixels go and the worst pixel's luminance moves 0.1%. The version
+   before it mixed toward the encoded luma: a bright red, blue or magenta lost 63–77% of its
+   luminance at full level and darkened as it brightened. Off with
+   `--look '{"highlights": false}'`, or per LUT (see Colour LUTs).
 4. **Halation and bloom** — see below.
 
 A 16-bit deband before the look was tried and left out: it cut banding on a synthetic
