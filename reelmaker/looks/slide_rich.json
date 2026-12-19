@@ -4,6 +4,7 @@
   "mood": "vivid",
   "description": "Dense slide-film colour: deep reds and greens, rich skies, magenta-leaning shadows, firm blacks.",
   "contrast": 0.45,
+  "dim": 0.01,
   "mid": -0.07,
   "saturation": 1.5,
   "shadow_desat": 0.1,

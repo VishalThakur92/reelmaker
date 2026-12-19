@@ -4,6 +4,7 @@
   "mood": "moody",
   "description": "Silvery bleach-bypass feel: hard contrast, low saturation, slightly cool shadows.",
   "contrast": 0.7,
+  "dim": 0.01,
   "mid": -0.01,
   "saturation": 0.47,
   "shadow_desat": 0.3,

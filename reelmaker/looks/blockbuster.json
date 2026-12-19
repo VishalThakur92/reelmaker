@@ -4,6 +4,7 @@
   "mood": "teal-orange",
   "description": "Dense blockbuster teal-orange: deep teal shadows, warm highlights, greens to teal, warm tones to orange, skies kept blue.",
   "contrast": 0.7,
+  "dim": 0.01,
   "mid": -0.06,
   "saturation": 0.75,
   "shadow_desat": 0.4,

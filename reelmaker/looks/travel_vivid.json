@@ -4,6 +4,7 @@
   "mood": "vivid",
   "description": "Bright, airy travel look in golden light: lifted mids, lively yellow-greens and blue skies, warm highlights, saturated without neon.",
   "contrast": 0.3,
+  "dim": 0.035,
   "mid": 0.03,
   "saturation": 1.4,
   "vibrance": 0.8,

@@ -11,5 +11,6 @@
   "density": 0.12,
   "skin_protect": 0.8,
   "tint_max": 0.01,
+  "dim": 0.015,
   "mid": 0.04
 }

@@ -10,9 +10,11 @@ regenerated from the recipes, never committed.
     python -m reelmaker.lookgen check [--size 33|65] --frames GLOB ... [--controls GLOB ...]
     python -m reelmaker.lookgen preview --frames GLOB ... --previews DIR
 
-`check` prints the acceptance table (neutral tint, skin hue and chroma, warm
-non-skin saturation, grey-brown rock, primaries, sky hue, added clipping and
-crushing, toe, smoothness, strength and distinctness) and exits non-zero if
+`check` prints the acceptance table (neutral tint, skin hue and chroma, tan
+skin chroma, warm non-skin saturation, no shadow chroma bump, grey-brown rock,
+primaries, sky hue, added clipping (the LUT alone, and as delivered: base
+correction, look, shoulder, 8-bit 4:2:0) and crushing, toe, smoothness,
+strength and distinctness) and exits non-zero if
 any look fails. Strength and distinctness are measured on the real frames
 (--frames) only; synthetic controls (--controls) count for clipping and
 crushing.
@@ -43,7 +45,8 @@ How a look is built (all in OKLab / OKLCh, hue in degrees):
    pushed toward white and locks the hue back (on vectors, also across the
    gamut shoulder). A narrower band of skin-like colour (rosy to golden, not
    sand, tan or orange) is spared the look's desaturation and holds its
-   chroma at >= SKIN_C_FLOOR of the input's.
+   chroma at >= SKIN_C_FLOOR of the input's; tan and golden skin, which sand
+   shares, holds >= TAN_C_FLOOR and otherwise follows the look.
    Sky protection: the highlight tint is damped on blue skies, so a warm tint
    cannot turn a pale sky cyan-green or pink.
 7. A soft gamut shoulder: colours are compressed toward the grey of the same
@@ -254,11 +257,21 @@ SKIN_C_FLAT = 10.0     # damped saturation: hue 28-52 deg (rosy to golden skin),
 SKIN_C_FALL = 24.0     # falling to 0 by 10 and 70 deg (a narrower fall-off
                        # steps the chroma of a desaturating look along a hue
                        # sweep), chroma / L 0.05-0.25, chroma below ~0.10.
-                       # Sand and tan (hue 70-80), tents and oranges follow the
-                       # look's saturation. Below L 0.2 the window widens to
-                       # all warm hues: there a 65^3 LUT has a node every 4
-                       # codes, and deep skin (L 0.16, chroma 0.01) shares its
-                       # cell with olive and pink nodes.
+                       # Tents and oranges follow the look's saturation.
+TAN_C_FLOOR = 0.5      # tan and golden skin (hue 60-76) shares its colour with
+TAN_HUE = 68.0         # sand: it gets this lower floor and no damped
+TAN_FLAT = 8.0         # saturation, so under a desaturating look it lands
+TAN_FALL = 12.0        # between the look and full protection (so does sand)
+DEEP_HUE = 40.0        # deep skin (L < 0.2, C / L 0.06-0.11, hue 47-53): the
+DEEP_FLAT = 22.0       # skin-like window widens to hue 18-62 (0 by 6 and 74),
+DEEP_FALL = 12.0       # at C / L up to 0.11 (0 by 0.14). A 65^3 LUT has a node
+                       # every 4 codes, and deep skin (chroma 0.01) shares its
+                       # cell with pink (hue 18) and olive (84, 108) nodes:
+                       # covering the pink ones brings its LUT chroma ratio
+                       # from 0.63 to 0.72 (+-25 deg about 48: 0.63; the old
+                       # all-warm-hues window: 0.80, but dark olive, brown and
+                       # red kept 2x the chroma they keep at mid-tones).
+                       # Higher C / L and other hues follow the look.
 
 TOE_POWER = 2.0        # how late the contrast darkening sets in above black
                        # (see Look.tone); 2 keeps a code near black within
@@ -276,30 +289,47 @@ SKY_FALL = 40.0
 
 
 def skin_weights(L, C, h):
-    """Skin weights (0-1) of OKLCh colours: (skin, skin_c, skin_t).
+    """Skin weights (0-1) of OKLCh colours: (skin, skin_c, skin_t, skin_tan).
 
     skin: hue, tint and tone protection. Full weight down to L = 0.145 (deep
     skin at L 0.155-0.2, with margin for the LUT grid). Gated on chroma
     relative to L: deep skin has little absolute chroma (0.010 at L 0.16) but
     the same C/L as lighter skin, while greys have none.
-    skin_c: skin-like colour, narrower (see SKIN_C_HUE): gets the chroma floor
-    and is spared the look's desaturation. Warm non-skin colours (sand, tents,
-    oranges) are not, or a desaturating look would leave them alone.
+    skin_c: skin-like colour, narrower (see SKIN_C_HUE): gets the full chroma
+    floor and is spared the look's desaturation. Warm non-skin colours (sand,
+    tents, oranges) are not, or a desaturating look would leave them alone.
+    Below L 0.2 it widens to hue 18-62, at deep skin's C / L only (see
+    DEEP_HUE).
     skin_t: between the two, for keeping bright skin from being pushed to white.
+    skin_tan: tan and golden skin (hue 60-76) outside skin_c, which gets the
+    lower floor TAN_C_FLOOR (see skin_floor).
     """
     rel = C / np.maximum(L, 0.05)     # chroma relative to L: constant as a colour darkens
     lgate = smoothstep(0.07, 0.145, L)
     skin = (flat_window(h, SKIN_HUE, SKIN_FLAT, SKIN_FALL)
             * smoothstep(0.025, 0.05, rel)
             * (1.0 - smoothstep(0.115, 0.16, C)) * lgate)
-    dk = 1.0 - smoothstep(0.20, 0.30, L)
-    flat = SKIN_C_FLAT + 42.0 * dk
-    cgate = (smoothstep(0.035, 0.05, rel) * (1.0 - smoothstep(0.22, 0.28, rel))
-             * (1.0 - smoothstep(0.09, 0.12, C)) * lgate)
-    skin_c = flat_window(h, SKIN_C_HUE, flat, SKIN_C_FALL) * cgate
-    skin_t = (flat_window(h, SKIN_C_HUE, flat, 50.0)
+    rgate = smoothstep(0.035, 0.05, rel) * (1.0 - smoothstep(0.22, 0.28, rel)) * lgate
+    cgate = rgate * (1.0 - smoothstep(0.09, 0.12, C))
+    core = flat_window(h, SKIN_C_HUE, SKIN_C_FLAT, SKIN_C_FALL)
+    deep = (flat_window(h, DEEP_HUE, DEEP_FLAT, DEEP_FALL) * (1.0 - smoothstep(0.20, 0.30, L))
+            * (1.0 - smoothstep(0.11, 0.14, rel)))
+    skin_c = (core + (1.0 - core) * deep) * cgate
+    skin_t = (flat_window(h, SKIN_C_HUE, SKIN_C_FLAT, 50.0)
               * smoothstep(0.035, 0.05, rel) * (1.0 - smoothstep(0.08, 0.16, C)) * lgate)
-    return skin, skin_c, skin_t
+    # tan reaches chroma 0.124 (bright golden skin); saturated oranges (0.149+) do not
+    tan = flat_window(h, TAN_HUE, TAN_FLAT, TAN_FALL) * rgate * (1.0 - smoothstep(0.125, 0.15, C))
+    return skin, skin_c, skin_t, (1.0 - skin_c) * tan
+
+
+def skin_floor(C_now, C_in, skin_c, skin_tan, strength: float = 1.0):
+    """Chroma raised to the skin floors: by skin_c toward SKIN_C_FLOOR and by
+    skin_tan toward TAN_C_FLOOR of the input chroma. Each weight scales the
+    shortfall at a fixed share, so the hinge where a floor starts to bind does
+    not move along a hue sweep (a floor whose level followed the weight put a
+    kink in the fall-off: step 6.1x the median under Documentary)."""
+    return (C_now + strength * skin_c * np.maximum(SKIN_C_FLOOR * C_in - C_now, 0.0)
+            + strength * skin_tan * np.maximum(TAN_C_FLOOR * C_in - C_now, 0.0))
 
 
 @dataclass
@@ -424,7 +454,7 @@ class Look:
         L, C, h = lab_to_lch(rgb_to_oklab(rgb))
         gate = smoothstep(0.012, 0.05, C)                 # hue is meaningless near grey
         rel = C / np.maximum(L, 0.05)     # chroma relative to L: constant as a colour darkens
-        skin, skin_c, skin_t = skin_weights(L, C, h)
+        skin, skin_c, skin_t, skin_tan = skin_weights(L, C, h)
         keep = 1.0 - self.skin_protect * skin              # 1 = full look, 0 = protected
         keep_c = 1.0 - self.skin_protect * skin_c
         sky = flat_window(h, SKY_HUE, SKY_FLAT, SKY_FALL) * smoothstep(0.012, 0.035, C)
@@ -501,10 +531,11 @@ class Look:
         locked = np.stack([C3 * np.cos(hr), C3 * np.sin(hr)], axis=-1)
         lab[..., 1:] = (1.0 - w) * lab[..., 1:] + w * locked
         # skin chroma floor: a desaturated look must not grey skin out (dark
-        # skin, low in chroma to begin with, suffered most)
-        wf = skin_c * min(1.0, self.skin_protect / 0.5)
+        # skin, low in chroma to begin with, suffered most); tan skin, which
+        # sand shares, gets a lower one
+        wf = min(1.0, self.skin_protect / 0.5)
         C4 = np.hypot(lab[..., 1], lab[..., 2])
-        Cf = C4 + wf * np.maximum(SKIN_C_FLOOR * C - C4, 0.0)
+        Cf = skin_floor(C4, C, skin_c, skin_tan, wf)
         lab[..., 1:] *= (Cf / np.maximum(C4, 1e-9))[..., None]
         lab[..., 0] = np.clip(lab[..., 0], 0.0, 1.0)
 
@@ -679,12 +710,27 @@ SKIN_PATCHES = np.array([
     (18, 12, 9), (19, 12, 8), (19, 14, 11), (22, 13, 8), (22, 16, 13), (25, 15, 10),
     (25, 18, 14), (26, 21, 18), (28, 20, 16)], dtype=np.float64) / 255.0
 
-# warm colours that are not skin: sand / tan (C 0.08 at hue 70) and saturated
-# oranges. A look must desaturate them as it does everything else.
-WARM_NONSKIN_LCH = ((0.65, 0.08, 70.0), (0.75, 0.08, 70.0), (0.55, 0.08, 72.0))
+# warm colours that are not skin: sand / tan (C 0.08 at hue 70), dark olive,
+# red and rust at L 0.15-0.3, and saturated oranges. A look must desaturate
+# them as it does everything else (sand down to the tan floor, which it shares
+# with tan skin).
+WARM_NONSKIN_LCH = ((0.65, 0.08, 70.0), (0.75, 0.08, 70.0), (0.55, 0.08, 72.0),
+                    (0.15, 0.025, 92.0), (0.20, 0.035, 105.0), (0.28, 0.045, 100.0),
+                    (0.18, 0.04, 8.0), (0.25, 0.05, 5.0), (0.20, 0.058, 45.0),
+                    (0.27, 0.08, 40.0))
 WARM_NONSKIN_RGB = np.array([(255, 140, 0), (240, 110, 20), (230, 150, 40)], dtype=np.float64) / 255.0
 WARM_FOLLOW_TOL = 0.12      # output chroma within 12 % of the same look without
-                            # skin protection
+                            # skin protection (or of the floor it promises)
+BUMP_MAX = 0.15             # along L at fixed hue and C / L, the output / input
+                            # chroma ratio may change by at most this much per
+                            # 0.02 of L (a protection window that only opens in
+                            # the shadows shows up as a bump)
+EXPOSURE_MARGIN = 0.1       # stops: the base correction brightens a clip before
+                            # the look (up to +0.08 on the test frames); the
+                            # delivered-clipping check runs this much brighter
+DELIVER_CLIP_MAX = 0.005    # fraction of frame (0.5 %) with an 8-bit code >= 254
+                            # added after base, look, shoulder and the 8-bit
+                            # 4:2:0 exit, against the same without the look
 BROWN_COOL_MAX = 0.05       # share of grey-brown inputs (C 0.012-0.02) that may
                             # come out cool (hue 150-300 deg, chroma >= 0.004)
 PRIMARY_DL_MIN = -0.12      # mean OKLab L change on saturated primaries
@@ -704,6 +750,7 @@ DISTINCT_MIN = 0.03         # mean OKLab dE between any two looks, and between
                             # each look and no look: 1.5-3 just-noticeable
                             # differences on average over the whole frame
 SKIN_C_RATIO_MIN = 0.7      # skin output chroma / input chroma
+TAN_RATIO_MIN = 0.45        # tan skin: the TAN_C_FLOOR of 0.5, less LUT error
 CRUSH_CODE = 2.0 / 255.0    # a pixel with every channel <= this is crushed black
 CRUSH_ADDED_MAX = 0.0005    # fraction of frame (0.05 %)
 TOE_CODES = (4, 32)         # grey ramp 8-bit codes where every input code must
@@ -750,6 +797,12 @@ def _skin_like(L, C, h):
     return skin_weights(L, C, h)[1] >= 0.9
 
 
+def _tan(L, C, h):
+    """The rest of the skin set: tan and golden skin (hue 59-76) that gets the
+    partial floor TAN_C_FLOOR."""
+    return ~_skin_like(L, C, h)
+
+
 def _warm_nonskin():
     lch = np.array(WARM_NONSKIN_LCH)
     rgb = oklab_to_rgb(lch_to_lab(lch[:, 0], lch[:, 1], lch[:, 2]))
@@ -763,6 +816,66 @@ def _brown_grid():
     L, C, h = np.meshgrid(np.linspace(0.25, 0.55, 7), np.linspace(0.012, 0.02, 3),
                           np.linspace(40, 100, 7), indexing="ij")
     return np.clip(oklab_to_rgb(lch_to_lab(L.ravel(), C.ravel(), h.ravel())), 0, 1)
+
+
+def _bump_sweeps():
+    """Lightness sweeps at fixed hue and chroma relative to L: hue every 10
+    deg, C / L 0.06-0.2, L 0.15-0.61 in steps of 0.02. Returns (rgb, C_in,
+    in_gamut), each shaped (n_sweeps, n_L[, 3]). They start where skin
+    protection is full (L 0.145): below it, toward black, it fades out on
+    purpose, by up to 0.2 of the ratio per step at L 0.12-0.14."""
+    Ls = np.arange(0.15, 0.6101, 0.02)
+    h, r, L = np.meshgrid(np.arange(0.0, 360.0, 10.0), (0.06, 0.10, 0.15, 0.20), Ls, indexing="ij")
+    rgb = oklab_to_rgb(lch_to_lab(L, r * L, h)).reshape(-1, len(Ls), 3)
+    ok = (rgb.min(axis=-1) >= 0.0) & (rgb.max(axis=-1) <= 1.0)
+    return np.clip(rgb, 0.0, 1.0), (r * L).reshape(-1, len(Ls)), ok
+
+
+def _bump(out, sweeps) -> float:
+    """Largest change of output / input chroma between neighbouring L steps;
+    `out` is the graded `sweeps` rgb."""
+    _, cin, ok = sweeps
+    _, c, _ = lab_to_lch(rgb_to_oklab(out))
+    d = np.abs(np.diff(c / cin, axis=1))
+    return float(np.where(ok[:, 1:] & ok[:, :-1], d, 0.0).max())
+
+
+def deliver_8bit(rgb, ev: float = EXPOSURE_MARGIN, table=None) -> np.ndarray:
+    """What the render delivers, as 8-bit RGB codes: the base correction at
+    `ev` stops, the look (a table, or none), the highlight shoulder, then the
+    16-bit block's exit to 8-bit 4:2:0 (zscale, error diffusion) and back.
+    The exit is what puts a bright, coloured pixel a few codes under white
+    over 254: chroma is shared by 2x2 pixels and quantised to 8 bits."""
+    from . import vfx
+    rgb = np.asarray(rgb, dtype=np.float64)
+    rgb = rgb[:rgb.shape[0] // 2 * 2, :rgb.shape[1] // 2 * 2]
+    x = np.linspace(0.0, 1.0, vfx.BASE_SIZE)
+    o = np.interp(rgb, x, vfx.gain_curve(x, 2.0 ** ev)) if ev else rgb
+    if table is not None:
+        o = apply_table(table, o)
+    o = vfx.shoulder(o)
+    h, w, _ = o.shape
+    q = np.clip(np.round(o * 65535.0), 0, 65535).astype("<u2")
+    vf = ("setparams=color_primaries=bt709:color_trc=bt709," + vfx.EXIT_16
+          + ",zscale=m=gbr:r=full:dither=none,format=gbrp")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-threads", "4", "-f", "rawvideo", "-pix_fmt", "gbrp16le",
+                        "-s", f"{w}x{h}", "-i", "-", "-vf", vf, "-frames:v", "1",
+                        "-f", "rawvideo", "-pix_fmt", "gbrp", "-"],
+                       input=np.stack([q[..., 1], q[..., 2], q[..., 0]]).tobytes(),
+                       capture_output=True, check=True)
+    p = np.frombuffer(r.stdout, np.uint8).reshape(3, h, w)
+    return np.stack([p[2], p[0], p[1]], axis=-1)
+
+
+def _clip254(codes) -> np.ndarray:
+    """Share of pixels with a code >= 254, on the whole frame and on its
+    centre 9:16 crop (a reel's default framing; on a landscape frame the
+    bright sky or snow can be most of it)."""
+    h, w, _ = codes.shape
+    cw = min(w, int(round(h * 9 / 16 / 2)) * 2)
+    x0 = (w - cw) // 4 * 2
+    hit = (codes >= 254).any(axis=-1)
+    return np.array([hit.mean(), hit[:, x0:x0 + cw].mean()])
 
 
 def _primaries():
@@ -832,7 +945,12 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
     sky_in = _sky_set()
     skin_L, skin_c, skin_h = lab_to_lch(rgb_to_oklab(skin_in))
     skin_like = _skin_like(skin_L, skin_c, skin_h)
+    skin_tan = _tan(skin_L, skin_c, skin_h)
     warm_in = _warm_nonskin()
+    wL, wC, wh = lab_to_lch(rgb_to_oklab(warm_in))
+    _, warm_sc, _, warm_tan = skin_weights(wL, wC, wh)
+    bump_in = _bump_sweeps()
+    deliver_clip = {k: _clip254(deliver_8bit(v)) for k, v in allf.items()}
     brown_in = _brown_grid()
     prim_in = _primaries()
     prim_L = rgb_to_oklab(prim_in)[:, 0]
@@ -862,13 +980,21 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
         _, sc, sh = lab_to_lch(rgb_to_oklab(apply_table(tab, skin_in)))
         skin_drift = np.abs(hue_diff(sh, skin_h)).max()
         skin_ratio = float((sc / skin_c)[skin_like].min())
+        tan_ratio = float((sc / skin_c)[skin_tan].min())
         # warm non-skin colours follow the look's own saturation: chroma as
-        # with no skin protection at all. Split tones are left out of both
-        # sides (their damping on warm hues protects hue, not saturation).
+        # with no skin protection at all, or the floor promised to its hue
+        # (sand: the tan floor). Split tones are left out of both sides (their
+        # damping on warm hues protects hue, not saturation).
         untinted = replace(lk, shadow_tint=0.0, highlight_tint=0.0)
         _, wc, _ = lab_to_lch(rgb_to_oklab(untinted.apply(warm_in)))
         _, wc_ref, _ = lab_to_lch(rgb_to_oklab(replace(untinted, skin_protect=0.0).apply(warm_in)))
+        wc_ref = skin_floor(wc_ref, wC, warm_sc, warm_tan, min(1.0, lk.skin_protect / 0.5))
         warm_dev = float(np.abs(wc / np.maximum(wc_ref, 1e-6) - 1.0).max())
+        # chroma ratio along L: gated on the transform, where a protection
+        # window shows; the LUT adds its own error near black (chroma ~0.01
+        # at L 0.15 is a few codes, a cell is 4), printed beside it
+        bump = _bump(lk.apply(bump_in[0]), bump_in)
+        bump_lut = _bump(apply_table(tab, bump_in[0]), bump_in)
         # grey-brown rock must not turn cool
         _, bc, bh = lab_to_lch(rgb_to_oklab(apply_table(tab, brown_in)))
         brown_cool = float(np.mean((bh >= 150) & (bh <= 300) & (bc >= 0.004)))
@@ -899,11 +1025,12 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
                 hue_rev = max(hue_rev, run)
             jump = max(jump, _jump(sl, rgb_to_oklab(rgb), closed=True))
         # frames
-        added, crushed, strength = [], [], []
+        added, crushed, strength, delivered = [], [], [], []
         outs[lk.name] = {}
         for fk, img in allf.items():
             o = apply_table(tab, img)
             added.append(np.mean((o >= CLIP).any(axis=-1)) - frame_clip[fk])
+            delivered.append(float(np.max(_clip254(deliver_8bit(img, table=tab)) - deliver_clip[fk])))
             crushed.append(np.mean((o <= CRUSH_CODE).all(axis=-1)) - frame_crush[fk])
             if fk in frames:
                 olab = rgb_to_oklab(o)
@@ -914,32 +1041,43 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
             "jump": jump <= JUMP_MAX,
             "hue": hue_rev <= FOLD_DE_MAX,
             "tint": tint_err <= TINT_TOLERANCE and mid_c <= MID_TINT_MAX and ramp_c <= lk.tint_max,
-            "skin": skin_drift <= SKIN_MAX_DRIFT and skin_ratio >= SKIN_C_RATIO_MIN,
+            "skin": skin_drift <= SKIN_MAX_DRIFT and skin_ratio >= SKIN_C_RATIO_MIN and tan_ratio >= TAN_RATIO_MIN,
             "warm": warm_dev <= WARM_FOLLOW_TOL,
+            "bump": bump <= BUMP_MAX,
             "brown": brown_cool <= BROWN_COOL_MAX,
             "prim": prim_dl >= PRIMARY_DL_MIN,
             "sky": SKY_HUE_RANGE[0] <= sky_lo and sky_hi <= SKY_HUE_RANGE[1],
-            "clip": max(added) <= CLIP_ADDED_MAX,
+            "clip": max(added) <= CLIP_ADDED_MAX and max(delivered) <= DELIVER_CLIP_MAX,
             "crush": max(crushed) <= CRUSH_ADDED_MAX and toe_step >= TOE_STEP_MIN,
             "strength": float(np.mean(strength)) >= DISTINCT_MIN,
         }
         ok = all(checks.values())
         ok_all &= ok
-        rows.append((lk, mid_c, q, tint_err, skin_drift, skin_ratio, (sky_lo, sky_hi), max(added), max(crushed),
+        worst = int(np.argmax(delivered))
+        rows.append((lk, mid_c, q, tint_err, skin_drift, skin_ratio, tan_ratio, (sky_lo, sky_hi), max(added),
+                     (delivered[worst], list(allf)[worst]), max(crushed),
                      toe_slope, toe_step, mono, ramp_rev, hue_rev, jump, float(np.mean(strength)),
-                     warm_dev, brown_cool, prim_dl, checks, ok))
+                     warm_dev, (bump, bump_lut), brown_cool, prim_dl, checks, ok))
 
     print(f"{'look':15s} {'mood':11s} {'mid C':>6s} {'shadow a/b':>13s} {'high a/b':>13s} "
-          f"{'tintErr':>7s} {'skin':>5s} {'skinC':>5s} {'sky hue':>9s} {'+clip%':>7s} {'+crush%':>7s} "
-          f"{'toeL':>5s} {'toeCd':>5s} {'L-rev':>8s} {'fold dE':>7s} {'jump':>5s} {'warm':>5s} {'brown':>5s} "
-          f"{'primL':>6s} {'dE id':>6s}  result")
-    for (lk, mid_c, q, te, sd, sr, sk, add, cr, tsl, tst, mono, rr, hr, jp, st, wd, bcool, pdl, checks, ok) in rows:
+          f"{'tintErr':>7s} {'skin':>5s} {'skinC':>5s} {'tanC':>5s} {'sky hue':>9s} {'+clip%':>7s} "
+          f"{'+dlv%':>6s} {'worst':>13s} {'+crush%':>7s} "
+          f"{'toeL':>5s} {'toeCd':>5s} {'L-rev':>8s} {'fold dE':>7s} {'jump':>5s} {'warm':>5s} {'bump/LUT':>9s} "
+          f"{'brown':>5s} {'primL':>6s} {'dE id':>6s}  result")
+    for (lk, mid_c, q, te, sd, sr, tr, sk, add, dlv, cr, tsl, tst, mono, rr, hr, jp, st, wd, bp, bcool, pdl,
+         checks, ok) in rows:
         bad = ",".join(k for k, v in checks.items() if not v)
         print(f"{lk.name:15s} {lk.mood:11s} {mid_c:6.4f} {q['sh'][0]:+.3f}/{q['sh'][1]:+.3f} "
-              f"{q['hi'][0]:+.3f}/{q['hi'][1]:+.3f} {te:7.4f} {sd:5.2f} {sr:5.2f} {sk[0]:4.0f}-{sk[1]:<4.0f} "
-              f"{add * 100:7.3f} {cr * 100:7.3f} {tsl:5.2f} {tst:5.2f} "
-              f"{min(mono, rr):8.5f} {hr:7.4f} {jp:5.2f} {wd:5.2f} {bcool:5.2f} {pdl:+6.3f} {st:6.4f}  "
+              f"{q['hi'][0]:+.3f}/{q['hi'][1]:+.3f} {te:7.4f} {sd:5.2f} {sr:5.2f} {tr:5.2f} "
+              f"{sk[0]:4.0f}-{sk[1]:<4.0f} {add * 100:7.3f} {dlv[0] * 100:6.2f} {dlv[1][:13]:>13s} {cr * 100:7.3f} "
+              f"{tsl:5.2f} {tst:5.2f} "
+              f"{min(mono, rr):8.5f} {hr:7.4f} {jp:5.2f} {wd:5.2f} {bp[0]:4.2f}/{bp[1]:4.2f} {bcool:5.2f} {pdl:+6.3f} {st:6.4f}  "
               f"{'PASS' if ok else 'FAIL ' + bad}")
+    print(f"\nskinC: skin-like patches (floor {SKIN_C_FLOOR}); tanC: tan / golden skin, hue 59-76 "
+          f"(floor {TAN_C_FLOOR}, min {TAN_RATIO_MIN}; above it, the look's own). +dlv%: 8-bit codes >= 254 "
+          f"added after base (+{EXPOSURE_MARGIN} stop), look, shoulder and the 4:2:0 exit "
+          f"(max {DELIVER_CLIP_MAX * 100:.1f} %), on the frame named. bump: chroma ratio change per 0.02 "
+          f"of L at fixed hue and C / L (max {BUMP_MAX}, on the transform; then the LUT)")
 
     # distinctness
     names = [lk.name for lk in looks]
@@ -966,7 +1104,7 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
         if dmat[iu].min() < DISTINCT_MIN:
             ok_all = False
     print(f"Strength (dE vs no look) on real frames: minimum "
-          f"{min(r[15] for r in rows):.4f} (floor {DISTINCT_MIN})")
+          f"{min(r[17] for r in rows):.4f} (floor {DISTINCT_MIN})")
     print(f"\nIdentity clipping on frames (% any channel >= {CLIP}): "
           + ", ".join(f"{k} {v * 100:.3f}" for k, v in frame_clip.items()))
     print(f"Identity crushed black on frames (% all channels <= 2/255): "

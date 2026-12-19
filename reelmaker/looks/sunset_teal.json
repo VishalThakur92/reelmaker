@@ -4,6 +4,7 @@
   "mood": "teal-orange",
   "description": "Warm sunset glow over teal shadows: bright orange-lit highlights, yellows and reds pulled to orange, greens to teal.",
   "contrast": 0.6,
+  "dim": 0.03,
   "mid": -0.015,
   "saturation": 1.45,
   "shadow_desat": 0.3,

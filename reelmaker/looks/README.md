@@ -55,7 +55,7 @@ noticeable difference is about 0.01-0.02.
 | `density` | subtractive density: rich colours get darker (by at most ~0.07 L) |
 | `shadow_hue`/`shadow_tint`, `highlight_hue`/`highlight_tint` | split toning (OKLCh hue in degrees, OKLab chroma); zero at black (also under a lifted toe), mid-grey and white. The shadow tint comes in over input codes 0-51, fades with input lightness, is capped at 0.018 on low-chroma input and, where it opposes the input hue, at 0.5 x that chroma + 0.006 (grey-brown rock greys, it does not turn teal) |
 | `bands` | hue-selective moves: `hue`, `width` (half-width, degrees), `shift` (degrees), `sat` (multiplier), `light` (L change for a rich colour) |
-| `skin_protect`, `sky_protect` | 0-1, how strongly skin and blue sky are protected. Hue, tints and tone are protected over all skin hues (about 0-110 deg); saturation only on skin-like colour (rosy to golden, hue 28-52 deg, C/L 0.05-0.25, chroma < 0.10, widening to all warm hues below L 0.2), so sand, tan, tents and oranges follow the look |
+| `skin_protect`, `sky_protect` | 0-1, how strongly skin and blue sky are protected. Hue, tints and tone are protected over all skin hues (about 0-110 deg); saturation only on skin-like colour (rosy to golden, hue 28-52 deg, C/L 0.05-0.25, chroma < 0.10; below L 0.2 also hue 18-62 at deep skin's C/L 0.05-0.11), which keeps >= 0.8 of its chroma. Tan and golden skin (hue 60-76), and sand with it, keeps >= 0.5 and otherwise follows the look; tents, oranges and dark olive, brown and red follow the look |
 | `tint_max` | acceptance: largest neutral-ramp chroma this look intends |
 
 Keep `abs(shift) < 0.6 * width` or the band folds hues over; `check` catches it.
@@ -72,11 +72,19 @@ are synthetic charts, used for clipping and crushing only.
 - **Skin**: 28 skin tones, including deep skin down to OKLab L 0.16 (chroma
   0.010-0.02), at 3 exposures (the patches that still read as skin, L >=
   0.155): hue drift <= 5 deg on all; output chroma >= 0.7 of the input's on
-  the skin-like ones (58 of 70; the other 12 are tan and yellow tones at hue
-  59-76, which follow the look's saturation like sand).
-- **Warm non-skin**: sand / tan (chroma 0.08 at hue 70-72) and three saturated
-  oranges keep the chroma the look gives them without skin protection, within
-  12 %: a desaturating look desaturates them too.
+  the skin-like ones (58 of 70). The other 12, tan and golden tones at hue
+  59-76, share their colour with sand: they get a floor of 0.5 and follow the
+  look above it; their lowest ratio is printed per look (`tanC`) and must be
+  >= 0.45.
+- **Warm non-skin**: sand (chroma 0.08 at hue 70-72), dark olive, red and rust
+  at L 0.15-0.3 and three saturated oranges keep the chroma the look gives them
+  without skin protection (sand: or the tan floor), within 12 %: a
+  desaturating look desaturates them too.
+- **No shadow bump**: along L 0.15-0.61 at fixed hue (every 10 deg) and C/L
+  (0.06-0.2), the output/input chroma ratio changes by at most 0.15 per 0.02
+  of L (on the transform; the LUT's own figure, which adds its error near
+  black, is printed beside it). A protection window that only opens in the
+  shadows showed as 0.34-0.42 under the desaturating looks.
 - **Grey-brown rock**: at most 5 % of a grid of grey-browns (hue 40-100,
   chroma 0.012-0.02, L 0.25-0.55) come out cool (hue 150-300, chroma >= 0.004).
 - **Primaries**: mean OKLab L change on the six saturated primaries at three
@@ -84,7 +92,14 @@ are synthetic charts, used for clipping and crushing only.
 - **Sky**: 9 blue-sky tones at 3 exposures stay within OKLCh hue 228-290 (not
   cyan-green, not purple).
 - **Clipping**: share of pixels with any channel >= 0.999 rises by at most
-  0.01 % of any frame or control over the ungraded one.
+  0.01 % of any frame or control over the ungraded one (the LUT alone). And as
+  delivered: after the base correction at +0.1 stop (the test clips get up to
+  +0.08), the look, the highlight shoulder and the 8-bit 4:2:0 exit, pixels
+  with a code >= 254 rise by at most 0.5 % of the frame or of its centre 9:16
+  crop. The exit shares chroma between 2x2 pixels and quantises it, so a
+  bright, coloured pixel a few codes under white comes back at 254-255: Sunset
+  Teal, Travel Vivid and Clean Pop added 0.6-1.2 % that way while passing the
+  LUT-only check.
 - **Crushing**: share of pixels with every channel <= 2/255 rises by at most
   0.05 % of any frame or control; on a grey ramp every input code from 4 to 32
   moves **every** channel of the output by at least 0.5 of a code.
