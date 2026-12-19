@@ -441,34 +441,48 @@ def auto_exposure(log_avg: float, p995: float, highlight_share: float, scene: st
 
 
 # Highlight shoulder, after the look: as a pixel's brightest channel (max RGB)
-# nears white, its colour eases toward a grey of the same luma. That keeps hue
-# (differences between channels all scale by one factor) and luma, and pulls a
-# clipped channel back below 255, so a sky runs smoothly into white instead of
-# hitting a flat one-channel clip. White (1,1,1) still maps to 1.0.
-# Measured after a film LUT on a control and five clips: hue drift <= 0.05 deg,
-# nothing changes below the knee, chroma at max >= 0.97 fell from 0.10-0.45 to
-# 0.006-0.05, clipped pixels 0.45% -> 0% (control), mean luma unchanged.
-# It replaces a per-channel curves knee, which shifted sky hue up to 2.5 deg,
-# moved pixels below its knee by 0.5-3.5 codes and pulled white down to 0.93.
-# Mixing toward max(RGB) instead raised luma (+0.03 on the control) and kept
-# the clipping. Cost: bright saturated colours lose ~9% chroma (tents 0.49 -> 0.44).
+# nears white, its chroma eases off (OKLab a, b scaled by 1 - s at constant L,
+# s = SHOULDER_DESAT * t**2 over the top 12%), then one gain on linear RGB puts
+# back the pixel's own display luminance (BT.1886, gamma 2.4). So hue holds,
+# luminance holds, and a clipped channel comes back below 255: a sky runs into
+# white instead of hitting a flat one-channel clip. White stays 1.0 and
+# nothing below the knee changes.
+# Measured on saturated ramps (R G B C M Y, 0.5 -> 1.0) and 4000 random rays
+# (exposure k*c, and c -> white): output luminance never falls as input rises
+# (min slope +0.03; display-linear luminance exact at 2.4, within +0.5..+21%
+# read at 2.2), OKLab hue drift <= 0.16 deg. The version before it mixed
+# toward the encoded luma in encoded R'G'B': on a red, blue or magenta ramp the
+# output got darker as the input got brighter (luminance -64..-77% at full
+# level) and 38% of random rays went backwards; a grey mix in linear light
+# held luminance but turned blue 9-13 deg toward purple.
 SHOULDER_KNEE = 0.88
 SHOULDER_DESAT = 0.5
 SHOULDER_POWER = 2.0
-SHOULDER_SIZE = 65   # vs the exact function after a film LUT: 65^3 max 0.30 codes, 33^3 1.26, 17^3 3.9
+SHOULDER_GAMMA = 2.4   # display EOTF the luminance is held in (BT.1886)
+SHOULDER_SIZE = 65
 
-
-SHOULDER_TARGET = "luma"
+_OK_M1 = np.array([[0.4122214708, 0.5363325363, 0.0514459929],
+                   [0.2119034982, 0.6806995451, 0.1073969566],
+                   [0.0883024619, 0.2817188376, 0.6299787005]])
+_OK_M2 = np.array([[0.2104542553, 0.7936177850, -0.0040720468],
+                   [1.9779984951, -2.4285922050, 0.4505937099],
+                   [0.0259040371, 0.7827717662, -0.8086757660]])
+_OK_M1I, _OK_M2I = np.linalg.inv(_OK_M1), np.linalg.inv(_OK_M2)
+_LUMA709 = np.array([0.2126, 0.7152, 0.0722])
 
 
 def shoulder(rgb, knee: float = SHOULDER_KNEE, desat: float = SHOULDER_DESAT,
-             power: float = SHOULDER_POWER, target: str = SHOULDER_TARGET):
-    rgb = np.asarray(rgb, dtype=np.float64)
+             power: float = SHOULDER_POWER, gamma: float = SHOULDER_GAMMA):
+    rgb = np.clip(np.asarray(rgb, dtype=np.float64), 0.0, 1.0)
     m = rgb.max(axis=-1, keepdims=True)
-    t = np.clip((m - knee) / (1.0 - knee), 0.0, 1.0)
-    # toward the pixel's own luma (grey of the same brightness), or toward max(RGB)
-    to = (rgb @ np.array([0.2126, 0.7152, 0.0722]))[..., None] if target == "luma" else m
-    return rgb + (to - rgb) * desat * t ** power
+    s = desat * np.clip((m - knee) / (1.0 - knee), 0.0, 1.0) ** power
+    lin = rgb ** gamma
+    lab = np.cbrt(lin @ _OK_M1.T) @ _OK_M2.T
+    lab[..., 1:] *= 1.0 - s
+    out = np.maximum((lab @ _OK_M2I.T) ** 3 @ _OK_M1I.T, 0.0)
+    yi, yo = lin @ _LUMA709, out @ _LUMA709
+    out *= np.where(yo > 1e-12, yi / np.maximum(yo, 1e-12), 1.0)[..., None]
+    return np.where(s > 0, np.clip(out, 0.0, 1.0) ** (1.0 / gamma), rgb)
 
 
 def shoulder_cube(size: int = SHOULDER_SIZE, **kw) -> str:
@@ -481,7 +495,7 @@ def shoulder_cube(size: int = SHOULDER_SIZE, **kw) -> str:
     return "\n".join(lines) + "\n"
 
 
-SHOULDER_FILE = "reelmaker_shoulder_v2.cube"
+SHOULDER_FILE = "reelmaker_shoulder_v3.cube"
 
 
 _SHOULDER_TEXT: str | None = None
