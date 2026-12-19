@@ -1,0 +1,31 @@
+{
+  "name": "overcast_steel",
+  "title": "Overcast Steel",
+  "mood": "moody",
+  "description": "Dark, steely blue-grey: muted warms, cool highlights and shadows, heavier mids.",
+  "contrast": 0.3,
+  "mid": -0.04,
+  "saturation": 0.55,
+  "shadow_desat": 0.3,
+  "highlight_desat": 0.3,
+  "shadow_hue": 225,
+  "shadow_tint": 0.022,
+  "highlight_hue": 245,
+  "highlight_tint": 0.028,
+  "bands": [
+    {
+      "hue": 60,
+      "width": 50,
+      "shift": 0,
+      "sat": 0.75
+    },
+    {
+      "hue": 135,
+      "width": 50,
+      "shift": 18,
+      "sat": 0.7
+    }
+  ],
+  "skin_protect": 0.9,
+  "tint_max": 0.035
+}

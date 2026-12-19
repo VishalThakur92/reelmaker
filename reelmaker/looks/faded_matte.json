@@ -1,0 +1,26 @@
+{
+  "name": "faded_matte",
+  "title": "Faded Matte",
+  "mood": "moody",
+  "description": "Faded film print: milky lifted blacks with a blue cast, creamy highlights, soft colour.",
+  "contrast": 0.25,
+  "lift": 0.18,
+  "dim": 0.06,
+  "saturation": 0.8,
+  "shadow_desat": 0.2,
+  "highlight_desat": 0.2,
+  "shadow_hue": 250,
+  "shadow_tint": 0.02,
+  "highlight_hue": 82,
+  "highlight_tint": 0.026,
+  "bands": [
+    {
+      "hue": 135,
+      "width": 50,
+      "shift": -16,
+      "sat": 0.85
+    }
+  ],
+  "skin_protect": 0.8,
+  "tint_max": 0.04
+}

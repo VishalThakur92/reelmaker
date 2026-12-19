@@ -1,0 +1,17 @@
+{
+  "name": "bleach_lite",
+  "title": "Bleach Bypass Lite",
+  "mood": "moody",
+  "description": "Silvery bleach-bypass feel: hard contrast, low saturation, slightly cool shadows.",
+  "contrast": 0.6,
+  "mid": -0.02,
+  "saturation": 0.45,
+  "shadow_desat": 0.3,
+  "highlight_desat": 0.6,
+  "shadow_hue": 220,
+  "shadow_tint": 0.0,
+  "highlight_hue": 220,
+  "highlight_tint": 0.0,
+  "skin_protect": 0.6,
+  "tint_max": 0.015
+}

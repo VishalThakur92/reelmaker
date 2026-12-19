@@ -1,0 +1,40 @@
+{
+  "name": "slide_rich",
+  "title": "Rich Slide",
+  "mood": "vivid",
+  "description": "Dense slide-film colour: deep reds and greens, rich skies, magenta-leaning shadows, firm blacks.",
+  "contrast": 0.5,
+  "mid": -0.035,
+  "saturation": 1.25,
+  "shadow_desat": 0.1,
+  "highlight_desat": 0.3,
+  "density": 0.25,
+  "shadow_hue": 320,
+  "shadow_tint": 0.012,
+  "highlight_hue": 85,
+  "highlight_tint": 0.01,
+  "bands": [
+    {
+      "hue": 135,
+      "width": 45,
+      "shift": 8,
+      "sat": 1.3,
+      "light": -0.03
+    },
+    {
+      "hue": 27,
+      "width": 30,
+      "shift": 0,
+      "sat": 1.2
+    },
+    {
+      "hue": 257,
+      "width": 40,
+      "shift": 2,
+      "sat": 1.0,
+      "light": -0.01
+    }
+  ],
+  "skin_protect": 0.85,
+  "tint_max": 0.02
+}

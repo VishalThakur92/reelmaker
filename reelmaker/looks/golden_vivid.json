@@ -1,0 +1,44 @@
+{
+  "name": "golden_vivid",
+  "title": "Golden Vivid",
+  "mood": "vivid",
+  "description": "Golden-hour warmth: rich golds and oranges, warm highlights, yellow-green foliage.",
+  "contrast": 0.3,
+  "saturation": 1.2,
+  "vibrance": 0.2,
+  "shadow_desat": 0.25,
+  "highlight_desat": 0.2,
+  "density": 0.1,
+  "shadow_hue": 55,
+  "shadow_tint": 0.014,
+  "highlight_hue": 75,
+  "highlight_tint": 0.038,
+  "bands": [
+    {
+      "hue": 97,
+      "width": 35,
+      "shift": -8,
+      "sat": 1.25
+    },
+    {
+      "hue": 55,
+      "width": 35,
+      "shift": 0,
+      "sat": 1.2
+    },
+    {
+      "hue": 135,
+      "width": 45,
+      "shift": -15,
+      "sat": 1.1
+    },
+    {
+      "hue": 255,
+      "width": 40,
+      "shift": 0,
+      "sat": 1.05
+    }
+  ],
+  "skin_protect": 0.8,
+  "tint_max": 0.05
+}

@@ -1,0 +1,33 @@
+{
+  "name": "commercial",
+  "title": "Clean Commercial",
+  "mood": "teal-orange",
+  "description": "Bright, clean ad look: airy mids, gentle teal-peach split, clean blue skies, flattering skin.",
+  "contrast": 0.18,
+  "mid": 0.035,
+  "saturation": 0.95,
+  "vibrance": 0.1,
+  "shadow_desat": 0.2,
+  "highlight_desat": 0.2,
+  "density": 0.05,
+  "shadow_hue": 205,
+  "shadow_tint": 0.016,
+  "highlight_hue": 55,
+  "highlight_tint": 0.014,
+  "bands": [
+    {
+      "hue": 135,
+      "width": 45,
+      "shift": 12,
+      "sat": 1.0
+    },
+    {
+      "hue": 252,
+      "width": 40,
+      "shift": 3,
+      "sat": 1.1
+    }
+  ],
+  "skin_protect": 1.0,
+  "tint_max": 0.025
+}
