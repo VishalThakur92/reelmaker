@@ -2,21 +2,21 @@
   "name": "documentary",
   "title": "Himalayan Documentary",
   "mood": "moody",
-  "description": "Earthy and honest: slightly warm, olive greens, restrained blues, dense colour, firm contrast.",
-  "contrast": 0.35,
-  "saturation": 0.72,
+  "description": "Earthy and honest: muted, slightly warm colour, olive greens, restrained blues, gentle contrast.",
+  "contrast": 0.3,
+  "saturation": 0.5,
   "shadow_desat": 0.4,
   "highlight_desat": 0.25,
   "density": 0.15,
   "shadow_hue": 65,
-  "shadow_tint": 0.016,
+  "shadow_tint": 0.02,
   "highlight_hue": 78,
-  "highlight_tint": 0.012,
+  "highlight_tint": 0.016,
   "bands": [
     {
       "hue": 135,
       "width": 45,
-      "shift": -15,
+      "shift": -16,
       "sat": 0.8
     },
     {
@@ -28,5 +28,5 @@
   ],
   "skin_protect": 0.8,
   "tint_max": 0.025,
-  "mid": -0.02
+  "mid": -0.03
 }

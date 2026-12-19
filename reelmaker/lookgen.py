@@ -10,8 +10,9 @@ regenerated from the recipes, never committed.
     python -m reelmaker.lookgen check [--size 33|65] --frames GLOB ...
     python -m reelmaker.lookgen preview --frames GLOB ... --previews DIR
 
-`check` prints the acceptance table (neutral tint, skin and sky hue, added
-clipping, smoothness, distinctness) and exits non-zero if any look fails.
+`check` prints the acceptance table (neutral tint, skin hue and chroma, sky
+hue, added clipping and crushing, toe, smoothness, strength and distinctness)
+and exits non-zero if any look fails.
 
 How a look is built (all in OKLab / OKLCh, hue in degrees):
 
@@ -19,22 +20,28 @@ How a look is built (all in OKLab / OKLCh, hue in degrees):
    scale chroma and nudge lightness (greens toward teal or olive, yellows and
    reds toward orange, deeper skies). Gated by chroma so neutrals never move.
 2. Tone on OKLab L, i.e. on a norm, not per channel: an S-curve about mid-grey
-   (L = cbrt(0.18)) blended with the identity, a mid-grey offset, a toe lift
-   and a highlight pull-down. Chroma follows the contrast part of the curve,
+   (L = cbrt(0.18)) whose shadow half eases in from slope 1 at black, a
+   mid-grey move that fades out toward black and white, a toe lift and a
+   highlight pull-down. Chroma follows the contrast part of the curve,
    as scaling RGB would (capped, so lifted blacks do not amplify noise).
 3. Saturation that depends on lightness (less in deep shadows and near white),
    vibrance (more for muted colours than for already-rich ones).
 4. Subtractive density: saturated colours get darker, as film dyes do.
 5. Split toning: tint offsets in shadows and highlights that vanish at black,
    at mid-grey and at white, so the neutral axis stays neutral where it matters.
-6. Skin protection: a hue/chroma/lightness band around skin damps the hue
-   moves, tints and extra saturation, then locks the hue back (on vectors).
+   The shadow tint also fades with the input lightness and is capped on
+   low-chroma input, so grey-brown rock does not turn teal.
+6. Skin protection: a hue/chroma/lightness band around skin (down to deep
+   skin tones) damps the hue moves, tints and extra saturation, keeps bright
+   skin from being pushed toward white, locks the hue back (on vectors) and
+   holds skin chroma at >= SKIN_C_FLOOR of the input's.
    Sky protection: the highlight tint is damped on blue skies, so a warm tint
    cannot turn a pale sky cyan-green or pink.
 7. A soft gamut shoulder: colours are compressed toward the grey of the same
    L inside the Rec.709 cube, smoothly, never reaching the edge; then a
    highlight guard stops the look from using up more than part of a pixel's
-   headroom to white. The look itself does not create clipping.
+   headroom to white. The look itself does not create clipping. A shadow
+   guard likewise keeps the darkest colours from going to black.
 
 Colour math: OKLab by Bjorn Ottosson (https://bottosson.github.io/posts/oklab/,
 public domain / MIT). The idea of a soft, hue-preserving highlight shoulder is
@@ -165,6 +172,9 @@ def gamut_shoulder(lin, knee: float = 0.8, grey=None):
 
 GUARD_KNEE = 0.45      # share of the input's headroom a look may use freely
 GUARD_LIMIT = 0.65     # share it can never exceed
+GUARD_SOFT = 0.002     # both shrink as room / (room + GUARD_SOFT): within a code
+                       # of white (room ~0.002) a look uses at most half as much,
+                       # so a pixel at 254.5/255 is not lifted into clipping
 
 
 def highlight_guard(rgb_in, rgb_out):
@@ -179,11 +189,34 @@ def highlight_guard(rgb_in, rgb_out):
     m_out = rgb_out.max(axis=-1, keepdims=True)
     room = np.maximum(1.0 - m_in, 1e-9)
     u = np.maximum(m_out - m_in, 0.0) / room
-    a, b = GUARD_KNEE, GUARD_LIMIT
+    soft = room / (room + GUARD_SOFT)
+    a, b = GUARD_KNEE * soft, GUARD_LIMIT * soft
     t = np.maximum(u - a, 0.0) / (b - a)
     u2 = np.where(u < a, u, a + (b - a) * t / (1.0 + t))
     target = np.where(m_out > m_in, m_in + u2 * room, m_out)
     scale = np.where(m_out > 1e-9, target / np.maximum(m_out, 1e-9), 1.0)
+    return rgb_out * scale
+
+
+SHADOW_KEEP = 0.9      # near black, the brightest channel keeps this share
+SHADOW_KNEE = 0.02     # ... up to here (5 codes), then a floor rising as sqrt
+
+
+def shadow_guard(rgb_in, rgb_out):
+    """Keep the look from pushing the darkest separations into black.
+
+    Desaturating a dark colour moves it to the grey of the same lightness,
+    whose channels are all below the colour's brightest one, and the density
+    and contrast moves darken it further: dark blues and greens a few codes
+    above black went to black. The output's brightest channel is held at or
+    above a floor: SHADOW_KEEP of the input's up to SHADOW_KNEE, then rising
+    only as the square root, so it stops mattering a few tens of codes up.
+    The floor rises monotonically with the input, so ramps stay monotonic;
+    the pixel is scaled as a whole, which keeps the look's hue."""
+    m_in = rgb_in.max(axis=-1, keepdims=True)
+    m_out = rgb_out.max(axis=-1, keepdims=True)
+    floor = SHADOW_KEEP * np.minimum(m_in, np.sqrt(SHADOW_KNEE * m_in))
+    scale = np.where(m_out > 1e-6, np.maximum(m_out, floor) / np.maximum(m_out, 1e-6), 1.0)
     return rgb_out * scale
 
 
@@ -200,6 +233,14 @@ def flat_window(h, centre, flat, fall):
 SKIN_HUE = 50.0        # OKLCh hue at the centre of the skin band; skin patches
 SKIN_FLAT = 20.0       # measure 30-76 deg. Full weight within +-SKIN_FLAT,
 SKIN_FALL = 60.0       # raised-cosine fall-off over a further SKIN_FALL.
+
+
+SKIN_C_FLOOR = 0.8     # skin keeps at least this share of its chroma
+
+TOE_POWER = 2.0        # how late the contrast darkening sets in above black
+                       # (see Look.tone); 2 keeps a code near black within
+                       # ~0.97 of itself at contrast 0.6
+SHADOW_TINT_CAP = 0.018  # shadow tint on low-chroma input (greys, grey-browns)
 
 
 SKY_HUE = 252.0        # blue sky: measured 244-264 deg on sky patches
@@ -252,28 +293,52 @@ class Look:
 
     def tone(self, L, fade: bool = True):
         """Tone curve on OKLab L. fade=False leaves out the lift and dim, which
-        fade the picture and should not add chroma."""
+        fade the picture and should not add chroma.
+
+        Contrast is an S about mid-grey p. Below p it darkens by
+        c * x * t**TOE_POWER * (1 - t), t = x / p: slope 1 at black, easing
+        into the S (slope 1 + c at p, as the upper half). The earlier
+        x + c * (x**2 / p - x) had slope 1 - c at black, and since linear
+        light goes as L**3 there, contrast 0.6 put input codes 0-16 into about
+        two output codes. The mid move likewise fades in from black and out
+        toward white, so it moves the mid-tones and not the deepest codes."""
         x = np.clip(L, 0.0, 1.0)
-        p, k = MID_L, 2.0
-        lo = p * (np.maximum(x, 0.0) / p) ** k
-        hi = 1.0 - (1.0 - p) * (np.maximum(1.0 - x, 0.0) / (1.0 - p)) ** k
-        y = x + self.contrast * (np.where(x < p, lo, hi) - x)
+        p, c = MID_L, self.contrast
+        y = x
+        if c:
+            t = np.clip(x / p, 0.0, 1.0)
+            lo = x - c * x * t ** TOE_POWER * (1.0 - t)
+            hi = 1.0 - (1.0 - p) * (np.maximum(1.0 - x, 0.0) / (1.0 - p)) ** 2
+            y = np.where(x < p, lo, x + c * (hi - x))
         if self.mid:
-            g = math.log(p + self.mid) / math.log(p)
-            y = np.maximum(y, 0.0) ** g
+            r = 1.0 + self.mid / p                  # L scale at mid-grey
+            w = np.where(y < p, smoothstep(0.0, p, y), 1.0 - smoothstep(p, 1.0, y))
+            y = y * (1.0 + (r - 1.0) * w)
         if not fade:
             return y
         y = y + self.lift * (1.0 - y) ** 3
         y = y - self.dim * y ** 3
         return y
 
-    def split_tint(self, Lt, parts: bool = False):
+    def split_tint(self, Lt, Lin=None, Cin=None, parts: bool = False):
         """OKLab (a, b) offset added at output lightness Lt (before skin and
-        sky damping); with parts=True, the shadow and highlight parts apart."""
-        ws = smoothstep(0.06, 0.30, Lt) * (1.0 - smoothstep(0.30, MID_L, Lt))
+        sky damping); with parts=True, the shadow and highlight parts apart.
+
+        The shadow tint also tapers with the input lightness Lin, so mid-tones
+        that the contrast curve pushes down do not pick up the full shadow
+        colour, and on low-chroma input (chroma Cin) it is capped at
+        SHADOW_TINT_CAP: a strong teal on a grey-brown hillside turned it blue.
+        Lin and Cin default to Lt and 0 (a neutral)."""
+        Lin = Lt if Lin is None else Lin
+        Cin = 0.0 if Cin is None else Cin
+        ws = (smoothstep(0.06, 0.30, Lt) * (1.0 - smoothstep(0.30, MID_L, Lt))
+              * (1.0 - smoothstep(0.30, MID_L, Lin)))
+        st = self.shadow_tint
+        if st > SHADOW_TINT_CAP:
+            st = SHADOW_TINT_CAP + (st - SHADOW_TINT_CAP) * smoothstep(0.04, 0.10, Cin)
         wh = smoothstep(MID_L, 0.80, Lt) * (1.0 - smoothstep(0.84, 0.98, Lt))
         sr, hr = math.radians(self.shadow_hue), math.radians(self.highlight_hue)
-        shadow = (ws * self.shadow_tint * math.cos(sr), ws * self.shadow_tint * math.sin(sr))
+        shadow = (ws * st * math.cos(sr), ws * st * math.sin(sr))
         high = (wh * self.highlight_tint * math.cos(hr), wh * self.highlight_tint * math.sin(hr))
         if parts:
             return shadow, high
@@ -285,8 +350,12 @@ class Look:
         L, C, h = lab_to_lch(rgb_to_oklab(rgb))
         gate = smoothstep(0.012, 0.05, C)                 # hue is meaningless near grey
         rel = C / np.maximum(L, 0.05)     # chroma relative to L: constant as a colour darkens
-        skin = (flat_window(h, SKIN_HUE, SKIN_FLAT, SKIN_FALL) * smoothstep(0.012, 0.035, C)
-                * (1.0 - smoothstep(0.13, 0.20, C)) * smoothstep(0.15, 0.30, L))
+        # skin: full weight down to L = 0.16 (deep skin tones, with margin for
+        # the LUT grid); dark skin has little absolute chroma, so the chroma
+        # gate scales with 1/L below 0.35
+        skin = (flat_window(h, SKIN_HUE, SKIN_FLAT, SKIN_FALL)
+                * smoothstep(0.012, 0.035, C * np.maximum(1.0, 0.35 / np.maximum(L, 0.05)))
+                * (1.0 - smoothstep(0.13, 0.20, C)) * smoothstep(0.08, 0.16, L))
         keep = 1.0 - self.skin_protect * skin              # 1 = full look, 0 = protected
         sky = flat_window(h, SKY_HUE, SKY_FLAT, SKY_FALL) * smoothstep(0.012, 0.035, C)
 
@@ -305,6 +374,9 @@ class Look:
         # 2. tone on L; chroma follows the L ratio (contrast on a norm)
         L1 = np.clip(L * (1.0 + dL * keep), 0.0, 1.0)
         Lt = self.tone(L1)
+        # bright skin is not pushed further toward white: there it has no room
+        # left in the cube and the gamut shoulder would grey it out
+        Lt = Lt - (self.skin_protect * skin * smoothstep(0.6, 0.85, L1)) * np.maximum(Lt - L1, 0.0)
         # chroma follows the contrast part of the curve only, and never more
         # than 1.5x: near black the ratio would amplify noise into colour
         ratio = np.minimum((self.tone(L1, fade=False) + 0.01) / (L1 + 0.01), 1.5)
@@ -320,14 +392,16 @@ class Look:
             C2 = C2 * vib
         C2 = np.maximum(C2, 0.0)
 
-        # 4. subtractive density
+        # 4. subtractive density; not in the deepest shadows, where dark
+        # colours (high chroma relative to L) would be pushed into black
         if self.density:
             rel2 = C2 / np.maximum(Lt, 0.05)
-            Lt = Lt * (1.0 - self.density * smoothstep(0.04, 0.5, rel2) * (1.0 - 0.5 * skin))
+            Lt = Lt * (1.0 - self.density * smoothstep(0.04, 0.5, rel2) * (1.0 - 0.5 * skin)
+                       * smoothstep(0.08, 0.30, Lt))
 
         # 5. split toning
         lab = lch_to_lab(Lt, C2, h2)
-        (sa, sb), (ha, hb) = self.split_tint(Lt, parts=True)
+        (sa, sb), (ha, hb) = self.split_tint(Lt, L, C, parts=True)
         # skies: a warm highlight tint on a pale sky would turn it cyan-green
         # or pink, so the highlight tint is damped there
         tk = 1.0 - 0.8 * self.skin_protect * skin
@@ -343,6 +417,12 @@ class Look:
         hr = np.radians(h)
         locked = np.stack([C3 * np.cos(hr), C3 * np.sin(hr)], axis=-1)
         lab[..., 1:] = (1.0 - w) * lab[..., 1:] + w * locked
+        # skin chroma floor: a desaturated look must not grey skin out (dark
+        # skin, low in chroma to begin with, suffered most)
+        wf = skin * min(1.0, self.skin_protect / 0.5)
+        C4 = np.hypot(lab[..., 1], lab[..., 2])
+        Cf = C4 + wf * np.maximum(SKIN_C_FLOOR * C - C4, 0.0)
+        lab[..., 1:] *= (Cf / np.maximum(C4, 1e-9))[..., None]
         lab[..., 0] = np.clip(lab[..., 0], 0.0, 1.0)
 
         # 6. soft gamut shoulder, then the highlight guard
@@ -350,7 +430,7 @@ class Look:
         # a far out-of-gamut target can have Y <= 0 and would go black)
         out = gamut_shoulder(oklab_to_linear(lab), self.gamut_knee, grey=lab[..., 0] ** 3)
         out = np.clip(encode(out), 0.0, 1.0)
-        return highlight_guard(rgb, out)
+        return shadow_guard(rgb, highlight_guard(rgb, out))
 
     def apply_chunked(self, rgb, chunk: int = 1 << 17):
         flat = rgb.reshape(-1, 3)
@@ -490,11 +570,14 @@ def apply_table(table: np.ndarray, rgb: np.ndarray) -> np.ndarray:
 # Acceptance checks
 # ---------------------------------------------------------------------------
 
-# sRGB skin patches, light to dark (Macbeth dark/light skin plus common tones).
+# sRGB skin patches, light to dark (Macbeth dark/light skin plus common tones),
+# then deep skin tones at OKLab L 0.22-0.33 (Monk-scale-like, darkest steps).
 SKIN_PATCHES = np.array([
     (115, 82, 68), (194, 150, 130), (241, 194, 125), (224, 172, 105), (198, 134, 66),
     (141, 85, 36), (232, 190, 172), (90, 56, 37), (226, 170, 160), (255, 219, 172),
-    (170, 120, 95), (60, 38, 28)], dtype=np.float64) / 255.0
+    (170, 120, 95), (60, 38, 28),
+    (45, 30, 22), (38, 26, 20), (34, 24, 18), (55, 36, 26), (66, 44, 32), (52, 38, 30),
+    (72, 48, 35)], dtype=np.float64) / 255.0
 
 # sRGB blue-sky patches, pale to deep
 SKY_PATCHES = np.array([
@@ -507,7 +590,14 @@ SKIN_MAX_DRIFT = 5.0        # degrees of OKLCh hue
 MID_TINT_MAX = 0.006        # OKLab chroma allowed at mid-grey
 TINT_TOLERANCE = 0.02       # realised vs intended neutral tint (OKLab a/b; ~2 dE)
 CLIP_ADDED_MAX = 0.0001     # fraction of frame (0.01 %)
-DISTINCT_MIN = 0.02         # mean OKLab dE between any two looks
+DISTINCT_MIN = 0.03         # mean OKLab dE between any two looks, and between
+                            # each look and no look: 1.5-3 just-noticeable
+                            # differences on average over the whole frame
+SKIN_C_RATIO_MIN = 0.7      # skin output chroma / input chroma
+CRUSH_CODE = 2.0 / 255.0    # a pixel with every channel <= this is crushed black
+CRUSH_ADDED_MAX = 0.0005    # fraction of frame (0.05 %)
+TOE_CODES = (4, 32)         # grey ramp 8-bit codes where every input code must
+TOE_STEP_MIN = 0.5          # move the output by at least this many codes
 FOLD_DE_MAX = 0.002         # a hue reversal along a sweep is measured as the
                             # OKLab distance it runs backwards (hue in radians
                             # x chroma, summed over the run); 0.002 is a tenth
@@ -534,11 +624,13 @@ def _jump(out_lab, in_lab, closed=False):
 
 def _skin_set():
     """Skin patches at three exposures, kept where they still read as skin:
-    OKLCh hue 20-80 deg, L 0.3-0.9, chroma >= 0.03."""
+    OKLCh hue 20-80 deg, L 0.2-0.9, chroma >= 0.03 (>= 0.018 below L 0.35,
+    where deep skin has little absolute chroma)."""
     lin = decode(SKIN_PATCHES)
     rgb = np.concatenate([encode(np.clip(lin * k, 0, 1)) for k in (0.6, 1.0, 1.25)])
     L, C, h = lab_to_lch(rgb_to_oklab(rgb))
-    return rgb[(h >= 20) & (h <= 80) & (L >= 0.3) & (L <= 0.9) & (C >= 0.03)]
+    cmin = np.where(L < 0.35, 0.018, 0.03)
+    return rgb[(h >= 20) & (h <= 80) & (L >= 0.2) & (L <= 0.9) & (C >= cmin)]
 
 
 def _sky_set():
@@ -590,13 +682,16 @@ def load_frame(path: str, step: int = 2) -> np.ndarray:
 
 def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np.ndarray]) -> bool:
     grey = np.repeat(np.linspace(0, 1, 1024)[:, None], 3, axis=1)
+    grey_in_L = rgb_to_oklab(grey)[:, 0]
+    toe_in = np.repeat(np.arange(TOE_CODES[0], TOE_CODES[1] + 1)[:, None] / 255.0, 3, axis=1)
     skin_in = _skin_set()
     sky_in = _sky_set()
-    _, _, skin_h = lab_to_lch(rgb_to_oklab(skin_in))
+    _, skin_c, skin_h = lab_to_lch(rgb_to_oklab(skin_in))
     sweeps = _hue_sweeps()
     ramps = _ramps()
     frame_lab = {k: rgb_to_oklab(v) for k, v in frames.items()}
     frame_clip = {k: np.mean((v >= CLIP).any(axis=-1)) for k, v in frames.items()}
+    frame_crush = {k: np.mean((v <= CRUSH_CODE).all(axis=-1)) for k, v in frames.items()}
     outs = {}
     rows = []
     ok_all = True
@@ -605,7 +700,7 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
         # neutral ramp
         g = rgb_to_oklab(apply_table(tab, grey))
         mono = np.diff(g[:, 0]).min()
-        ia, ib = lk.split_tint(g[:, 0])
+        ia, ib = lk.split_tint(g[:, 0], grey_in_L)
         tint_err = np.hypot(g[:, 1] - ia, g[:, 2] - ib).max()
         midi = np.argmin(np.abs(g[:, 0] - MID_L))
         mid_c = math.hypot(g[midi, 1], g[midi, 2])
@@ -615,8 +710,13 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
             j = np.argmin(np.abs(g[:, 0] - Lq))
             q[name] = (g[j, 1], g[j, 2])
         # skin
-        _, _, sh = lab_to_lch(rgb_to_oklab(apply_table(tab, skin_in)))
+        _, sc, sh = lab_to_lch(rgb_to_oklab(apply_table(tab, skin_in)))
         skin_drift = np.abs(hue_diff(sh, skin_h)).max()
+        skin_ratio = float((sc / skin_c).min())
+        # toe: output code step per input code on the grey ramp, and the
+        # L slope at black of contrast + mid
+        toe_step = float(np.diff(apply_table(tab, toe_in)[:, 1]).min() * 255.0)
+        toe_slope = float(lk.tone(np.array(1e-4), fade=False) / 1e-4)
         _, _, kh = lab_to_lch(rgb_to_oklab(apply_table(tab, sky_in)))
         sky_lo, sky_hi = kh.min(), kh.max()
         # smoothness: L along colour ramps, hue along sweeps
@@ -638,11 +738,12 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
                 hue_rev = max(hue_rev, run)
             jump = max(jump, _jump(sl, rgb_to_oklab(rgb), closed=True))
         # frames
-        added, strength = [], []
+        added, crushed, strength = [], [], []
         outs[lk.name] = {}
         for fk, img in frames.items():
             o = apply_table(tab, img)
             added.append(np.mean((o >= CLIP).any(axis=-1)) - frame_clip[fk])
+            crushed.append(np.mean((o <= CRUSH_CODE).all(axis=-1)) - frame_crush[fk])
             olab = rgb_to_oklab(o)
             outs[lk.name][fk] = olab
             strength.append(np.linalg.norm(olab - frame_lab[fk], axis=-1).mean())
@@ -651,22 +752,25 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
             "jump": jump <= JUMP_MAX,
             "hue": hue_rev <= FOLD_DE_MAX,
             "tint": tint_err <= TINT_TOLERANCE and mid_c <= MID_TINT_MAX and ramp_c <= lk.tint_max,
-            "skin": skin_drift <= SKIN_MAX_DRIFT,
+            "skin": skin_drift <= SKIN_MAX_DRIFT and skin_ratio >= SKIN_C_RATIO_MIN,
             "sky": SKY_HUE_RANGE[0] <= sky_lo and sky_hi <= SKY_HUE_RANGE[1],
             "clip": max(added) <= CLIP_ADDED_MAX,
+            "crush": max(crushed) <= CRUSH_ADDED_MAX and toe_step >= TOE_STEP_MIN,
+            "strength": float(np.mean(strength)) >= DISTINCT_MIN,
         }
         ok = all(checks.values())
         ok_all &= ok
-        rows.append((lk, mid_c, q, tint_err, skin_drift, (sky_lo, sky_hi), max(added), mono, ramp_rev, hue_rev, jump,
-                     float(np.mean(strength)), checks, ok))
+        rows.append((lk, mid_c, q, tint_err, skin_drift, skin_ratio, (sky_lo, sky_hi), max(added), max(crushed),
+                     toe_slope, toe_step, mono, ramp_rev, hue_rev, jump, float(np.mean(strength)), checks, ok))
 
-    print(f"{'look':18s} {'mood':11s} {'mid C':>6s} {'shadow a/b':>13s} {'high a/b':>13s} "
-          f"{'tintErr':>7s} {'skin deg':>6s} {'sky hue':>9s} {'+clip%':>7s} {'L-rev':>8s} {'fold dE':>7s} "
-          f"{'jump':>5s} {'dE id':>6s}  result")
-    for (lk, mid_c, q, te, sd, sk, add, mono, rr, hr, jp, st, checks, ok) in rows:
+    print(f"{'look':15s} {'mood':11s} {'mid C':>6s} {'shadow a/b':>13s} {'high a/b':>13s} "
+          f"{'tintErr':>7s} {'skin':>5s} {'skinC':>5s} {'sky hue':>9s} {'+clip%':>7s} {'+crush%':>7s} "
+          f"{'toeL':>5s} {'toeCd':>5s} {'L-rev':>8s} {'fold dE':>7s} {'jump':>5s} {'dE id':>6s}  result")
+    for (lk, mid_c, q, te, sd, sr, sk, add, cr, tsl, tst, mono, rr, hr, jp, st, checks, ok) in rows:
         bad = ",".join(k for k, v in checks.items() if not v)
-        print(f"{lk.name:18s} {lk.mood:11s} {mid_c:6.4f} {q['sh'][0]:+.3f}/{q['sh'][1]:+.3f} "
-              f"{q['hi'][0]:+.3f}/{q['hi'][1]:+.3f} {te:7.4f} {sd:6.2f} {sk[0]:4.0f}-{sk[1]:<4.0f} {add * 100:7.3f} "
+        print(f"{lk.name:15s} {lk.mood:11s} {mid_c:6.4f} {q['sh'][0]:+.3f}/{q['sh'][1]:+.3f} "
+              f"{q['hi'][0]:+.3f}/{q['hi'][1]:+.3f} {te:7.4f} {sd:5.2f} {sr:5.2f} {sk[0]:4.0f}-{sk[1]:<4.0f} "
+              f"{add * 100:7.3f} {cr * 100:7.3f} {tsl:5.2f} {tst:5.2f} "
               f"{min(mono, rr):8.5f} {hr:7.4f} {jp:5.2f} {st:6.4f}  {'PASS' if ok else 'FAIL ' + bad}")
 
     # distinctness
@@ -690,10 +794,13 @@ def check(looks: list[Look], tables: dict[str, np.ndarray], frames: dict[str, np
             i, j = iu[0][idx], iu[1][idx]
             flag = "  NEAR-DUPLICATE" if dmat[i, j] < DISTINCT_MIN else ""
             print(f"  {names[i]} / {names[j]}: {dmat[i, j]:.4f}{flag}")
+        print(f"  minimum pairwise distance {dmat[iu].min():.4f} (floor {DISTINCT_MIN})")
         if dmat[iu].min() < DISTINCT_MIN:
             ok_all = False
     print(f"\nIdentity clipping on frames (% any channel >= {CLIP}): "
           + ", ".join(f"{k} {v * 100:.3f}" for k, v in frame_clip.items()))
+    print(f"Identity crushed black on frames (% all channels <= 2/255): "
+          + ", ".join(f"{k} {v * 100:.3f}" for k, v in frame_crush.items()))
     print("ALL PASS" if ok_all else "SOME CHECKS FAILED")
     return ok_all
 

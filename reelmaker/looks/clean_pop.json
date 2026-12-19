@@ -3,13 +3,13 @@
   "title": "Clean Pop",
   "mood": "vivid",
   "description": "Punchy and neutral: strong contrast, rich colour, clean whites, no tint.",
-  "contrast": 0.55,
-  "saturation": 1.05,
-  "vibrance": 0.45,
+  "contrast": 0.65,
+  "saturation": 0.95,
+  "vibrance": 0.5,
   "shadow_desat": 0.15,
   "highlight_desat": 0.15,
   "density": 0.15,
   "skin_protect": 0.8,
   "tint_max": 0.01,
-  "mid": 0.0
+  "mid": 0.03
 }

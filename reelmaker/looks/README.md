@@ -30,15 +30,14 @@ correction (exposure, white balance); a LUT cannot adapt per clip.
 | `sunset_teal` | Sunset Teal | teal-orange | Warm sunset glow over teal shadows; yellows and reds pulled to orange |
 | `warm_earth` | Warm Earth | teal-orange | Amber highlights over cool slate shadows; olive greens, rich browns and rock |
 | `bleach_lite` | Bleach Bypass Lite | moody | Silvery: hard contrast, low saturation, slightly cool shadows |
-| `documentary` | Himalayan Documentary | moody | Earthy: slightly warm, olive greens, restrained blues, dense colour |
+| `documentary` | Himalayan Documentary | moody | Earthy: muted, slightly warm, olive greens, restrained blues |
 | `faded_matte` | Faded Matte | moody | Faded print: milky lifted blacks with a blue cast, creamy highlights |
 | `nordic` | Nordic Muted | moody | Cool and quiet: low saturation, cool shadows, matte blacks |
 | `overcast_steel` | Overcast Steel | moody | Dark steel blue-grey: muted warms, cool highlights and shadows |
 | `clean_pop` | Clean Pop | vivid | Punchy and neutral: strong contrast, rich colour, no tint |
 | `glacier` | Glacier Blue | vivid | Deep blue skies and glacier turquoise, crisp and cool, warms kept |
-| `golden_vivid` | Golden Vivid | vivid | Golden-hour warmth: rich golds and oranges, yellow-green foliage |
 | `slide_rich` | Rich Slide | vivid | Dense slide-film colour: deep reds and greens, firm blacks |
-| `travel_vivid` | Travel Vivid | vivid | Bright and airy: lifted mids, lively greens and skies, warm light |
+| `travel_vivid` | Travel Vivid | vivid | Bright and airy in golden light: lively yellow-greens and skies, warm highlights (absorbed Golden Vivid, which sat 0.021 dE from it) |
 
 ## Recipe fields
 
@@ -48,13 +47,13 @@ noticeable difference is about 0.01-0.02.
 
 | Field | Meaning |
 |---|---|
-| `contrast` | S-curve about mid-grey on OKLab L, blended with the identity (0 = none) |
-| `mid` | moves mid-grey L (negative = darker, moodier) |
+| `contrast` | S-curve about mid-grey on OKLab L (0 = none); slope 1 at black, so it never crushes the lowest codes |
+| `mid` | moves mid-grey L (negative = darker, moodier); fades out toward black and white |
 | `lift`, `dim` | matte toe lift and highlight pull-down (fade) |
 | `saturation`, `vibrance` | global chroma; extra chroma for muted colours only |
 | `shadow_desat`, `highlight_desat` | less chroma in deep shadows / near white |
 | `density` | subtractive density: rich colours get darker |
-| `shadow_hue`/`shadow_tint`, `highlight_hue`/`highlight_tint` | split toning (OKLCh hue in degrees, OKLab chroma); zero at black, mid-grey and white |
+| `shadow_hue`/`shadow_tint`, `highlight_hue`/`highlight_tint` | split toning (OKLCh hue in degrees, OKLab chroma); zero at black, mid-grey and white. The shadow tint also fades with input lightness and is capped at 0.018 on low-chroma input (greys, grey-brown rock) |
 | `bands` | hue-selective moves: `hue`, `width` (half-width, degrees), `shift` (degrees), `sat` (multiplier), `light` (L change for a rich colour) |
 | `skin_protect`, `sky_protect` | 0-1, how strongly skin and blue sky are protected |
 | `tint_max` | acceptance: largest neutral-ramp chroma this look intends |
@@ -69,18 +68,23 @@ synthetic controls:
 
 - **Neutral ramp**: mid-grey chroma <= 0.006; realised tint within 0.02 of the
   intended split tone; never more than `tint_max`.
-- **Skin**: 12 skin tones at 3 exposures (31 patches that still read as skin):
-  hue drift <= 5 deg.
+- **Skin**: 19 skin tones, including deep skin at OKLab L 0.2-0.33, at 3
+  exposures (the patches that still read as skin, L >= 0.2): hue drift
+  <= 5 deg and output chroma >= 0.7 of the input's.
 - **Sky**: 9 blue-sky tones at 3 exposures stay within OKLCh hue 228-290 (not
   cyan-green, not purple).
 - **Clipping**: share of pixels with any channel >= 0.999 on the test frames
   rises by at most 0.01 % of the frame over the ungraded frame.
+- **Crushing**: share of pixels with every channel <= 2/255 rises by at most
+  0.05 % of any test frame; on a grey ramp every input code from 4 to 32 moves
+  the output by at least 0.5 of a code.
 - **Smoothness**: OKLab L never falls along 72 black-to-colour and
   colour-to-white ramps or the grey ramp; along hue sweeps the hue never runs
   backwards by more than 0.002 OKLab (counted where the output has visible
   chroma); no step along a ramp or sweep is more than 6x the median step.
-- **Distinctness**: mean OKLab dE between every pair of looks on the test
-  frames >= 0.02.
+- **Distinctness**: mean OKLab dE on the test frames >= 0.03 between every
+  pair of looks and between each look and no look (0.02 let pairs through
+  that users called "the same", and Faded Matte measured 0.017 from no look).
 
 Deliberately broken control recipes (a folding hue band, no skin protection,
 no sky protection, an over-tinted neutral, a 3-degree spike band, no gamut
