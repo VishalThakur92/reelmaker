@@ -519,7 +519,7 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     if hdr and not gpu_frame:
         parts += vfx.tonemap_filters(opts.tonemap, out="yuv420p" if interp else "yuv420p10le")
     elif not seg.is_hdr and probe(seg.src).is_wide_sdr:
-        parts += vfx.gamut_filters()
+        parts += vfx.gamut_filters(probe(seg.src))
 
     # Retime after cropping: optical flow on a smaller frame is far cheaper.
     if seg.ramp is not None:

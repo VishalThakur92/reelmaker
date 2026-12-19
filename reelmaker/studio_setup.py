@@ -530,7 +530,7 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False) -> list[
 # 4.3 loops
 # --------------------------------------------------------------------------
 
-def _loop_filters(hdr: bool, wide: bool) -> str:
+def _loop_filters(hdr: bool, wide: bool, info=None) -> str:
     # fps and the downscale first: tone mapping a 4K frame per output frame is
     # most of the work, and the analysis already tone maps after its downscale.
     chain = [f"fps={FPS}", f"scale={LOOP_W}:{LOOP_H}:force_original_aspect_ratio=increase:flags=bicubic",
@@ -538,7 +538,7 @@ def _loop_filters(hdr: bool, wide: bool) -> str:
     if hdr:
         chain += vfx.tonemap_filters("hable")
     elif wide:
-        chain += vfx.gamut_filters()
+        chain += vfx.gamut_filters(info)
     chain.append("format=yuv420p")
     return ",".join(chain)
 
@@ -546,7 +546,7 @@ def _loop_filters(hdr: bool, wide: bool) -> str:
 def make_loop(src: Path, start: float, end: float, out: Path, hdr: bool, wide: bool = False) -> None:
     # -t alone gave 89 frames for 3.0 s of 29.97 fps footage: count frames instead
     _ffmpeg(["-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start + 0.2:.3f}", "-an", "-sn", "-dn",
-             "-map_metadata", "-1", "-vf", _loop_filters(hdr, wide),
+             "-map_metadata", "-1", "-vf", _loop_filters(hdr, wide, ffutil.probe(src) if wide else None),
              "-frames:v", str(max(1, round((end - start) * FPS))), *ENC], out)
 
 

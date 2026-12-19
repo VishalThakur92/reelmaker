@@ -62,6 +62,7 @@ class MediaInfo:
     color_transfer: str = ""
     color_primaries: str = ""
     pix_fmt: str = ""
+    color_space: str = ""       # the YUV matrix tag (ffprobe color_space)
 
     @property
     def is_hdr(self) -> bool:
@@ -186,7 +187,8 @@ def probe(path: str | Path) -> MediaInfo:
     info = MediaInfo(path, duration, width, height, fps, has_audio, rotation,
                      str(video.get("color_transfer") or ""),
                      str(video.get("color_primaries") or ""),
-                     str(video.get("pix_fmt") or ""))
+                     str(video.get("pix_fmt") or ""),
+                     str(video.get("color_space") or ""))
     _PROBE_CACHE[key] = info
     return info
 

@@ -141,12 +141,39 @@ def tonemap_filters(method: str = "auto", *, out: str = "yuv420p10le",
     ]
 
 
-def gamut_filters(*, out: str = "yuv420p10le") -> list[str]:
+_UNTAGGED = ("", "unknown", "unspecified", "reserved")
+_GAMUT_WARNED: set[str] = set()
+
+
+def gamut_filters(info=None, *, out: str = "yuv420p10le") -> list[str]:
     """SDR footage in BT.2020 primaries to BT.709: a colour conversion only, no
     tone curve (tone mapping it made it 36% darker; see ffutil.is_wide_sdr).
     Out at 10 bits by default, like tonemap_filters, so the matrix and gamut
-    rounding does not land on 8-bit codes before the 16-bit grade."""
-    return ["zscale=pin=bt2020:p=bt709:m=bt709:r=tv", f"format={out}"]
+    rounding does not land on 8-bit codes before the 16-bit grade.
+
+    `info` is the clip's ffutil.MediaInfo. zscale has no path from an untagged
+    transfer or matrix, so such a clip failed outright (analysis read no frames
+    and dropped it without a word); an untagged transfer is taken as BT.709 and
+    an untagged matrix as BT.2020 non-constant luminance, what SDR cameras that
+    shoot in BT.2020 write, with a warning. The output transfer is set too: left
+    out, zscale copies the input's, and an unknown one has no path either."""
+    fall = []
+    if info is not None:
+        if info.color_transfer in _UNTAGGED:
+            fall.append("tin=709")
+        if getattr(info, "color_space", "") in _UNTAGGED:
+            fall.append("min=2020_ncl")
+        if fall and str(info.path) not in _GAMUT_WARNED:
+            import sys
+            _GAMUT_WARNED.add(str(info.path))
+            what = [(w, a) for w, f, a in (("transfer", "tin=709", "BT.709"),
+                                            ("matrix", "min=2020_ncl", "BT.2020 non-constant"))
+                    if f in fall]
+            print(f"  warning: {Path(info.path).name}: BT.2020 primaries but no "
+                  f"{' or '.join(w for w, _ in what)} tag; assuming "
+                  f"{' and '.join(f'{a} {w}' for w, a in what)}", file=sys.stderr)
+    return ["zscale=" + "".join(f + ":" for f in fall) + "pin=bt2020:p=bt709:t=709:m=bt709:r=tv",
+            f"format={out}"]
 
 
 _LIBPLACEBO: bool | None = None

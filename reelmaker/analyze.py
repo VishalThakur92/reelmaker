@@ -219,7 +219,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
         # SDR in BT.2020 primaries: the renderer converts its gamut, so measure
         # it converted too (read raw, the control clip classified as overcast,
         # not daylight, and the grade differed from the BT.709 original)
-        tm = vfx.gamut_filters()
+        tm = vfx.gamut_filters(info)
 
     sharp_l: list[float] = []
     lum_l: list[float] = []
@@ -274,6 +274,9 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
 
     n = len(sharp_l)
     if n < 2:
+        if n == 0:
+            import sys
+            print(f"  warning: {path.name}: no frames could be decoded; left out", file=sys.stderr)
         return None
     times = np.arange(n) / ANALYSIS_FPS
 
