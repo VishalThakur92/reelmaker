@@ -243,7 +243,10 @@ Each shot is graded in 16-bit RGB between one zscale conversion in and one out
    grade: the sky of an HDR shot entered the block with 114 levels, one per 8-bit step, and
    now enters with ~3.6x as many). Sharpening runs just before the block (it keeps 10 bits),
    the vignette just after it (8 bits only). Old vs new on three clips and the control:
-   mean RGB within 0.7 codes, luma percentiles within 0.8.
+   mean RGB within 0.7 codes, luma percentiles within 0.8. The LUT keeps eq's luma
+   rounding but not its chroma rounding, which took a code off Cb and Cr per call and left
+   greys green: on the control's grey ramp G − (R+B)/2 went from +6.8 to 0.0 codes, on
+   overcast snow from +9.9 to +1.6, with luma p1/p50/p99 unchanged (within 0.34).
 1. **Base correction** — exposure, as one linear-light gain per clip, so clips meet the
    look from a matched base. Measured once per clip in the analysis: the log-average
    luma (clipped and near-black pixels left out) against a target taken from well exposed

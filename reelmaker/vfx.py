@@ -324,7 +324,7 @@ def write_generated(folder: Path, name: str, text: str) -> Path:
 # block. These used to be eq and colorbalance filters ahead of it, and eq only
 # takes 8 bits: every HDR shot was cut to 8 bits before the grade even when
 # libplacebo had kept 10. The cube reproduces what those filters do (colorbalance
-# to 0.004 codes, eq including its rounding: see eq_codes).
+# to 0.004 codes, eq including its luma rounding: see eq_codes).
 # An op is ("eq", contrast, brightness, gamma, saturation) or ("cb", {colorbalance
 # options}), applied in order as the filters were.
 # 65^3, not 33^3: through lut3d (tetrahedral) against grade_apply on the two
@@ -352,19 +352,24 @@ def _codes_to_rgb(Y, Cb, Cr):
     return np.clip(np.stack([r, g, b], axis=-1), 0.0, 1.0)
 
 
-# eq's own rounding, reproduced so moving the grade into the block does not
-# change the picture: its fixed-point path (gamma 1) truncates and pivots one
-# code low, and its gamma path scales by 256 and truncates. Averaged over a
-# continuous input these are the offsets below (bit-exact against ffmpeg 8.1 on
-# every 8-bit code with the integer model; brightness aside).
-EQ_ROUNDING = True
+# eq's own luma rounding, reproduced so moving the grade into the block did not
+# move brightness: its fixed-point path (gamma 1) truncates and pivots one code
+# low, and its gamma path scales by 256 and truncates. Averaged over a continuous
+# input these are the offsets below (bit-exact against ffmpeg 8.1 on every 8-bit
+# code with the integer model; brightness aside).
+# Chroma is exact: eq rounds Cb and Cr the same way, which takes a code off both
+# per call and left greys ~6 codes green after three calls (v1 of the cube kept
+# that; v2 drops it, so neutral stays neutral).
+EQ_LUMA_ROUNDING = True
+GRADE_VERSION = 2
 
 
 def eq_codes(Y, C1, C2, contrast=1.0, brightness=0.0, gamma=1.0, saturation=1.0,
              rounding: bool | None = None):
     """ffmpeg's eq on 8-bit-scale codes: luma v = contrast*(Y/255 - 0.5) + 0.5 +
-    brightness, clipped, then v**(1/gamma); chroma scaled by saturation about 128."""
-    rounding = EQ_ROUNDING if rounding is None else rounding
+    brightness, clipped, then v**(1/gamma); chroma scaled by saturation about 128
+    (exactly, without eq's rounding)."""
+    rounding = EQ_LUMA_ROUNDING if rounding is None else rounding
 
     def fixed(x, c, b):
         if not rounding:
@@ -384,7 +389,10 @@ def eq_codes(Y, C1, C2, contrast=1.0, brightness=0.0, gamma=1.0, saturation=1.0,
         Yo = np.clip(256.0 * v - 0.5, 0.0, 255.0) if rounding else 255.0 * v
     if saturation == 1.0:
         return Yo, C1, C2
-    return Yo, fixed(C1, saturation, 0.0), fixed(C2, saturation, 0.0)
+
+    def chroma(x):
+        return np.clip(saturation * (x - 128.0) + 128.0, 0.0, 255.0)
+    return Yo, chroma(C1), chroma(C2)
 
 
 def colorbalance_rgb(rgb, rs=0.0, gs=0.0, bs=0.0, rm=0.0, gm=0.0, bm=0.0,
@@ -425,7 +433,7 @@ def grade_cube(ops, size: int = GRADE_SIZE) -> str:
     g = np.linspace(0.0, 1.0, size)
     b, gg, r = np.meshgrid(g, g, g, indexing="ij")
     out = grade_apply(np.stack([r, gg, b], axis=-1).reshape(-1, 3), ops)
-    lines = [f"# reelmaker grade {ops!r}", f"LUT_3D_SIZE {size}"]
+    lines = [f"# reelmaker grade v{GRADE_VERSION} {ops!r}", f"LUT_3D_SIZE {size}"]
     # 5 decimals is 0.003 codes, below 16-bit rounding; 6.6 MB instead of 7.7
     lines += [f"{v[0]:.5f} {v[1]:.5f} {v[2]:.5f}" for v in out]
     return "\n".join(lines) + "\n"

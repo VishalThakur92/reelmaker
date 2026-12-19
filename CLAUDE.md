@@ -67,7 +67,8 @@ Useful checks:
   to 8. `eq`'s fixed-point path (gamma 1) also takes 1 code off luma and off both
   chroma planes per call; three calls leave greys ~6 codes green. The grade is a
   generated 3D LUT inside the 16-bit block instead (vfx.grade_filters); it keeps
-  that rounding (vfx.EQ_ROUNDING) so existing looks did not move.
+  eq's luma rounding (vfx.EQ_LUMA_ROUNDING) so brightness did not move, but scales
+  chroma exactly, so greys stay neutral (cube v2, vfx.GRADE_VERSION).
 - `lut3d` tetrahedral's x86 SIMD path misreads frames whose rows are tightly
   packed (rawvideo from a pipe) when the width is not a multiple of 8: the first
   8 - w%8 pixels of every row come out up to 24 codes wrong. Frames from any
