@@ -284,6 +284,11 @@ def write_generated(folder: Path, name: str, text: str) -> Path:
         tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
         tmp.write_bytes(data)
         os.replace(tmp, p)
+    else:
+        try:
+            os.utime(p)        # in use now: the shot cache prunes by age
+        except OSError:
+            pass
     return p
 
 
@@ -295,6 +300,9 @@ def write_generated(folder: Path, name: str, text: str) -> Path:
 # to 0.004 codes, eq including its rounding: see eq_codes).
 # An op is ("eq", contrast, brightness, gamma, saturation) or ("cb", {colorbalance
 # options}), applied in order as the filters were.
+# 65^3, not 33^3: through lut3d (tetrahedral) against grade_apply on the two
+# controls and 7 real frames, 33^3 was off by up to 2.4-3.8 codes (p99.9 2-3),
+# 65^3 by 1.1-1.8 (p99.9 0.3-1.5).
 GRADE_SIZE = 65
 _KR, _KB = 0.2126, 0.0722
 _KG = 1.0 - _KR - _KB
@@ -391,15 +399,28 @@ def grade_cube(ops, size: int = GRADE_SIZE) -> str:
     b, gg, r = np.meshgrid(g, g, g, indexing="ij")
     out = grade_apply(np.stack([r, gg, b], axis=-1).reshape(-1, 3), ops)
     lines = [f"# reelmaker grade {ops!r}", f"LUT_3D_SIZE {size}"]
-    lines += [f"{v[0]:.6f} {v[1]:.6f} {v[2]:.6f}" for v in out]
+    # 5 decimals is 0.003 codes, below 16-bit rounding; 6.6 MB instead of 7.7
+    lines += [f"{v[0]:.5f} {v[1]:.5f} {v[2]:.5f}" for v in out]
     return "\n".join(lines) + "\n"
 
 
 _GRADE_CACHE: dict[str, tuple[str, str]] = {}
+GRADE_PREFIX = "reelmaker_grade_"
+
+
+def _round_op(op, nd: int = 3):
+    # Contrast follows each shot's highlight share continuously, so unrounded
+    # nearly every shot had a cube of its own (7 MB each). 3 decimals moves a
+    # pixel by <= 0.3 codes (every parameter off by 0.0005, 300k random colours)
+    # and lets shots share cubes.
+    if op[0] == "cb":
+        return ("cb", {k: round(float(v), nd) for k, v in sorted(op[1].items())})
+    return (op[0], *(round(float(x), nd) for x in op[1:]))
 
 
 def grade_filters(ops) -> tuple[list[str], dict[str, str]]:
     """(filters, generated files) for the per-shot grade in the 16-bit block."""
+    ops = [_round_op(op) for op in ops]
     ops = [op for op in ops if op[0] != "eq" or any(abs(x - d) > 1e-6 for x, d in zip(op[1:], (1, 0, 1, 1)))]
     ops = [op for op in ops if op[0] != "cb" or any(abs(v) > 1e-6 for v in op[1].values())]
     if not ops:
@@ -408,7 +429,7 @@ def grade_filters(ops) -> tuple[list[str], dict[str, str]]:
     if key not in _GRADE_CACHE:
         import hashlib
         text = grade_cube(ops)
-        _GRADE_CACHE[key] = (f"reelmaker_grade_{hashlib.sha1(text.encode('ascii')).hexdigest()[:16]}.cube", text)
+        _GRADE_CACHE[key] = (f"{GRADE_PREFIX}{hashlib.sha1(text.encode('ascii')).hexdigest()[:16]}.cube", text)
     name, text = _GRADE_CACHE[key]
     return [f"lut3d=file={name}:interp=tetrahedral"], {name: text}
 

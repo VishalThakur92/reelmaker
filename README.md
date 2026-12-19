@@ -442,7 +442,8 @@ use yet, keeping its timing. Saving never renders by itself.
 ## Render speed: shots in parallel, and a shot cache
 
 Each shot is rendered on its own, several at once, to a lossless file kept in a
-shot cache (`%LOCALAPPDATA%/reelmaker/shots`, pruned to 8 GB, oldest first); a
+shot cache (`%LOCALAPPDATA%/reelmaker/shots`, pruned to 8 GB, oldest first, along
+with the per-shot grade LUTs no cached shot uses any more); a
 final pass joins them (cuts and blends) and applies the reel-wide look, audio and
 captions. A shot whose filter chain and source file are unchanged is reused, so
 after an edit only the changed shots render. Each clip is also opened at the shot

@@ -988,7 +988,8 @@ def reel_damp(plan: EditPlan) -> float:
 
 
 def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: Path):
-    """(cache file, ffmpeg args, graph text, cost estimate, frame count) for one shot."""
+    """(cache file, ffmpeg args, graph text, cost estimate, frame count, generated
+    files it opens) for one shot."""
     seek = _seek(seg)
     a, b = frame_spans(plan.segments, opts.fps)[i]
     extra = {"damp": reel_damp(plan)}
@@ -1010,7 +1011,7 @@ def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: P
     # Interpolated slow motion dominates; start the expensive shots first.
     slow = seg.ramp is not None or (seg.speed < 0.999 and not seg.is_still)
     cost = length * (12.0 if slow and opts.smooth_slowmo else 1.0)
-    return out, src, chain, cost, b - a
+    return out, src, chain, cost, b - a, sorted(extra.get("files", {}))
 
 
 def _count_frames(path: Path) -> int:
@@ -1034,11 +1035,13 @@ def _cached_ok(out: Path) -> bool:
         return False
 
 
-def _mark_ok(out: Path) -> None:
+def _mark_ok(out: Path, refs=()) -> None:
+    """Size first (see _cached_ok), then the generated files (LUTs) the shot was
+    rendered with, one per line, so the cache knows which it still needs."""
     ok = out.with_suffix(".ok")
     tmp = ok.with_name(f"{ok.stem}.{os.getpid()}.oktmp")
     try:
-        tmp.write_text(str(out.stat().st_size))
+        tmp.write_text("\n".join([str(out.stat().st_size), *refs]))
         os.replace(tmp, ok)
     except OSError:
         tmp.unlink(missing_ok=True)
@@ -1055,7 +1058,7 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
     for j in jobs:
         # a shot cached before the .ok markers existed: keep it if its frames are all there
         if j[0].exists() and not _cached_ok(j[0]) and _count_frames(j[0]) == j[4]:
-            _mark_ok(j[0])
+            _mark_ok(j[0], j[5])
     mult = Counter(j[0] for j in jobs if not _cached_ok(j[0]))
     todo = list({j[0]: j for j in jobs if j[0] in mult}.values())
     for j in jobs:
@@ -1064,6 +1067,8 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
                 os.utime(j[0])                 # mark as recently used for pruning
             except OSError:
                 pass
+            if _shot_refs(j[0]) != set(j[5]):  # marked before the refs were kept
+                _mark_ok(j[0], j[5])
     cpus = os.cpu_count() or 4
     workers = opts.workers or max(2, min(8, cpus // 4))
     threads = max(2, cpus // workers)
@@ -1090,7 +1095,7 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
     report(force=True)
 
     def one(job):
-        out, src, chain, _, want = job
+        out, src, chain, _, want, refs = job
         # a name of its own: another render sharing the cache may be writing this shot too
         tmp = out.with_name(f"{out.stem}.{os.getpid()}.{threading.get_ident()}.part.mkv")
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, dir=str(root),
@@ -1149,7 +1154,7 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
                 tmp.unlink(missing_ok=True)
                 if not out.exists():
                     raise RuntimeError(f"could not store shot {out.stem}: {e}") from e
-            _mark_ok(out)
+            _mark_ok(out, refs)
         with lock:
             state["done"] += mult[out]
             state["cost_done"] += job[3]
@@ -1188,6 +1193,33 @@ def _prune_cache(root: Path, budget_gb: float, keep: set[Path]) -> None:
             total -= f.stat().st_size
             f.unlink()
             f.with_suffix(".ok").unlink(missing_ok=True)
+        except OSError:
+            pass
+    _prune_grades(root)
+
+
+def _shot_refs(out: Path) -> set[str]:
+    """The generated files a cached shot was rendered with (from its .ok)."""
+    try:
+        return set(out.with_suffix(".ok").read_text().split()[1:])
+    except OSError:
+        return set()
+
+
+def _prune_grades(root: Path, min_age_h: float = 6.0) -> None:
+    """Delete per-shot grade cubes (7 MB each) no cached shot refers to; nothing
+    else removes them. A shot marked before refs were kept lists none, and its
+    cubes go too: they were written at 6 decimals and are never produced again,
+    so such a shot is never reused. Not touched for hours = not live (a render
+    rewrites or touches every cube it uses, see vfx.write_generated)."""
+    import time
+    used: set[str] = set()
+    for ok in root.glob("*.ok"):
+        used |= _shot_refs(ok.with_suffix(".mkv"))
+    for f in root.glob(f"{vfx.GRADE_PREFIX}*.cube"):
+        try:
+            if f.name not in used and time.time() - f.stat().st_mtime > min_age_h * 3600:
+                f.unlink()
         except OSError:
             pass
 
