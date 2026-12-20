@@ -334,10 +334,14 @@ def project_paths(project_dir) -> tuple[Path, Path, dict]:
     return data, footage, pj
 
 
-def _song_file(data: Path) -> str | None:
+def _song_file(data: Path, proj: Path | None = None) -> str | None:
+    """The master's song as a file path (a name relative to the project folder resolved)."""
+    from . import studio
     m = _read_json(data / "master.json", {}) or {}
-    return (((m.get("shots") or {}).get("music") or {}).get("file")
-            or (m.get("music") or {}).get("file") or None)
+    f = (((m.get("shots") or {}).get("music") or {}).get("file")
+         or (m.get("music") or {}).get("file") or None)
+    p = studio.song_path(proj, f)
+    return str(p) if p else None
 
 
 # --------------------------------------------------------------------------
@@ -1259,11 +1263,14 @@ def _set_master_song(data: Path, path: str, stem: str) -> None:
         studio.save_section(data, "music", mus)
 
 
-def _song_steps(data: Path, path: Path, pr: _Progress) -> dict:
+def _song_steps(data: Path, path: Path, pr: _Progress, proj: Path | None = None) -> dict:
+    from . import studio
     path = Path(path).expanduser()
     if not path.is_file():
         raise ValueError(f"song file not found: {path}")
-    fpath = _posix(path)
+    # how song.json and the master name it: relative to the project folder when inside it
+    # ('songs/x.mp3'), so the project can move; absolute otherwise
+    fpath = studio.song_ref(proj, path)
     st = path.stat()
     src = {"size": st.st_size, "mtime": int(st.st_mtime)}
     adir = data / "audio"
@@ -1307,11 +1314,12 @@ def _song_steps(data: Path, path: Path, pr: _Progress) -> dict:
 def run_song(project_dir, path, progress=print) -> dict:
     """Use `path` as the reel's song: audio/full.mp3, song.json, hits.json,
     pacing demos, master music.file. The song file itself is only read."""
-    data, footage, _ = project_paths(project_dir)
+    data, footage, pj = project_paths(project_dir)
+    proj = Path(project_dir).expanduser().resolve() if pj else None    # None: a legacy data folder
     with _run_lock:
         pr = _Progress(data, progress, ["song"])
         try:
-            song = _song_steps(data, Path(path), pr)
+            song = _song_steps(data, Path(path), pr, proj)
         except Exception as e:
             pr.finish(str(e) or type(e).__name__)
             raise
@@ -1345,9 +1353,10 @@ def run_setup(project_dir, steps=None, progress=print, quick: bool = False) -> d
                 elif s == "demos":
                     step_demos(data, pr)
                 elif s == "song":
-                    song = _song_file(data)
+                    proj = Path(project_dir).expanduser().resolve() if pj else None
+                    song = _song_file(data, proj)
                     if song:
-                        _song_steps(data, Path(song), pr)
+                        _song_steps(data, Path(song), pr, proj)
                     else:
                         pr.say("no song chosen yet: song step skipped")
         except Exception as e:

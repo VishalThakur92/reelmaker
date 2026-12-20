@@ -139,6 +139,7 @@ async function sbList(){const el=document.getElementById("chooser"),L=el.querySe
   (j.found||[]).forEach(f=>{const b=document.createElement("button");b.className="so";const on=cf&&String(f.path).replace(/\\/g,"/").toLowerCase()===cf;if(on)b.classList.add("cur");
    b.innerHTML=`<b>${on?sbIco("check"):""}${SBQ(f.name)}</b><span title="${SBQ(f.path)}">${SBQ(f.path)}</span><span>${f.size_mb!=null?f.size_mb+" MB":""}</span>`;b.onclick=()=>sbPick(f.path);L.appendChild(b)})}
  catch(e){L.innerHTML=`<span class="mut">Could not list songs (${SBQ(e.message)}). Browse for one or paste a path below.</span>`}}
+const sbProject=()=>sbJSON("/api/project").catch(()=>null);   // the open reel (id, name, legacy), or null when the Studio does not answer
 const sbLock=on=>document.querySelectorAll("#chooser button").forEach(b=>b.disabled=on);
 const sbMB=n=>(n/1048576).toFixed(n<10485760?1:0);
 // Browse: send the chosen file's bytes to /api/song/upload (XHR, for upload progress), which keeps it in
@@ -147,7 +148,12 @@ async function sbUpload(file){const pr=document.getElementById("sprog"),ext=((fi
  if(!SB_EXTS.includes(ext)){pr.innerHTML=`<div class="bad">${SBQ(file.name)} is not a song file (mp3, m4a, wav, aac or flac).</div>`;return}
  if(!file.size){pr.innerHTML=`<div class="bad">${SBQ(file.name)} is empty.</div>`;return}
  if(file.size>SB_MAX){pr.innerHTML=`<div class="bad">${SBQ(file.name)} is ${sbMB(file.size)} MB; the limit is ${SB_MAX/1048576} MB.</div>`;return}
+ // what the server would refuse is checked first: sending a big file only to be refused wastes the copy
  let j0=null;try{j0=await sbJSON("/api/setup")}catch(e){}
+ if(j0&&j0.state==="running"){pr.innerHTML=`<div class="bad">The Studio is busy (${j0.step==="song"?"analysing a song":SBQ(j0.message||"setting up")}); try again when it finishes.</div>`;return}
+ const p0=await sbProject();if(p0&&window.STUDIO&&STUDIO.project&&String(p0.id)!==String(STUDIO.project)){
+  pr.innerHTML=`<div class="bad">The Studio has another reel open now (${SBQ(p0.name)}); this page was showing a different one. Reload the page.</div>`;return}
+ if(p0&&p0.legacy){pr.innerHTML=`<div class="bad">Songs cannot be added to this reel: it is an older project with no project folder. Make a new reel from its footage folder.</div>`;return}
  sbLock(true);const show=d=>{const pct=Math.round(100*d/file.size);
   pr.innerHTML=`<div class="note"><b>Copying ${SBQ(file.name)} into the project</b> <span class="mut">${sbMB(d)} of ${sbMB(file.size)} MB</span></div><div class="pbar"><i style="width:${pct}%"></i></div>`};
  show(0);const x=new XMLHttpRequest();x.open("POST","/api/song/upload?name="+encodeURIComponent(file.name));
@@ -160,7 +166,9 @@ async function sbUpload(file){const pr=document.getElementById("sprog"),ext=((fi
   pr.innerHTML=j&&j.path?`<div class="bad">Kept as songs/${SBQ(j.name)}, but it could not be analysed now: ${SBQ(why)}. It is in the list above; choose it again when the Studio is free.</div>`
    :`<div class="bad">Could not use ${SBQ(file.name)}: ${SBQ(why)}</div>`;
   sbLock(false);if(j&&j.path)sbList()};
- x.onerror=()=>{pr.innerHTML=`<div class="bad">The upload of ${SBQ(file.name)} failed: the Studio did not answer. Is it still running?</div>`;sbLock(false)};
+ x.onerror=async()=>{const up=await sbProject();   // still running? then it refused (or dropped) the upload
+  pr.innerHTML=up?`<div class="bad">The upload of ${SBQ(file.name)} was cut off: the Studio is running but did not take the file. Reload the page and try again.</div>`
+   :`<div class="bad">The upload of ${SBQ(file.name)} failed: the Studio did not answer. Is it still running?</div>`;sbLock(false)};
  x.send(file)}
 async function sbPick(path){const pr=document.getElementById("sprog");let j0=null;try{j0=await sbJSON("/api/setup")}catch(e){}
  pr.innerHTML=`<div class="note">Starting&hellip;</div>`;sbLock(true);

@@ -38,6 +38,7 @@ import uuid
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 MASTER = "master.json"
@@ -1407,6 +1408,8 @@ class Studio:
                 print(f"could not give {info['dir']} its own id: {e}", file=sys.stderr)
         with cls.lock:
             cls.active = info
+        if (info["dir"] / PROJECT).is_file():         # only a project folder takes uploads
+            clean_upload_parts(info["dir"])         # left by a Studio closed during an upload
         try:
             register_project(info)
         except OSError as e:                         # the registry is a convenience: never fatal
@@ -1557,6 +1560,9 @@ def project_status(info: dict) -> tuple[str, int]:
     song = ((m.get("shots") or {}).get("music") or {}).get("file") or (m.get("music") or {}).get("file")
     if not song and not (data / "audio" / "song.json").is_file():
         return "needs song", clips
+    f = song_path(info["dir"], song) if isinstance(song, str) else None
+    if song and not (f and f.is_file()):            # moved or deleted: the build could not find it
+        return "needs song", clips
     return "ready", clips
 
 
@@ -1676,11 +1682,61 @@ def create_project(name, footage, parent=None, music=None, photos=True) -> dict:
 
 # A song picked with the Music page's Browse button is uploaded into <project>/songs/ (never the data
 # folder: /api/song refuses the Studio's own copies there) and analysed from there, so the master can
-# name a file that stays put. Streamed to disk in 1 MB pieces; at most SONG_UPLOAD_MAX bytes.
+# name a file that stays put. Streamed to disk in 1 MB pieces; at most SONG_UPLOAD_MAX bytes. A song
+# inside the project folder is named relative to it in the master (song_ref / song_path), so the
+# project can be moved, renamed or copied. Only a project folder (with project.json) takes uploads.
 SONGS_DIR = "songs"
 SONG_UPLOAD_MAX = 300 * 1024 * 1024
+SONG_UPLOAD_TIMEOUT = 60          # seconds with no bytes from the client: the upload stalled
+_PART_STALE = 3600                # a .upload_*.part this old was left by a Studio that stopped mid-upload
 _UPLOAD_CHUNK = 1 << 20
 _upload_lock = threading.Lock()
+
+
+def song_ref(proj, path) -> str:
+    """How the master names a song: relative to the project folder when the file is inside it
+    ('songs/Trip Song.mp3'), so moving or copying the project keeps the song; else absolute."""
+    p = Path(path).expanduser().resolve()
+    if proj:
+        try:
+            return p.relative_to(Path(proj).resolve()).as_posix()
+        except ValueError:
+            pass
+    return p.as_posix()
+
+
+def song_path(proj, f) -> Path | None:
+    """The song file a master's music.file names: a relative name is under the project folder.
+    An absolute .../songs/<name> that is gone while <project>/songs/<name> exists (a project
+    moved or copied before songs were stored relative) is that file."""
+    if not isinstance(f, str) or not f.strip():
+        return None
+    p = Path(f.strip()).expanduser()
+    if not p.is_absolute():
+        return Path(proj) / p if proj else p
+    if proj and not p.exists() and p.parent.name.lower() == SONGS_DIR:
+        alt = Path(proj) / SONGS_DIR / p.name
+        if alt.is_file():
+            return alt
+    return p
+
+
+def clean_upload_parts(project_dir: Path, age: float = _PART_STALE) -> int:
+    """Delete songs/.upload_*.part files older than `age` seconds (left when the Studio stopped
+    during an upload: the cleanup after a failed upload never ran). Returns how many went."""
+    gone = 0
+    try:
+        parts = list((Path(project_dir) / SONGS_DIR).glob(".upload_*.part"))
+    except OSError:
+        return 0
+    for p in parts:
+        try:
+            if time.time() - p.stat().st_mtime > age:
+                p.unlink()
+                gone += 1
+        except OSError:
+            pass                                    # in use by a running upload (Windows), or gone
+    return gone
 
 
 def song_upload_name(name) -> str:
@@ -1722,11 +1778,14 @@ def _has_audio(path: Path) -> bool:
     return r.returncode == 0 and b"audio" in r.stdout
 
 
-def store_song_upload(project_dir: Path, name: str, length: int, src) -> tuple[Path, bool]:
+def store_song_upload(project_dir: Path, name: str, length: int, src, own: Path | None = None) -> tuple[Path, bool]:
     """Write `length` bytes from `src` (the request body) to <project>/songs/<name> and return
     (path, reused). The bytes go to a .part file first; a file of that name with the same
     content is reused, a different one is kept and this one becomes 'name (2).ext', so a song
-    already in use is never replaced. ValueError for a short body or a file with no audio."""
+    already in use is never replaced. ValueError for a short body, a file with no audio, or the
+    same bytes as `own` (the Studio's re-encoded audio/full.mp3: Browse hides the path, so
+    /api/song's 'not the Studio's own copy' check is made on the content). A read that times
+    out raises TimeoutError."""
     safe = song_upload_name(name)
     if length <= 0:
         raise ValueError("the file is empty")
@@ -1734,6 +1793,7 @@ def store_song_upload(project_dir: Path, name: str, length: int, src) -> tuple[P
         raise ValueError(f"the file is over {SONG_UPLOAD_MAX // 2**20} MB")
     d = Path(project_dir) / SONGS_DIR
     d.mkdir(exist_ok=True)
+    clean_upload_parts(project_dir)
     part = d / f".upload_{uuid.uuid4().hex}.part"
     h, left = hashlib.sha256(), length
     try:
@@ -1745,9 +1805,16 @@ def store_song_upload(project_dir: Path, name: str, length: int, src) -> tuple[P
                 h.update(b)
                 f.write(b)
                 left -= len(b)
+        digest = h.hexdigest()
+        try:
+            same_as_own = own is not None and own.is_file() and own.stat().st_size == length \
+                and _sha256(own) == digest
+        except OSError:
+            same_as_own = False
+        if same_as_own:
+            raise ValueError("that is the Studio's own copy of the song (audio/full.mp3): choose the original song file")
         if not _has_audio(part):
             raise ValueError(f"{safe} has no audio that ffprobe can read")
-        digest = h.hexdigest()
         stem, ext = os.path.splitext(safe)
         with _upload_lock:
             for i in range(1, 1000):
@@ -1798,7 +1865,7 @@ def find_songs(info: dict) -> dict:
     cur = None
     sj = _read_json(data / "audio" / "song.json")
     if isinstance(sj, dict) and sj.get("file"):
-        cur = {"file": sj["file"], "song": sj.get("song"), "duration": sj.get("duration"),
+        cur = {"file": str(song_path(info["dir"], sj["file"])), "song": sj.get("song"), "duration": sj.get("duration"),
                "bpm": (sj.get("grid") or {}).get("bpm"), "analysed": True}
     else:
         try:
@@ -1806,8 +1873,8 @@ def find_songs(info: dict) -> dict:
         except ValueError:
             m = {}
         f = ((m.get("shots") or {}).get("music") or {}).get("file") or (m.get("music") or {}).get("file")
-        if f:
-            cur = {"file": f, "song": Path(f).stem, "analysed": False}
+        if isinstance(f, str) and f:
+            cur = {"file": str(song_path(info["dir"], f)), "song": Path(f).stem, "analysed": False}
     return {"current": cur, "found": found}
 
 
@@ -1837,6 +1904,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def _json(self, code: int, obj) -> None:
+        if getattr(self, "_unread", 0):                 # an upload answered before its body was read
+            self._skip_body()
         body = json.dumps(obj).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -1873,7 +1942,42 @@ class Handler(SimpleHTTPRequestHandler):
         self._guarded(self._get)
 
     def do_POST(self):
+        # An upload's body is the file. Any answer given before all of it is read (refused, or a
+        # failed copy) first reads and drops the rest (_json -> _skip_body): a browser that is
+        # still sending when the server answers and closes gets a reset connection, not the answer.
+        # (The server speaks HTTP/1.0, so every connection closes after one answer; with HTTP/1.1 an
+        # unread body would also be read as the next request.)
+        self._unread = 0
+        if self.path.split("?")[0] == "/api/song/upload":
+            try:
+                self._unread = int(self.headers.get("Content-Length") or -1)
+            except ValueError:
+                self._unread = -1
         self._guarded(self._post)
+
+    def _skip_body(self) -> None:
+        """Read and drop what is left of an upload's body, in 1 MB pieces. A body of unknown
+        length or over SONG_UPLOAD_MAX is not read (the client was told not to send it: the page
+        checks the size first); a client that stops sending is given SONG_UPLOAD_TIMEOUT s."""
+        n, self._unread = self._unread, 0
+        self.close_connection = True
+        if not 0 < n <= SONG_UPLOAD_MAX:
+            return
+        try:
+            self.connection.settimeout(SONG_UPLOAD_TIMEOUT)
+            while n > 0:
+                b = self.rfile.read(min(_UPLOAD_CHUNK, n))
+                if not b:
+                    break
+                n -= len(b)
+        except OSError:
+            pass
+
+    def _upload_read(self, n: int) -> bytes:
+        """The request body for store_song_upload, counting what is left (for _skip_body)."""
+        b = self.rfile.read(n)
+        self._unread -= len(b)
+        return b
 
     def _page(self, route: str) -> bool | None:
         """Point a page request at WEB_DIR (True), redirect it (None), or leave it
@@ -2095,8 +2199,7 @@ class Handler(SimpleHTTPRequestHandler):
         route = self.path.split("?")[0]
         upload = route == "/api/song/upload"         # its body is the file, not JSON
         if upload:
-            self.close_connection = True             # an early answer leaves the body unread
-            body = {}
+            body = {}                                # an early answer drops the body first (_json)
         else:
             try:
                 body = self._body()
@@ -2207,29 +2310,50 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _song_upload(self) -> None:
         """POST /api/song/upload?name=<file name>, body = the file's bytes: keep it in
-        <project>/songs/ and start the song step on it (as POST /api/song does)."""
+        <project>/songs/ and start the song step on it (as POST /api/song does). Everything
+        that can be refused is checked before the body is read."""
         name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
         try:
             song_upload_name(name)
         except ValueError as e:
             return self._json(400, {"error": str(e)})
-        try:
-            n = int(self.headers.get("Content-Length") or -1)
-        except ValueError:
-            n = -1
+        n = self._unread
         if n < 0:
             return self._json(411, {"error": "the upload needs a Content-Length"})
         if n > SONG_UPLOAD_MAX:
             return self._json(413, {"error": f"the file is over {SONG_UPLOAD_MAX // 2**20} MB"})
+        proj = self.project["dir"]
+        # the song step must be able to run here: a project folder (an older data-folder-only
+        # project's parent may be the footage folder, which is never written to)
         try:
-            f, reused = store_song_upload(self.project["dir"], name, n, self.rfile)
+            _, footage, _ = _setup_module().project_paths(proj)
+        except SetupUnavailable as e:
+            return self._json(503, {"error": str(e)})
+        except ValueError as e:
+            return self._json(400, {"error": f"songs cannot be added to this reel ({e}); "
+                                             "make a new reel from its footage folder"})
+        if not (proj / PROJECT).is_file() or _inside(proj / SONGS_DIR, footage):
+            return self._json(400, {"error": "songs cannot be added to this reel: it has no project folder "
+                                             "(an older project), and the footage folder is never written to; "
+                                             "make a new reel from its footage folder"})
+        busy = Studio.setup_running(self.root)
+        if busy:
+            return self._json(409, {"error": f"{busy} is running for this reel; try again when it finishes",
+                                    "setup": setup_status(self.root)})
+        try:
+            self.connection.settimeout(SONG_UPLOAD_TIMEOUT)
+            f, reused = store_song_upload(proj, name, n, SimpleNamespace(read=self._upload_read),
+                                          own=self.root / "audio" / "full.mp3")
+        except TimeoutError:
+            self._unread = 0                             # nothing more will come: do not wait again
+            return self._json(400, {"error": f"the upload stalled (no data for {SONG_UPLOAD_TIMEOUT} s)"})
         except ValueError as e:
             return self._json(400, {"error": str(e)})
         except OSError as e:
             return self._json(500, {"error": f"could not keep the file: {e}"})
-        self.close_connection = False                # the whole body was read
         kept = {"path": str(f), "name": f.name, "reused": reused}
         try:
+            # a job started during the copy: the file is kept, and the page says to choose it later
             start_job(self.project, "song analysis", "run_song", str(f.resolve()))
         except RuntimeError as e:
             return self._json(409, dict(kept, error=str(e), setup=setup_status(self.root)))
@@ -2698,8 +2822,9 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
            "--comp-zoom", str(sh.get("comp_zoom") or 1.0), "--punch", punch, "-o", str(out)]
     no_music = "--no-music" in extra                   # export for adding the song in Instagram
     extra = [a for a in extra if a != "--no-music"]
-    if mu.get("file") and not no_music:
-        cmd += ["-m", mu["file"], "--music-start", f"{float(mu.get('start', 0)):.3f}",
+    song = song_path(proj, mu.get("file"))             # a song inside the project is named relative to it
+    if song and not no_music:
+        cmd += ["-m", str(song), "--music-start", f"{float(mu.get('start', 0)):.3f}",
                 "--music-fade-out", f"{float(mu.get('fade_out', 0.3)):.2f}"]
     cmd += ["--keep-audio"] if sh.get("keep_audio") else ["--no-keep-audio"]
     # No filters (removed from the Studio): only motion blur passes through.
