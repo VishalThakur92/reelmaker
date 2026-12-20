@@ -229,6 +229,7 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioPop.dialog.discard .box { width: min(420px, 94vw) }
 #studioPop.dialog.discard p { margin: 4px 8px 8px; color: var(--tx-2) }
 #studioPop.dialog.discard p b { color: var(--tx); font-weight: 600 }
+#studioPop.dialog.discard p.again { color: var(--tx); border-left: 2px solid var(--ac); padding-left: 8px }
 #studioPop.dialog.discard ul { margin: 0 8px; padding: 0 0 0 18px }
 #studioPop.dialog.discard li { margin: 3px 0 }
 #studioPop.dialog.discard li b { font-weight: 600 }

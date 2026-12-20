@@ -192,9 +192,13 @@
     const sh = (window.STUDIO.master || {}).shots;      // the master as last read, not as at page load
     // The reel's music start follows the master's if the reel has none of its own yet. (Done here,
     // not by rewriting browser storage, which would then differ from the saved state.)
-    try { const r = JSON.parse(localStorage.getItem("shots_state") || "null"); if (r) { if (!r.music && sh && sh.music) r.music = sh.music; return r; } } catch (e) {}
-    return sh ? { shots: JSON.parse(JSON.stringify(sh.shots || [])), music: sh.music,
-                  look: sh.look ? JSON.parse(JSON.stringify(sh.look)) : undefined } : null;
+    // Likewise its song file: the reel's own, else the saved reel's, else the master's chosen song (a master
+    // with no saved reel has only that one).
+    const song = r => { const mf = (sh && sh.music && sh.music.file) || ((window.STUDIO.master || {}).music || {}).file;
+      if (r && r.music && !r.music.file && mf) r.music = Object.assign({}, r.music, { file: mf }); return r; };
+    try { const r = JSON.parse(localStorage.getItem("shots_state") || "null"); if (r) { if (!r.music && sh && sh.music) r.music = sh.music; return song(r); } } catch (e) {}
+    return sh ? song({ shots: JSON.parse(JSON.stringify(sh.shots || [])), music: sh.music,
+                  look: sh.look ? JSON.parse(JSON.stringify(sh.look)) : undefined }) : null;
   };
   window.STUDIO.setReel = function (r) { localStorage.setItem("shots_state", JSON.stringify(r)); };
   window.STUDIO.dirty = () => SECTIONS.filter(s => localStorage.getItem(dirtyKey(s)));
@@ -369,10 +373,24 @@
   }
   // Saves run one at a time: Ctrl+S, Apply, Render and Export all call save(), and two
   // overlapping saves used to race on the server. A save asked for while one runs waits for it.
-  let saveChain = Promise.resolve(), saveGen = 0;
+  // `saving` counts the saves running or queued here (saveGen's odd/even state is not reliable once a
+  // second save is queued). Saves and Discard keep out of each other's way, also across tabs (browser
+  // storage is shared): a saving tab keeps a "studio_saving_<tab>" time stamp fresh while it saves, a
+  // discarding tab a "studio_discarding" one. Neither key belongs to a section; a stamp older than
+  // MARK_MS is a tab that closed mid-way and is ignored.
+  let saveChain = Promise.resolve(), saveGen = 0, saving = 0, discardBusy = false;
+  const MARK_MS = 20000, SAVING = "studio_saving_" + Math.random().toString(36).slice(2);
+  const fresh = k => { const t = +localStorage.getItem(k) || 0; return t > 0 && Date.now() - t < MARK_MS; };
+  const othersSaving = () => Object.keys(localStorage).filter(k => k.startsWith("studio_saving_") && k !== SAVING)
+    .some(k => fresh(k) || (origRemove.call(localStorage, k), false));
+  const discardOpen = () => !!document.querySelector("#studioPop.discard");
+  const DISCARDING = "Not saved: another Studio tab is discarding the unsaved changes right now.";
   function save() {
-    saveGen++;
-    saveChain = saveChain.then(saveNow, saveNow).finally(() => saveGen++);
+    if (discardBusy || window.STUDIO.discarding) return saveChain;      // Discard is under way: the page reloads next
+    if (discardOpen()) { toast("Not saved: the Discard dialog is open. Choose Keep editing first."); return saveChain; }
+    if (fresh("studio_discarding")) { toast(DISCARDING); return saveChain; }
+    saveGen++; saving++;
+    saveChain = saveChain.then(saveNow, saveNow).finally(() => { saving--; saveGen++; });
     return saveChain;
   }
   async function saveNow() {
@@ -384,10 +402,14 @@
     if (window.STUDIO.stale || takenOver()) { staleProject(); return; }
     const todo = window.STUDIO.dirty().concat(section && !(window.STUDIO.master || {})[section] && !window.STUDIO.dirty().includes(section) && Object.keys(state(section)).length ? [section] : []);
     if (!todo.length) { paint(); return; }
+    // Mark first, then look: a tab that confirms Discard does the same the other way round, so one of the two sees the other.
+    orig.call(localStorage, SAVING, String(Date.now()));
+    if (!discardBusy && fresh("studio_discarding")) { origRemove.call(localStorage, SAVING); toast(DISCARDING); return; }
     btn.disabled = true; btn.textContent = "Saving...";
     try {
       for (const s of todo) {
         const body = await payload(s);
+        orig.call(localStorage, SAVING, String(Date.now()));
         const r = await fetch("/api/master/" + s, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         const j = await r.json();
         if (j.project_changed) { staleProject(); throw new Error(j.error); }
@@ -403,7 +425,7 @@
       if (window.STUDIO.lastChanges && window.STUDIO.lastChanges.length) toast(window.STUDIO.lastChanges.join("<br>"));
     } catch (e) {
       alert("Could not save: " + e.message + "\nIs the Studio window still open?");
-    }
+    } finally { origRemove.call(localStorage, SAVING); }
     btn.disabled = false; btn.textContent = GRAPHITE ? "Save" : "💾 Save to master";
   }
   // Reload any section the server changed after a save (it keeps the reel in line with the picks).
@@ -442,7 +464,9 @@
   // again and mark it unsaved before the reload, so section writes are ignored from here on.
   const fmtSaved = x => x && x.saved ? String(x.saved).slice(0, 16).replace("T", " ") : "";
   const DNAMES = { picks: "Clip picks", music: "Music section", transitions: "Transitions", shots: "Reel (shots and look)", post: "Post texts" };
-  function discardDialog() {
+  // The dialog lists the unsaved sections and the save each goes back to; Discard changes passes that list
+  // and those saves (their stamps) to discard(), which goes ahead only if they are still what it would do.
+  function discardDialog(again) {
     if (window.STUDIO.stale || takenOver()) { staleProject(); return; }
     const d = window.STUDIO.dirty();
     if (!d.length) { paint(); return; }
@@ -451,33 +475,55 @@
     const w = document.createElement("div"); w.id = "studioPop"; w.className = "dialog discard";
     w.setAttribute("role", "alertdialog"); w.setAttribute("aria-modal", "true"); w.setAttribute("aria-labelledby", "studioDiscardH");
     w.innerHTML = `<div class="box"><div class="h" id="studioDiscardH">Discard unsaved changes?</div>
-      <p>These go back to the last save. Your edits to them are thrown away and <b>cannot be brought back</b>.</p>
+      ${again ? `<p class="again">${again}</p>` : ""}<p>These go back to the last save. Your edits to them are thrown away and <b>cannot be brought back</b>.</p>
       <ul>${d.map(s => `<li><b>${DNAMES[s]}</b> <span class="mut">${fmtSaved(M2[s]) ? "back to the save of " + esc(fmtSaved(M2[s])) : M2[s] ? "back to the saved version" : "never saved: back to empty"}</span></li>`).join("")}</ul>
       <div class="row"><button class="x">Keep editing</button><button class="go danger">Discard changes</button></div></div>`;
-    w.onclick = e => { if (e.target === w) closePop(); };
+    w.onclick = e => { if (e.target === w && !discardBusy) closePop(); };
     document.body.appendChild(w);
     w.querySelector(".x").onclick = closePop;
-    w.querySelector(".go").onclick = async () => { w.querySelectorAll("button").forEach(b => b.disabled = true); await discard(); };
+    const shown = {}; d.forEach(s => shown[s] = stamp(M2[s]));
+    w.querySelector(".go").onclick = async () => { w.querySelectorAll("button").forEach(b => b.disabled = true); await discard(d, shown); };
     w.querySelector(".x").focus();                     // the safe choice has the focus: Enter keeps your edits
   }
-  async function discard() {
-    // the master as saved now (another tab may have saved since this page read it)
+  async function discard(listed, shown) {
+    // No save may run from here on (this tab refuses them, other tabs see the stamp). One already running
+    // or queued, here or in another tab, is waited for: it may be saving the very edits being discarded.
+    discardBusy = true;
+    const mark = () => orig.call(localStorage, "studio_discarding", String(Date.now()));
+    const end = () => { discardBusy = false; origRemove.call(localStorage, "studio_discarding"); };
+    mark();
     let m;
     try {
-      const r = await fetch("/api/master", { cache: "no-store" });
-      if (otherProject(r)) { closePop(); return; }
-      if (!r.ok) throw new Error(r.status);
-      m = await r.json();
-    } catch (e) { closePop(); alert("Could not discard: the Studio did not answer (" + e.message + "). Nothing was changed."); return; }
-    if (window.STUDIO.stale || takenOver()) { closePop(); staleProject(); return; }
+      for (;;) {
+        if (saving) { await saveChain.catch(() => {}); mark(); continue; }
+        if (othersSaving()) { await new Promise(r => setTimeout(r, 250)); mark(); continue; }
+        // the master as saved now (another tab may have saved since this page read it)
+        const r = await fetch("/api/master", { cache: "no-store" });
+        if (otherProject(r)) { end(); closePop(); return; }
+        if (!r.ok) throw new Error(r.status);
+        m = await r.json();
+        if (!saving && !othersSaving()) break;        // one started while the answer was on its way: wait, read again
+      }
+    } catch (e) { end(); closePop(); alert("Could not discard: the Studio did not answer (" + e.message + "). Nothing was changed."); return; }
+    if (window.STUDIO.stale || takenOver()) { end(); closePop(); staleProject(); return; }
+    // Only what the dialog listed is thrown away, and only back to the saves it named. If a save ran, or
+    // another tab changed a section, while it was open, ask again with what is true now.
+    const now = window.STUDIO.dirty();
+    if (now.length !== listed.length || now.some(s => !listed.includes(s)) || listed.some(s => stamp(m[s]) !== shown[s])) {
+      end(); window.STUDIO.master = m; paint();
+      if (!now.length) { closePop(); toast("A save ran while the Discard dialog was open, so everything is saved and nothing was discarded."); return; }
+      discardDialog("A save ran, or another tab changed the reel, while this was open. Nothing was discarded: this is what is unsaved now.");
+      return;
+    }
     window.STUDIO.navigating = true;                   // the reload below must not ask "leave the page?"
     window.STUDIO.discarding = true;
-    for (const s of window.STUDIO.dirty()) {
+    for (const s of now) {
       origRemove.call(localStorage, dirtyKey(s));
       if (m[s]) putBack(s, m[s]);
       else { Object.keys(localStorage).filter(KEYS[s]).forEach(k => origRemove.call(localStorage, k)); origRemove.call(localStorage, "studio_loaded_" + s); }
     }
     window.STUDIO.master = m;
+    origRemove.call(localStorage, "studio_discarding");
     orig.call(localStorage, "studio_discard", String(Date.now()));    // other tabs reload (storage event)
     location.reload();
   }
@@ -812,7 +858,8 @@
     document.body.prepend(bar);
     }
     document.getElementById("studioSave").onclick = save;
-    document.getElementById("studioDiscard").onclick = e => { e.stopPropagation(); if (!document.getElementById("studioSave").disabled) discardDialog(); };   // not while a save runs
+    document.getElementById("studioDiscard").onclick = e => { e.stopPropagation();
+      if (saving || othersSaving()) toast("A save is running. Discard once it has finished."); else discardDialog(); };
     document.getElementById("studioRenderBtn").onclick = e => { e.stopPropagation(); render(); };
     document.getElementById("studioExportBtn").onclick = e => { e.stopPropagation(); exportDialog(); };
     const chip = document.getElementById("studioRender");
@@ -821,9 +868,23 @@
     pollRender();
     setTimeout(watchMaster, 1500);
     document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); } });
-    // Escape closes the Render menu, the Export dialog and the player (capture: before the page's own keys)
-    document.addEventListener("keydown", e => { if (e.key !== "Escape") return; const p = document.getElementById("studioPop"), w = document.getElementById("studioWatch");
-      if (p || w) { closePop(); if (w) w.remove(); e.stopPropagation(); } }, true);
+    // Escape closes the Render menu, the Export and Discard dialogs and the player (capture: before the page's own keys).
+    // While a dialog is open it is modal: Tab and Shift+Tab stay inside it, and no key reaches the page's
+    // own shortcuts or Ctrl+S (a save behind the Discard dialog saved the edits it was about to throw away).
+    document.addEventListener("keydown", e => { const p = document.getElementById("studioPop"), w = document.getElementById("studioWatch");
+      const dlg = p && p.classList.contains("dialog") ? p : null;
+      if (e.key === "Escape") { if (p || w) { if (!(dlg && discardBusy)) closePop(); if (w) w.remove(); e.stopPropagation(); } return; }
+      if (!dlg) return;
+      e.stopPropagation();                             // default actions (typing, Enter on a button) still happen
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); return; }
+      if (e.key !== "Tab") return;
+      const f = [...dlg.querySelectorAll("button, input, select, a[href], [tabindex]:not([tabindex='-1'])")].filter(x => !x.disabled && x.offsetParent);
+      if (!f.length) { e.preventDefault(); return; }
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey ? i <= 0 : i === -1 || i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+    }, true);
+    // a tab closed or reloaded half-way through a save or a Discard leaves no mark behind (other tabs would wait for it)
+    window.addEventListener("pagehide", () => { origRemove.call(localStorage, SAVING); if (discardBusy) origRemove.call(localStorage, "studio_discarding"); });
     window.addEventListener("beforeunload", e => { if (window.STUDIO.dirty().length && !window.STUDIO.navigating) { e.preventDefault(); e.returnValue = ""; } });
     // moving between consoles keeps unsaved edits (they live in shared storage), so don't warn then
     // (any link to another console, the bar's or the hub's cards)

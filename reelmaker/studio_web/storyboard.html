@@ -237,7 +237,10 @@ if(!(S.start>=0&&S.start<G.duration)){S=Object.assign(defSec(),{snap:S.snap||"ma
 let REEL=window.STUDIO.reel()||{shots:[],music:{start:S.start,fade_out:0.3}};REEL.music=REEL.music||{start:S.start,fade_out:0.3};
 // the reel plays this song: the build finds it through music.file
 const samePath=(a,b)=>String(a||"").replace(/\\/g,"/").toLowerCase()===String(b||"").replace(/\\/g,"/").toLowerCase();
-if(D.file&&!samePath(REEL.music.file,D.file)){REEL.music=Object.assign({},REEL.music,{file:D.file});if(REEL.music.start==null||REEL.music.start>=G.duration)REEL.music.start=+S.start.toFixed(3);window.STUDIO.setReel(REEL)}
+// In memory only, unless the reel already has unsaved edits: storing it marked the reel unsaved every time this
+// page opened on a master with no saved reel (Discard could never come clean here). storeReel writes it with your
+// next edit, and a reel saved without a song file keeps the master's (STUDIO.reel and the shots save fill it in).
+if(D.file&&!samePath(REEL.music.file,D.file)){REEL.music=Object.assign({},REEL.music,{file:D.file});if(REEL.music.start==null||REEL.music.start>=G.duration)REEL.music.start=+S.start.toFixed(3);if(window.STUDIO.dirty().includes("shots"))window.STUDIO.setReel(REEL)}
 let CAT=[],PICKED=[];                                    // the picker's catalogue, and the clips picked in it
 function total(){return REEL.shots.reduce((a,x)=>a+x.dur,0)}
 function starts(){let t=0;return REEL.shots.map(x=>{const a=t;t+=x.dur;return a})}
