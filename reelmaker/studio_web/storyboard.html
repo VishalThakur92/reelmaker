@@ -237,15 +237,21 @@ if(!(S.start>=0&&S.start<G.duration)){S=Object.assign(defSec(),{snap:S.snap||"ma
 let REEL=window.STUDIO.reel()||{shots:[],music:{start:S.start,fade_out:0.3}};REEL.music=REEL.music||{start:S.start,fade_out:0.3};
 // the reel plays this song: the build finds it through music.file
 const samePath=(a,b)=>String(a||"").replace(/\\/g,"/").toLowerCase()===String(b||"").replace(/\\/g,"/").toLowerCase();
-if(D.file&&!samePath(REEL.music.file,D.file)){REEL.music=Object.assign({},REEL.music,{file:D.file});if(REEL.music.start==null||REEL.music.start>=G.duration)REEL.music.start=+S.start.toFixed(3);window.STUDIO.setReel(REEL)}
+// In memory only, unless the reel already has unsaved edits: storing it marked the reel unsaved every time this
+// page opened on a master with no saved reel (Discard could never come clean here). storeReel writes it with your
+// next edit, and a reel saved without a song file keeps the master's (STUDIO.reel and the shots save fill it in).
+if(D.file&&!samePath(REEL.music.file,D.file)){REEL.music=Object.assign({},REEL.music,{file:D.file});if(REEL.music.start==null||REEL.music.start>=G.duration)REEL.music.start=+S.start.toFixed(3);if(window.STUDIO.dirty().includes("shots"))window.STUDIO.setReel(REEL)}
 let CAT=[],PICKED=[];                                    // the picker's catalogue, and the clips picked in it
 function total(){return REEL.shots.reduce((a,x)=>a+x.dur,0)}
 function starts(){let t=0;return REEL.shots.map(x=>{const a=t;t+=x.dur;return a})}
 function storeReel(){if(D.file)REEL.music.file=D.file;window.STUDIO.setReel(REEL)}
 // the reel decides where the music starts and how long the section is (a new reel with no shots and no
-// saved section starts at the song's first preset instead of the seed master's 0 s)
+// saved section starts at the song's first preset instead of the seed master's 0 s).
+// Following the reel on load changes the view only, as studioRefresh does: writing it to storage marked the
+// music section unsaved every time the page opened (a master with no saved section always differs), so the
+// Studio asked to save something you never changed and Discard could never come clean. Your next edit stores it.
 if(!REEL.shots.length&&localStorage.getItem("music_sec")===null&&localStorage.getItem("mal4_sec")===null)REEL.music=Object.assign({},REEL.music,{start:+S.start.toFixed(3)});
-else if((REEL.music.start!=null&&Math.abs(S.start-REEL.music.start)>0.002)||(REEL.shots.length&&Math.abs(S.len-total())>0.02)){if(REEL.music.start!=null)S.start=+REEL.music.start;if(REEL.shots.length)S.len=+total().toFixed(3);save()}
+else if((REEL.music.start!=null&&Math.abs(S.start-REEL.music.start)>0.002)||(REEL.shots.length&&Math.abs(S.len-total())>0.02)){if(REEL.music.start!=null)S.start=+REEL.music.start;if(REEL.shots.length)S.len=+total().toFixed(3)}
 function NB(){return REEL.shots.length||1}  // a leftover under 1 s is added to the last shot instead of becoming a tiny shot
 function lastDur(){const sh=REEL.shots;return sh.length?sh[sh.length-1].dur:S.len}                            // the last shot may be shorter or longer than a bar
 function nearest(arr,t){let lo=0,hi=arr.length-1;while(hi-lo>1){const m=(lo+hi)>>1;arr[m]<t?lo=m:hi=m}return Math.abs(arr[lo]-t)<=Math.abs(arr[hi]-t)?lo:hi}

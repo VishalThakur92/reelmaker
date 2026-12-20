@@ -104,6 +104,14 @@
   // difference means the master was changed outside the Studio (its stamp alone can miss that).
   const sameState = (s, saved) => { const ks = Object.keys(localStorage).filter(KEYS[s]), o = saved || {};
     return ks.length === Object.keys(o).length && ks.every(k => k in o && String(o[k]) === localStorage.getItem(k)); };
+  // The unpatched storage calls (the patch that marks sections unsaved is installed below): restoring
+  // a saved state is not an edit.
+  const orig = Storage.prototype.setItem, origRemove = Storage.prototype.removeItem;
+  // Put a section's saved state from the master back into browser storage, exactly: its keys, nothing
+  // else, and the stamp of the save it came from. Page load, a save pulled from another tab and Discard use it.
+  const putBack = (s, sec) => { Object.keys(localStorage).filter(KEYS[s]).forEach(k => origRemove.call(localStorage, k));
+    for (const [k, v] of Object.entries(sec.state || {})) orig.call(localStorage, k, v);
+    orig.call(localStorage, "studio_loaded_" + s, stamp(sec)); };
   const clearSection = s => { Object.keys(localStorage).filter(KEYS[s]).forEach(k => localStorage.removeItem(k));
     localStorage.removeItem(dirtyKey(s)); localStorage.removeItem("studio_loaded_" + s); };
   // Browser storage belongs to the address (127.0.0.1:port), not to the project, so another project
@@ -155,25 +163,23 @@
     if (!M[s] || localStorage.getItem(dirtyKey(s))) continue;
     const saved = M[s].state || {};
     if (localStorage.getItem("studio_loaded_" + s) === stamp(M[s]) && sameState(s, saved)) continue;   // already in sync
-    Object.keys(localStorage).filter(KEYS[s]).forEach(k => localStorage.removeItem(k));
-    for (const [k, v] of Object.entries(saved)) localStorage.setItem(k, v);
-    localStorage.setItem("studio_loaded_" + s, stamp(M[s]));
+    putBack(s, M[s]);
   }
 
   // mark a section dirty whenever any page writes one of its keys
-  const orig = Storage.prototype.setItem;
   // Browser storage is shared by every tab. Once a page of another project has loaded (it put this
   // project's edits aside), an edit made here would become that project's: refuse it.
   const takenOver = () => explicit(myPid) && explicit(localStorage.getItem("studio_project") || "") && localStorage.getItem("studio_project") !== myPid;
   Storage.prototype.setItem = function (k, v) {
+    if (this === localStorage && sectionOf(k) && window.STUDIO.discarding) return;   // discarded: the page is reloading
     if (this === localStorage && sectionOf(k) && (window.STUDIO.stale || takenOver())) { staleProject(); return; }
     const same = this.getItem(k) === String(v);        // writing the same value is not an edit
     orig.call(this, k, v);
     const s = !same && this === localStorage && sectionOf(k);
     if (s) { orig.call(this, dirtyKey(s), "1"); window.STUDIO.paint && window.STUDIO.paint(); }
   };
-  const origRemove = Storage.prototype.removeItem;
   Storage.prototype.removeItem = function (k) {
+    if (this === localStorage && sectionOf(k) && window.STUDIO.discarding) return;
     if (this === localStorage && sectionOf(k) && (window.STUDIO.stale || takenOver())) { staleProject(); return; }
     const had = this.getItem(k) !== null;
     origRemove.call(this, k);
@@ -186,9 +192,13 @@
     const sh = (window.STUDIO.master || {}).shots;      // the master as last read, not as at page load
     // The reel's music start follows the master's if the reel has none of its own yet. (Done here,
     // not by rewriting browser storage, which would then differ from the saved state.)
-    try { const r = JSON.parse(localStorage.getItem("shots_state") || "null"); if (r) { if (!r.music && sh && sh.music) r.music = sh.music; return r; } } catch (e) {}
-    return sh ? { shots: JSON.parse(JSON.stringify(sh.shots || [])), music: sh.music,
-                  look: sh.look ? JSON.parse(JSON.stringify(sh.look)) : undefined } : null;
+    // Likewise its song file: the reel's own, else the saved reel's, else the master's chosen song (a master
+    // with no saved reel has only that one).
+    const song = r => { const mf = (sh && sh.music && sh.music.file) || ((window.STUDIO.master || {}).music || {}).file;
+      if (r && r.music && !r.music.file && mf) r.music = Object.assign({}, r.music, { file: mf }); return r; };
+    try { const r = JSON.parse(localStorage.getItem("shots_state") || "null"); if (r) { if (!r.music && sh && sh.music) r.music = sh.music; return song(r); } } catch (e) {}
+    return sh ? song({ shots: JSON.parse(JSON.stringify(sh.shots || [])), music: sh.music,
+                  look: sh.look ? JSON.parse(JSON.stringify(sh.look)) : undefined }) : null;
   };
   window.STUDIO.setReel = function (r) { localStorage.setItem("shots_state", JSON.stringify(r)); };
   window.STUDIO.dirty = () => SECTIONS.filter(s => localStorage.getItem(dirtyKey(s)));
@@ -363,10 +373,24 @@
   }
   // Saves run one at a time: Ctrl+S, Apply, Render and Export all call save(), and two
   // overlapping saves used to race on the server. A save asked for while one runs waits for it.
-  let saveChain = Promise.resolve(), saveGen = 0;
+  // `saving` counts the saves running or queued here (saveGen's odd/even state is not reliable once a
+  // second save is queued). Saves and Discard keep out of each other's way, also across tabs (browser
+  // storage is shared): a saving tab keeps a "studio_saving_<tab>" time stamp fresh while it saves, a
+  // discarding tab a "studio_discarding" one. Neither key belongs to a section; a stamp older than
+  // MARK_MS is a tab that closed mid-way and is ignored.
+  let saveChain = Promise.resolve(), saveGen = 0, saving = 0, discardBusy = false;
+  const MARK_MS = 20000, SAVING = "studio_saving_" + Math.random().toString(36).slice(2);
+  const fresh = k => { const t = +localStorage.getItem(k) || 0; return t > 0 && Date.now() - t < MARK_MS; };
+  const othersSaving = () => Object.keys(localStorage).filter(k => k.startsWith("studio_saving_") && k !== SAVING)
+    .some(k => fresh(k) || (origRemove.call(localStorage, k), false));
+  const discardOpen = () => !!document.querySelector("#studioPop.discard");
+  const DISCARDING = "Not saved: another Studio tab is discarding the unsaved changes right now.";
   function save() {
-    saveGen++;
-    saveChain = saveChain.then(saveNow, saveNow).finally(() => saveGen++);
+    if (discardBusy || window.STUDIO.discarding) return saveChain;      // Discard is under way: the page reloads next
+    if (discardOpen()) { toast("Not saved: the Discard dialog is open. Choose Keep editing first."); return saveChain; }
+    if (fresh("studio_discarding")) { toast(DISCARDING); return saveChain; }
+    saveGen++; saving++;
+    saveChain = saveChain.then(saveNow, saveNow).finally(() => { saving--; saveGen++; });
     return saveChain;
   }
   async function saveNow() {
@@ -378,10 +402,14 @@
     if (window.STUDIO.stale || takenOver()) { staleProject(); return; }
     const todo = window.STUDIO.dirty().concat(section && !(window.STUDIO.master || {})[section] && !window.STUDIO.dirty().includes(section) && Object.keys(state(section)).length ? [section] : []);
     if (!todo.length) { paint(); return; }
+    // Mark first, then look: a tab that confirms Discard does the same the other way round, so one of the two sees the other.
+    orig.call(localStorage, SAVING, String(Date.now()));
+    if (!discardBusy && fresh("studio_discarding")) { origRemove.call(localStorage, SAVING); toast(DISCARDING); return; }
     btn.disabled = true; btn.textContent = "Saving...";
     try {
       for (const s of todo) {
         const body = await payload(s);
+        orig.call(localStorage, SAVING, String(Date.now()));
         const r = await fetch("/api/master/" + s, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         const j = await r.json();
         if (j.project_changed) { staleProject(); throw new Error(j.error); }
@@ -397,7 +425,7 @@
       if (window.STUDIO.lastChanges && window.STUDIO.lastChanges.length) toast(window.STUDIO.lastChanges.join("<br>"));
     } catch (e) {
       alert("Could not save: " + e.message + "\nIs the Studio window still open?");
-    }
+    } finally { origRemove.call(localStorage, SAVING); }
     btn.disabled = false; btn.textContent = GRAPHITE ? "Save" : "💾 Save to master";
   }
   // Reload any section the server changed after a save (it keeps the reel in line with the picks).
@@ -419,9 +447,7 @@
         upd.push(s);
         orig.call(localStorage, "studio_loaded_" + s, stamp(m[s]));
         if (same) continue;                              // a new save of what this browser already has
-        Object.keys(localStorage).filter(KEYS[s]).forEach(k => origRemove.call(localStorage, k));
-        for (const [k, v] of Object.entries(saved)) orig.call(localStorage, k, v);
-        orig.call(localStorage, "studio_loaded_" + s, stamp(m[s]));
+        putBack(s, m[s]);
         if (!window.studioRefresh && s === section) { window.STUDIO.navigating = true; location.reload(); return upd; }
         for (const k of Object.keys(saved)) if (window.studioRefresh) try { window.studioRefresh(k); } catch (e) { console.log(e); }
       }
@@ -429,6 +455,79 @@
     return upd;
   }
   window.STUDIO.pull = pullFromMaster;
+  // ---- Discard: throw away every unsaved edit and go back to what the master has saved.
+  // Nothing is written to the server. A section the master has is put back with putBack, as page load
+  // and a save pulled from another tab do; a section never saved goes back to empty (each page then
+  // starts from its defaults). Other reels' put-aside edits (studio_stash_<id>) are theirs and are left
+  // alone. Then this page reloads, and so does every other open Studio tab (the "studio_discard" key,
+  // which belongs to no section). The page's refresh hooks are not run first: one could write a key
+  // again and mark it unsaved before the reload, so section writes are ignored from here on.
+  const fmtSaved = x => x && x.saved ? String(x.saved).slice(0, 16).replace("T", " ") : "";
+  const DNAMES = { picks: "Clip picks", music: "Music section", transitions: "Transitions", shots: "Reel (shots and look)", post: "Post texts" };
+  // The dialog lists the unsaved sections and the save each goes back to; Discard changes passes that list
+  // and those saves (their stamps) to discard(), which goes ahead only if they are still what it would do.
+  function discardDialog(again) {
+    if (window.STUDIO.stale || takenOver()) { staleProject(); return; }
+    const d = window.STUDIO.dirty();
+    if (!d.length) { paint(); return; }
+    closePop();
+    const M2 = window.STUDIO.master || {}, esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const w = document.createElement("div"); w.id = "studioPop"; w.className = "dialog discard";
+    w.setAttribute("role", "alertdialog"); w.setAttribute("aria-modal", "true"); w.setAttribute("aria-labelledby", "studioDiscardH");
+    w.innerHTML = `<div class="box"><div class="h" id="studioDiscardH">Discard unsaved changes?</div>
+      ${again ? `<p class="again">${again}</p>` : ""}<p>These go back to the last save. Your edits to them are thrown away and <b>cannot be brought back</b>.</p>
+      <ul>${d.map(s => `<li><b>${DNAMES[s]}</b> <span class="mut">${fmtSaved(M2[s]) ? "back to the save of " + esc(fmtSaved(M2[s])) : M2[s] ? "back to the saved version" : "never saved: back to empty"}</span></li>`).join("")}</ul>
+      <div class="row"><button class="x">Keep editing</button><button class="go danger">Discard changes</button></div></div>`;
+    w.onclick = e => { if (e.target === w && !discardBusy) closePop(); };
+    document.body.appendChild(w);
+    w.querySelector(".x").onclick = closePop;
+    const shown = {}; d.forEach(s => shown[s] = stamp(M2[s]));
+    w.querySelector(".go").onclick = async () => { w.querySelectorAll("button").forEach(b => b.disabled = true); await discard(d, shown); };
+    w.querySelector(".x").focus();                     // the safe choice has the focus: Enter keeps your edits
+  }
+  async function discard(listed, shown) {
+    // No save may run from here on (this tab refuses them, other tabs see the stamp). One already running
+    // or queued, here or in another tab, is waited for: it may be saving the very edits being discarded.
+    discardBusy = true;
+    const mark = () => orig.call(localStorage, "studio_discarding", String(Date.now()));
+    const end = () => { discardBusy = false; origRemove.call(localStorage, "studio_discarding"); };
+    mark();
+    let m;
+    try {
+      for (;;) {
+        if (saving) { await saveChain.catch(() => {}); mark(); continue; }
+        if (othersSaving()) { await new Promise(r => setTimeout(r, 250)); mark(); continue; }
+        // the master as saved now (another tab may have saved since this page read it)
+        const r = await fetch("/api/master", { cache: "no-store" });
+        if (otherProject(r)) { end(); closePop(); return; }
+        if (!r.ok) throw new Error(r.status);
+        m = await r.json();
+        if (!saving && !othersSaving()) break;        // one started while the answer was on its way: wait, read again
+      }
+    } catch (e) { end(); closePop(); alert("Could not discard: the Studio did not answer (" + e.message + "). Nothing was changed."); return; }
+    if (window.STUDIO.stale || takenOver()) { end(); closePop(); staleProject(); return; }
+    // Only what the dialog listed is thrown away, and only back to the saves it named. If a save ran, or
+    // another tab changed a section, while it was open, ask again with what is true now.
+    const now = window.STUDIO.dirty();
+    if (now.length !== listed.length || now.some(s => !listed.includes(s)) || listed.some(s => stamp(m[s]) !== shown[s])) {
+      end(); window.STUDIO.master = m; paint();
+      if (!now.length) { closePop(); toast("A save ran while the Discard dialog was open, so everything is saved and nothing was discarded."); return; }
+      discardDialog("A save ran, or another tab changed the reel, while this was open. Nothing was discarded: this is what is unsaved now.");
+      return;
+    }
+    window.STUDIO.navigating = true;                   // the reload below must not ask "leave the page?"
+    window.STUDIO.discarding = true;
+    for (const s of now) {
+      origRemove.call(localStorage, dirtyKey(s));
+      if (m[s]) putBack(s, m[s]);
+      else { Object.keys(localStorage).filter(KEYS[s]).forEach(k => origRemove.call(localStorage, k)); origRemove.call(localStorage, "studio_loaded_" + s); }
+    }
+    window.STUDIO.master = m;
+    origRemove.call(localStorage, "studio_discarding");
+    orig.call(localStorage, "studio_discard", String(Date.now()));    // other tabs reload (storage event)
+    location.reload();
+  }
+  window.STUDIO.discard = discardDialog;
   // Keep every open console current: check the master every few seconds. A section that changed
   // in the master (a save from another tab or browser, or an update made for you) reloads by itself;
   // if you have unsaved edits to that section, you are asked which version to keep.
@@ -654,6 +753,10 @@
     const d = window.STUDIO.dirty();
     const names = { picks: "clips", music: "music", transitions: "transitions", shots: "reel", post: "post" };
     if (GRAPHITE) paintRail(d);
+    const db = document.getElementById("studioDiscard");    // Discard shows only while something is unsaved
+    if (db) { db.hidden = !d.length || !!window.STUDIO.stale;
+      const ls = d.map(x => NAMES[x]), list = ls.length > 1 ? ls.slice(0, -1).join(", ") + " and " + ls[ls.length - 1] : ls.join("");
+      db.title = d.length ? "Throw away unsaved changes to the " + list + " and go back to the last save" : ""; }
     if (GRAPHITE) {
       const m = window.STUDIO.master && section && window.STUDIO.master[section];
       s.className = d.length ? "dirty" : "";
@@ -692,6 +795,7 @@
       `</nav><span class="sp"></span>` +
       (help ? `<button class="btn ghost icon" id="studioHelp" title="How this page works" aria-label="How this page works" aria-expanded="false">${ico("help")}</button>` : "") +
       `<span id="studioRender" role="button" tabindex="0">...</span><span id="studioStatus"></span>` +
+      `<button class="btn ghost" id="studioDiscard" hidden>Discard</button>` +
       `<button class="btn ghost" id="studioSave" title="Saves every unsaved change, on every console (Ctrl+S)">Save</button>` +
       `<button class="btn" id="studioExportBtn" title="Export files for Instagram or for keeping">${ico("up")}<span class="lbl">Export</span></button>` +
       `<button class="btn primary" id="studioRenderBtn" title="Render the reel to watch here: quick preview or best quality">${ico("play")} Render ${ico("chev")}</button>`;
@@ -750,10 +854,12 @@
       #studioWatch .row{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font:13px system-ui}#studioWatch a{color:#45b3e0}</style>` +
       `<a href="projects.html" title="All your reels: open another one or start a new one">\u2630 Projects</a>` +
       PAGES.map(p => `<a href="${p[0]}" class="${p === page ? "on" : ""}">${p[2]}</a>`).join("") +
-      `<span class="sp"></span><span id="studioRender" role="button" tabindex="0">...</span><span id="studioStatus"></span><button id="studioSave" title="Saves every unsaved change, on every console (Ctrl+S)">💾 Save to master</button><button id="studioRenderBtn" title="Render the reel to watch here: quick preview or best quality" style="background:#e0457b;margin-left:6px">🎬 Render \u25BE</button><button id="studioExportBtn" title="Export files for Instagram or for keeping" style="background:#45b3e0;color:#000;margin-left:6px">\u2B06 Export \u25BE</button>`;
+      `<span class="sp"></span><span id="studioRender" role="button" tabindex="0">...</span><span id="studioStatus"></span><button id="studioDiscard" hidden style="background:#333;margin-right:6px">Discard</button><button id="studioSave" title="Saves every unsaved change, on every console (Ctrl+S)">💾 Save to master</button><button id="studioRenderBtn" title="Render the reel to watch here: quick preview or best quality" style="background:#e0457b;margin-left:6px">🎬 Render \u25BE</button><button id="studioExportBtn" title="Export files for Instagram or for keeping" style="background:#45b3e0;color:#000;margin-left:6px">\u2B06 Export \u25BE</button>`;
     document.body.prepend(bar);
     }
     document.getElementById("studioSave").onclick = save;
+    document.getElementById("studioDiscard").onclick = e => { e.stopPropagation();
+      if (saving || othersSaving()) toast("A save is running. Discard once it has finished."); else discardDialog(); };
     document.getElementById("studioRenderBtn").onclick = e => { e.stopPropagation(); render(); };
     document.getElementById("studioExportBtn").onclick = e => { e.stopPropagation(); exportDialog(); };
     const chip = document.getElementById("studioRender");
@@ -762,16 +868,32 @@
     pollRender();
     setTimeout(watchMaster, 1500);
     document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); } });
-    // Escape closes the Render menu, the Export dialog and the player (capture: before the page's own keys)
-    document.addEventListener("keydown", e => { if (e.key !== "Escape") return; const p = document.getElementById("studioPop"), w = document.getElementById("studioWatch");
-      if (p || w) { closePop(); if (w) w.remove(); e.stopPropagation(); } }, true);
+    // Escape closes the Render menu, the Export and Discard dialogs and the player (capture: before the page's own keys).
+    // While a dialog is open it is modal: Tab and Shift+Tab stay inside it, and no key reaches the page's
+    // own shortcuts or Ctrl+S (a save behind the Discard dialog saved the edits it was about to throw away).
+    document.addEventListener("keydown", e => { const p = document.getElementById("studioPop"), w = document.getElementById("studioWatch");
+      const dlg = p && p.classList.contains("dialog") ? p : null;
+      if (e.key === "Escape") { if (p || w) { if (!(dlg && discardBusy)) closePop(); if (w) w.remove(); e.stopPropagation(); } return; }
+      if (!dlg) return;
+      e.stopPropagation();                             // default actions (typing, Enter on a button) still happen
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); return; }
+      if (e.key !== "Tab") return;
+      const f = [...dlg.querySelectorAll("button, input, select, a[href], [tabindex]:not([tabindex='-1'])")].filter(x => !x.disabled && x.offsetParent);
+      if (!f.length) { e.preventDefault(); return; }
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey ? i <= 0 : i === -1 || i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+    }, true);
+    // a tab closed or reloaded half-way through a save or a Discard leaves no mark behind (other tabs would wait for it)
+    window.addEventListener("pagehide", () => { origRemove.call(localStorage, SAVING); if (discardBusy) origRemove.call(localStorage, "studio_discarding"); });
     window.addEventListener("beforeunload", e => { if (window.STUDIO.dirty().length && !window.STUDIO.navigating) { e.preventDefault(); e.returnValue = ""; } });
     // moving between consoles keeps unsaved edits (they live in shared storage), so don't warn then
     // (any link to another console, the bar's or the hub's cards)
     document.addEventListener("click", e => { const a = e.target.closest && e.target.closest("a[href]");
       if (a && !e.defaultPrevented && !a.target && !(e.ctrlKey || e.metaKey || e.shiftKey) && !a.getAttribute("href").startsWith("#") && a.origin === location.origin && (a.pathname.split("/").pop() === "projects.html" || PAGES.some(p => p[0] === a.pathname.split("/").pop()))) window.STUDIO.navigating = true; });
     // another tab changed shared state: refresh this page's view if it can
-    window.addEventListener("storage", e => { if (window.STUDIO.stale || takenOver()) return; if (e.key && sectionOf(e.key) && window.studioRefresh) window.studioRefresh(e.key); paint(); });
+    window.addEventListener("storage", e => { if (window.STUDIO.stale || takenOver()) return;
+      if (e.key === "studio_discard") { closePop(); window.STUDIO.navigating = window.STUDIO.discarding = true; location.reload(); return; }   // another tab discarded: show the saved state
+      if (e.key && sectionOf(e.key) && window.studioRefresh) window.studioRefresh(e.key); paint(); });
     if (window.STUDIO.stale) staleProject();            // stopped before the page had a body to show it in
     fetch("/api/project", { cache: "no-store" }).then(r => !otherProject(r) && r.ok ? r.json() : null).then(p => { if (p) window.STUDIO.projectName = p.name; }).catch(() => {});
     if (restored.length) toast("Brought back your unsaved edits to the " + restored.map(s => NAMES[s]).join(", ") + " of this reel, from when it was last open in this browser. Save them, or reload a section's saved version when asked.");
