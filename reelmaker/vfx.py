@@ -112,6 +112,27 @@ LIBPLACEBO_TONEMAP = ("apply_dolbyvision=0:tonemapping=spline:peak_detect=0:cont
 FALLBACK_NPL = 140
 
 
+def orient_filters(turn: int = 0, flip: bool = False) -> list[str]:
+    """A shot's orientation fix (shot list turn=/flip=), applied after ffmpeg's
+    own autorotation and before anything that crops or measures the picture.
+
+    turn: clockwise quarter turns in degrees (0, 90, 180, 270); flip: mirror
+    left-right, after the turn. transpose/hflip/vflip move whole pixels in any
+    planar format, so a 10-bit HDR frame stays 10-bit (no conversion is
+    inserted: checked with -v verbose on yuv420p10le and gbrp16le).
+    Empty for no fix, so an unturned shot's chain is unchanged.
+    """
+    turn %= 360
+    out = {0: [], 90: ["transpose=clock"], 180: ["hflip", "vflip"],
+           270: ["transpose=cclock"]}.get(turn)
+    if out is None:
+        raise ValueError(f"turn must be 0, 90, 180 or 270, not {turn}")
+    if flip:
+        # 180 + mirror is a plain vertical flip
+        out = ["vflip"] if turn == 180 else out + ["hflip"]
+    return out
+
+
 def tonemap_filters(method: str = "auto", *, out: str = "yuv420p10le",
                     npl: int = FALLBACK_NPL) -> list[str]:
     """Convert PQ/HLG BT.2020 footage to BT.709 SDR, at 10 bits by default.

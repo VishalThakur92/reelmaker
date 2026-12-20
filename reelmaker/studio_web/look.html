@@ -75,7 +75,7 @@ function ownVal(l){const v=l.value==null?1:+l.value;return isFinite(v)?Math.max(
 function buildTable(){const tb=$("tb");tb.innerHTML="";const L=look();
  REEL.shots.forEach((s,i)=>{const fx=s.fx||{},mb=fx.motion_blur||"default",o=own(s),lv=fx.lut===false?"off":o?o.name:"reel";const tr=document.createElement("tr");
   const ids=FILMS.map(f=>f.id);if(o&&!ids.includes(o.name))ids.push(o.name);
-  tr.innerHTML=`<td><canvas class="loop" width="90" height="160"></canvas></td><td>${i+1}</td><td><b>${s.file}</b><div class="auto">${(s.dur).toFixed(2)} s${(s.speed||1)!==1?` &middot; ${(+s.speed).toFixed(2)}&times;`:""}${s.ramp?" &middot; ramp":""}${s.reverse?" &middot; reverse":""}</div></td>
+  tr.innerHTML=`<td><canvas class="loop" width="90" height="160"></canvas></td><td>${i+1}</td><td><b>${s.file}</b><div class="auto">${(s.dur).toFixed(2)} s${STUDIO.isStill(s.file)?" &middot; photo":""}${(s.speed||1)!==1?` &middot; ${(+s.speed).toFixed(2)}&times;`:""}${s.ramp?" &middot; ramp":""}${s.reverse?" &middot; reverse":""}</div></td>
    <td><select class="lu"><option value="reel">${reelLookText()}</option><option value="off">Off</option>${ids.map(id=>`<option value="${id}">${title(id)}</option>`).join("")}</select>
     <label class="ls" style="${o?"":"display:none"}">Strength<input type="range" min="0" max="1" step="0.05" value="${o?ownVal(o):1}"><span>${o?pct(ownVal(o)):""}</span></label></td>
    <td><select class="mb"><option value="default">Reel default (${L.motion_blur||"auto"})</option><option value="auto">Auto</option><option value="light">Light</option><option value="off">Off</option></select></td>`;
@@ -101,7 +101,8 @@ function watchLoop(cv,i){if(!loopObs)loopObs=new IntersectionObserver(es=>es.for
    else stopLoop(e.target)}),{rootMargin:"40px"});
  cv.dataset.i=i;loopObs.observe(cv)}
 function stopLoop(cv){const p=LOOPS.get(cv);if(p){p.release();LOOPS.delete(cv)}delete cv._ls}
-function oneShot(i){const s=REEL.shots[i];return s?{shots:[Object.assign({},s,{trans:"cut"})],look:REEL.look,music:REEL.music}:null}
+// _j: the shot's place in the reel, so an automatic Ken Burns drift and the push-in run the way the reel plays them
+function oneShot(i){const s=REEL.shots[i];return s?{shots:[Object.assign({},s,{trans:"cut",_j:i})],look:REEL.look,music:REEL.music}:null}
 let loopLast=0;
 function loopTick(){const now=performance.now();
  if(now-loopLast>=1000/15){loopLast=now;                       // 15 frames a second is plenty for these small loops
@@ -116,7 +117,7 @@ function loopTick(){const now=performance.now();
   if(!LOOPS.has(cv)){const r=cv.getBoundingClientRect();if(r.bottom>-40&&r.top<innerHeight+40)LOOPS.set(cv,new PFX.Player({canvas:cv,clipOf,getReel:()=>oneShot(+cv.dataset.i)}))}}
  requestAnimationFrame(loopTick)}
 requestAnimationFrame(loopTick);
-function clipOf(f){return CL.find(c=>c.file==f)||(()=>{const it=CAT.find(i=>i.file==f);return it?{file:f,proxy:STUDIO.proxyOf(f,CAT),dur:it.dur,vertical:it.vertical}:null})()}
+function clipOf(f){return CL.find(c=>c.file==f)||(()=>{const it=CAT.find(i=>i.file==f);if(!it)return null;const c={file:f,proxy:STUDIO.proxyOf(f,CAT),dur:it.dur,vertical:STUDIO.isVertical(it,CAT)};return it.still?STUDIO.asStill(c,it,CAT):c})()}
 // ---------- film look (a LUT bundled with reelmaker; look.film = {on, name, value})
 let FILMS=[],FILM_BASE=null,FILM_BIG=null,FILM_HOVER=null;   // FILM_HOVER: the look a hovered thumbnail shows in the big frame (undefined = none hovered)
 function film(){return look().film}
@@ -171,7 +172,8 @@ let still=0.5;
 function tick(){const p=player();let t=still;if(playing){t=pos();if(t>=total()){stop();t=0}}$("clock").textContent=Math.max(0,t).toFixed(3)+" s";p.frame(Math.max(0,t),playing);requestAnimationFrame(tick)}
 $("pv").onclick=e=>{if(playing)return;const r=$("pv").getBoundingClientRect();still=(e.clientY-r.top)/r.height*total();filmBase()};
 // ---------- shared reel: another console changed it
-window.studioRefresh=k=>{if(k!=="shots_state")return;REEL=window.STUDIO.reel()||REEL;REEL.look=REEL.look||{};paintBlur();buildFilms();buildTable()};
+window.studioRefresh=k=>{if(k!=="shots_state")return;REEL=window.STUDIO.reel()||REEL;if(CAT.length)CL=window.STUDIO.pickedClips(CAT);   // a Rotate/Mirror elsewhere changes the clips' copies and crops
+ REEL.look=REEL.look||{};paintBlur();buildFilms();buildTable()};
 // ---------- start
 $("bplay").innerHTML=STUDIO.icon("play")+"Play reel";
 paintBlur();

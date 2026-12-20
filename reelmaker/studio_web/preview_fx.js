@@ -11,6 +11,19 @@
 // Usage:  const P = new PFX.Player({canvas, getReel, clipOf});  P.frame(reelTime, playing);  P.pause();
 (function () {
   const FPS = 30, XFADE_DUR = 0.30, ZOOM = [1.0, 1.04];
+  // A photo's Ken Burns move (edit.build_shot_plan): zoom by KB_SPAN (vlog: (1.04-1)*1.8+0.10),
+  // pan as a fraction of the zoomed headroom. kb absent: zoom in with a drift that alternates per shot.
+  const KB_SPAN = (ZOOM[1] - 1) * 1.8 + 0.10, KB_PAN = 0.55;
+  function kbMotion(shot, j) {
+    const z1 = 1 + KB_SPAN;
+    if (shot.zoom === false) return [1, 1, 0, 0];
+    if (shot.kb === "out") return [z1, 1, 0, 0];
+    if (shot.kb === "left") return [z1, z1, KB_PAN, -KB_PAN];
+    if (shot.kb === "right") return [z1, z1, -KB_PAN, KB_PAN];
+    if (shot.kb === "in") return [1, z1, 0, 0];
+    const d = j % 2 === 0 ? 0.55 : -0.55;
+    return [1, z1, -d * 0.5, d * 0.5];
+  }
   const HEAD = { flash: 0.07, dip: 0.13, whip: 0.08, glitch: 0.09, shutter: 2 / FPS };
   // ---- the look (LOOK_FORMAT.md) -----------------------------------------------
   // Reel-wide defaults of the vlog style; /api/look_auto may replace them with the style's own.
@@ -218,10 +231,11 @@
       let e = this.vids.get(i);
       const c = this.clipOf(shot.file);
       if (!c) return null;
-      if (!e || e.file !== shot.file) {
+      // by copy, not file name: a turned or mirrored clip has its own copy (STUDIO.proxyOf)
+      if (!e || e.proxy !== c.proxy) {
         if (e) { e.v.pause(); e.v.removeAttribute("src"); e.v.load(); }
         const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = c.proxy;
-        e = { v, file: shot.file }; this.vids.set(i, e);
+        e = { v, file: shot.file, proxy: c.proxy }; this.vids.set(i, e);
       }
       return e.v;
     }
@@ -295,9 +309,12 @@
         this.held.add(g.canvas);
         let [sx, sy, sw, sh_] = cropRect(c, rf ? { videoWidth: rf.w, videoHeight: rf.h } : v, shot);
         // vlog push-in: 1.00 -> 1.04, alternating per shot; off when zoom is false
-        let z = 1;
-        if (shot.zoom !== false) { const p = Math.min(1, Math.max(0, u / Math.max(shot.dur, 1e-3))); const [a, b] = j % 2 === 0 ? ZOOM : [ZOOM[1], ZOOM[0]]; z = a + (b - a) * p; }
-        const cw = sw / z, ch = sh_ / z; sx += (sw - cw) / 2; sy += (sh_ - ch) / 2;
+        let z = 1, pan = 0;
+        const p = Math.min(1, Math.max(0, u / Math.max(shot.dur, 1e-3)));
+        const jr = shot._j != null ? shot._j : j;      // a one-shot preview carries the shot's place in the reel
+        if (c.still) { const [zf, zt, pf, pt] = kbMotion(shot, jr); z = zf + (zt - zf) * p; pan = pf + (pt - pf) * p; }
+        else if (shot.zoom !== false) { const [a, b] = jr % 2 === 0 ? ZOOM : [ZOOM[1], ZOOM[0]]; z = a + (b - a) * p; }
+        const cw = sw / z, ch = sh_ / z; sx += (sw - cw) / 2 * (1 + pan); sy += (sh_ - ch) / 2;
         const L = effectiveLook(this.getReel(), j, this.auto);
         let f = L && L.on ? L.filter : "";
         const head = withHead && j > 0 ? shot.trans : "cut";
@@ -487,7 +504,7 @@
       return i;
     }
   }
-  window.PFX = { Player, source, inPoint, keyframes, blendDur, cropRect, HEAD, DEFAULTS, FILTERS, effectiveLook, reelValue, gradeFilter, gradeMatrix, loadLut, applyLut, filmFor, LUTS };
+  window.PFX = { Player, kbMotion, source, inPoint, keyframes, blendDur, cropRect, HEAD, DEFAULTS, FILTERS, effectiveLook, reelValue, gradeFilter, gradeMatrix, loadLut, applyLut, filmFor, LUTS };
   // Per-clip automatic values from the Studio server (LOOK_FORMAT.md); shared by every player on the page.
   window.PFX.loadAuto = function (players) {
     return fetch("/api/look_auto").then(r => r.ok ? r.json() : null).catch(() => null)

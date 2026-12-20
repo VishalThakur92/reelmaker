@@ -140,7 +140,7 @@ paint();
 // (captions.py "hook" style: Arial Black 96 px on a 1920-high frame, white, dark outline, top
 // margin 300 px, wrapped at 16 characters, a quick pop-in)
 let CAT=[],CL=[],P=null,t0=performance.now();
-function clipOf(f){return CL.find(c=>c.file==f)||(()=>{const it=CAT.find(i=>i.file==f);return it?{file:f,proxy:STUDIO.proxyOf(f,CAT),dur:it.dur,vertical:it.vertical}:null})()}
+function clipOf(f){return CL.find(c=>c.file==f)||(()=>{const it=CAT.find(i=>i.file==f);if(!it)return null;const c={file:f,proxy:STUDIO.proxyOf(f,CAT),dur:it.dur,vertical:STUDIO.isVertical(it,CAT)};return it.still?STUDIO.asStill(c,it,CAT):c})()}
 function wrap(t,w){const words=t.replace(EMOJI,"").split(/\s+/).filter(Boolean),lines=[];let cur="";for(const x of words){if(cur&&(cur+" "+x).length>w){lines.push(cur);cur=x}else cur=cur?cur+" "+x:x}if(cur)lines.push(cur);return lines}
 function drawHook(g,W,H,t){const h=POST.hook;if(!h.on||!h.text||t<0.12||t>h.dur)return;
  const lines=wrap(h.text,16),fs=96*H/1920,lh=fs*1.12,u=t-0.12,a=Math.min(1,u/0.08,(h.dur-t)/0.08),sc=u<0.13?0.7+0.34*u/0.13:u<0.2?1.04-0.04*(u-0.13)/0.07:1;

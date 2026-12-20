@@ -22,6 +22,7 @@
 .bh{font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
 form label{display:block;margin-top:14px;font-weight:500;font-size:13px}
 form .note{font-weight:400;color:var(--mu);font-size:12px;margin-top:2px}
+form label.chk input{accent-color:var(--ac);margin:0 6px 0 0;vertical-align:-2px}form label.chk .note{margin-left:22px}
 input[type=text],input:not([type]){width:100%;margin-top:6px;height:34px;background:var(--panel-2);color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);padding:0 10px;font:13px var(--mono);accent-color:var(--ac)}
 input:not([type]):hover{border-color:#4a4a4a}
 input:not([type]):focus{outline:none;border-color:var(--ac)}
@@ -45,14 +46,15 @@ form input.nm{font:14px var(--font)}
  <div><h1>Reels</h1><div class="sub">Open one to carry on, or start a new one from a folder of footage.</div></div>
  <div class="tools"><button class="btn ghost icon" id="bhelp" type="button" title="Help" aria-label="Help"></button><button class="btn primary" id="bnew"><span id="bnewi"></span>New reel</button></div>
 </div>
-<div class="help" hidden><b>New reel</b> makes a project folder from a folder of videos: paste the folder path from Explorer's address bar (click it, Ctrl+C). Videos at the top level and one folder down are used; the footage folder itself is never changed. The song is optional &mdash; you can choose it later on the Music page, from songs found in the footage folder. <b>Open a folder</b> takes a project folder made elsewhere, or an older Studio folder (one with a master.json).</div>
+<div class="help" hidden><b>New reel</b> makes a project folder from a folder of videos and photos: paste the folder path from Explorer's address bar (click it, Ctrl+C). Videos at the top level and one folder down are used, and its photos too unless you untick <b>Include photos</b> (a folder of photos alone works when photos are included); the footage folder itself is never changed. The song is optional &mdash; you can choose it later on the Music page, from songs found in the footage folder. <b>Open a folder</b> takes a project folder made elsewhere, or an older Studio folder (one with a master.json).</div>
 <div id="banner"></div>
 <div class="box" id="newbox" style="display:none"><div class="bh">New reel</div>
 <form id="nf" autocomplete="off">
-<label>Footage folder<div class="note">Paste the folder path. Its videos are read, never changed.</div><input id="ffoot" placeholder="D:\Trips\Ladakh" spellcheck="false" required></label>
+<label>Footage folder<div class="note">Paste the folder path. Its videos and photos are read, never changed.</div><input id="ffoot" placeholder="D:\Trips\Ladakh" spellcheck="false" required></label>
 <label>Reel name<div class="note">Letters, numbers, spaces, dots and dashes. The project folder gets this name.</div><input id="fname" class="nm" placeholder="Ladakh" spellcheck="false" required></label>
 <label>Song <span class="mut" style="font-weight:400">(optional)</span><div class="note">Full path of an audio file. You can also pick one later on the Music page.</div><input id="fsong" placeholder="C:\Users\me\Music\song.mp3" spellcheck="false"></label>
 <label>Save the project in<div class="note" id="pnote"></div><input id="fparent" spellcheck="false"></label>
+<label class="chk"><input type="checkbox" id="fphotos" checked> Include photos<div class="note">The folder's photos (JPG, PNG, HEIC) join the clips, each held on screen with a slow Ken Burns move. Screenshots and small images are left out. You can change this later on the Overview.</div></label>
 <div class="acts"><button class="btn primary" type="submit" id="fgo">Create the reel</button><button class="btn ghost" type="button" id="fcancel">Cancel</button></div>
 <div class="err" id="ferr"></div></form></div>
 <div class="box" id="setupbox" style="display:none"></div>
@@ -111,6 +113,7 @@ document.getElementById("nf").onsubmit=async e=>{e.preventDefault();const err=do
  const body={name:document.getElementById("fname").value.trim(),footage:unq(document.getElementById("ffoot").value)};
  const song=unq(document.getElementById("fsong").value),parent=unq(document.getElementById("fparent").value);
  if(song)body.music=song;if(parent&&parent!==(DATA&&DATA.default_parent))body.parent=parent;
+ body.photos=document.getElementById("fphotos").checked;
  if(!/^\w[\w .\-]*$/.test(body.name)){err.textContent="The name must start with a letter or number, and use only letters, numbers, spaces, dots and dashes.";return}
  if(!body.footage){err.textContent="Paste the footage folder's path.";return}
  go.disabled=true;go.textContent="Creating\u2026";

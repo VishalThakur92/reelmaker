@@ -27,6 +27,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .tl{min-width:0}
 .tlscroll{overflow-x:auto;padding:2px;margin:-2px;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
 .strip{display:flex;gap:3px}
+.photobox{font-size:12px;color:var(--tx-2);padding:8px 0 2px}.photobox b{color:var(--tx);font-weight:600}
 .strip .s{position:relative;cursor:pointer;min-width:34px;border-radius:6px;padding-bottom:4px}
 .strip .s::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:1px;background:var(--line-2)}
 .strip .s.now::after{background:var(--tx)}
@@ -99,9 +100,10 @@ details.more>summary .mut{font-weight:400;font-size:12px}
  <div class="lcol">
   <div class="tl"><h2>Timeline</h2><div class="tlscroll"><div class="tlin"><div class="strip" id="strip"></div><div class="times" id="times"></div></div></div></div>
   <div class="src"><h2 id="edtitle">Shot</h2><div class="srcbox" id="srcarea"><div class="vwrap" id="srcbox"><video id="sv" muted playsinline preload="auto"></video><div class="crop" id="crop"><span>9:16 crop</span></div></div></div>
-  <div class="rangebox"><div class="rangehead"><span><b id="rngtxt"></b> &middot; loops while the mouse is over the clip or the result</span><span>Drag to choose the moment, drag the edges to change speed</span></div>
+  <div class="photobox" id="photobox" hidden></div>
+  <div class="rangebox" id="rangebox"><div class="rangehead"><span><b id="rngtxt"></b> &middot; loops while the mouse is over the clip or the result</span><span>Drag to choose the moment, drag the edges to change speed</span></div>
    <div class="film" id="film"></div><div class="ruler" id="ruler"></div></div>
-  <div class="row nudge"><button class="btn" data-m="-0.5">&minus;0.5 s</button><button class="btn" data-m="-0.1">&minus;0.1 s</button><button class="btn" data-m="-0.0333">&minus;1 frame</button>
+  <div class="row nudge" id="nudgerow"><button class="btn" data-m="-0.5">&minus;0.5 s</button><button class="btn" data-m="-0.1">&minus;0.1 s</button><button class="btn" data-m="-0.0333">&minus;1 frame</button>
    <span class="val" id="inlbl"></span><button class="btn" data-m="0.0333">+1 frame</button><button class="btn" data-m="0.1">+0.1 s</button><button class="btn" data-m="0.5">+0.5 s</button></div>
   <div class="row"><button class="btn" id="bshot"></button><span class="mut" id="spdtxt"></span><input type="range" id="inr" min="0" max="10" step="0.001" style="display:none"></div></div>
  </div>
@@ -111,6 +113,7 @@ details.more>summary .mut{font-weight:400;font-size:12px}
   <div class="mut" id="resinfo"></div></div>
  <div class="ctl"><h2>Settings</h2>
   <div class="row"><span class="l">Clip</span><select id="clip" style="flex:1"></select></div>
+  <div class="row"><span class="l">Orientation</span><button class="btn" id="brot" title="Turn the clip a quarter turn clockwise (for footage that is still sideways or upside down). Every shot of this clip turns with it.">Rotate 90&deg;</button><button class="btn" id="bmir" title="Mirror the clip left to right (a mirrored selfie: text reads backwards). Every shot of this clip is mirrored with it.">Mirror</button><span class="val" id="orlbl"></span></div>
   <div class="row"><span class="l">Frame zoom</span><input type="range" id="zr" min="1" max="3" step="0.01"><span class="val" id="zlbl"></span><button class="btn ghost" id="zc">Reset</button></div>
   <div class="row"><span class="l">Length</span><span class="val" id="durlbl"></span><span class="mut">set by the music</span></div>
   <div class="row"><span class="l">Transition in</span><select id="trans"></select></div>
@@ -123,10 +126,10 @@ details.more>summary .mut{font-weight:400;font-size:12px}
   <details class="more" id="more"><summary><span id="moreIco"></span>More <span class="mut" id="moreSum"></span></summary>
   <div class="row"><span class="l">Crop left/right</span><input type="range" id="xr" min="0" max="1" step="0.005"><span class="val" id="xlbl"></span><button class="btn ghost" id="xc">Centre</button></div>
   <div class="row"><span class="l">Crop up/down</span><input type="range" id="yr" min="0" max="1" step="0.005"><span class="val" id="ylbl"></span><button class="btn ghost" id="yc">Centre</button></div>
-  <div class="row"><span class="l">Speed</span><select id="speed"><option value="0.5">0.5&times; slow</option><option value="0.75">0.75&times;</option><option value="1">1&times; normal</option><option value="1.25">1.25&times;</option><option value="1.5">1.5&times;</option><option value="2">2&times; fast</option></select></div>
-  <div class="row"><span class="l">Push-in</span><select id="zoom"><option value="1">On (slow 4% push)</option><option value="0">Off (still frame)</option></select></div>
-  <div class="row"><span class="l">Direction</span><select id="dir"><option value="0">Forwards</option><option value="1">Reverse (the same moment, played backwards)</option></select><span class="mut" id="dirTxt"></span></div>
-  <div class="row"><span class="l">Speed ramp</span><select id="ramp"><option value="">None</option><option value="smash">Smash: fast, then slow from the hit</option><option value="bounce">Bounce: fast, slow on the hit, fast out</option><option value="rush">Rush: slow, then fast</option></select></div>
+  <div class="row" id="speedrow"><span class="l">Speed</span><select id="speed"><option value="0.5">0.5&times; slow</option><option value="0.75">0.75&times;</option><option value="1">1&times; normal</option><option value="1.25">1.25&times;</option><option value="1.5">1.5&times;</option><option value="2">2&times; fast</option></select></div>
+  <div class="row"><span class="l" id="zoomL">Push-in</span><select id="zoom"><option value="1">On (slow 4% push)</option><option value="0">Off (still frame)</option></select></div>
+  <div class="row" id="dirrow"><span class="l">Direction</span><select id="dir"><option value="0">Forwards</option><option value="1">Reverse (the same moment, played backwards)</option></select><span class="mut" id="dirTxt"></span></div>
+  <div class="row" id="ramprow"><span class="l">Speed ramp</span><select id="ramp"><option value="">None</option><option value="smash">Smash: fast, then slow from the hit</option><option value="bounce">Bounce: fast, slow on the hit, fast out</option><option value="rush">Rush: slow, then fast</option></select></div>
   <div class="row" id="hitrow"><span class="l">Ramp hit at</span><input type="range" id="hitr" min="0" max="2" step="0.01"><span class="val" id="hitlbl"></span></div>
   </details>
   <div class="warn" id="warn"></div>
@@ -149,14 +152,23 @@ const $=id=>document.getElementById(id);
 const IC={play:STUDIO.icon("play"),stop:'<svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>',pause:'<svg class="ico" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'};
 $("bplay").innerHTML=IC.play+"Play reel";$("bplayfrom").innerHTML=IC.play+"Play from this shot";$("bshot").innerHTML=IC.play+"Play loop";$("moreIco").outerHTML=STUDIO.icon("chev");
 // More (crop sliders, speed, push-in, direction, ramp): opens by itself when the shot uses any of them
-function paintMore(s){const u=[];if((s.speed||1)!=1)u.push(`${(+(s.speed||1)).toFixed(2)}\u00d7`);if(s.zoom===false)u.push("no push-in");if(s.reverse)u.push("reversed");if(s.ramp)u.push("ramp");if((s.x!=null&&Math.abs(s.x-0.5)>0.005)||(s.y!=null&&Math.abs(s.y-0.5)>0.005))u.push("crop moved");
+function paintMore(s){const u=[];if((s.speed||1)!=1)u.push(`${(+(s.speed||1)).toFixed(2)}\u00d7`);if(s.zoom===false)u.push(isPhoto(s)?"held still":"no push-in");if(isPhoto(s)&&s.kb)u.push("Ken Burns "+s.kb);if(s.reverse)u.push("reversed");if(s.ramp)u.push("ramp");if((s.x!=null&&Math.abs(s.x-0.5)>0.005)||(s.y!=null&&Math.abs(s.y-0.5)>0.005))u.push("crop moved");
  $("moreSum").textContent=u.length?"\u00b7 "+u.join(", "):"";if(u.length)$("more").open=true}
 function store(){SH.music=SH.music||MUS;window.STUDIO.setReel(SH)}
 document.addEventListener("DOMContentLoaded",()=>{
  $("fBlur").onchange=()=>fxEdit(f=>f.motion_blur=$("fBlur").value);
 });
 function clip(f){return CL.find(c=>c.file==f)}
-function video(f){if(!vids[f]){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src=clip(f).proxy;vids[f]=v}return vids[f]}
+// A photo: one frame, held for the shot's length. No in-point, speed, direction or ramp; its
+// crop places the 9:16 window and the Push-in control becomes its Ken Burns move (kb).
+function isPhoto(s){const c=s&&clip(s.file);return !!(c?c.still:s&&STUDIO.isStill(s.file))}
+const ZOOM_VIDEO=[["1","On (slow 4% push)"],["0","Off (still frame)"]];
+const ZOOM_PHOTO=[["in","Zoom in"],["out","Zoom out"],["left","Pan to the left"],["right","Pan to the right"],["auto","Automatic (zoom in, alternating drift)"],["0","Off (held still)"]];
+function zoomOptions(photo){const el=$("zoom"),want=photo?"photo":"video";if(el.dataset.kind===want)return;el.dataset.kind=want;
+ el.innerHTML=(photo?ZOOM_PHOTO:ZOOM_VIDEO).map(([v,l])=>`<option value="${v}">${l}</option>`).join("");$("zoomL").textContent=photo?"Ken Burns":"Push-in"}
+function zoomValue(s){return isPhoto(s)?(s.zoom===false?"0":STUDIO.KB.includes(s.kb)?s.kb:"auto"):(s.zoom===false?"0":"1")}
+// by browser copy, not file: a Rotate/Mirror (here or in another tab) names another copy
+function video(f){const k=clip(f).proxy;if(!vids[k]){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src=k;vids[k]=v}return vids[k]}
 function starts(){let t=0;return SH.shots.map(s=>{const a=t;t+=s.dur;return a})}
 function total(){return SH.shots.reduce((a,s)=>a+s.dur,0)}
 function manual(s){return s&&((s.scale&&s.scale>1.001)||s.y!=null)}
@@ -206,14 +218,16 @@ function paintFx(){const s=SH&&SH.shots[sel];if(!s)return;const fx=s.fx||{};
 function roundEven(x){const f=Math.floor(x),d=x-f;return d>0.5||(d===0.5&&f%2)?f+1:f}
 function fxEdit(f){change(s=>{s.fx=Object.assign({},s.fx||{});f(s.fx);   // old filter keys (enabled, grade, custom) are left as they are: the build ignores them
  if((s.fx.motion_blur||"default")==="default")delete s.fx.motion_blur;if(s.fx.lut===undefined||s.fx.lut===null)delete s.fx.lut;if(!Object.keys(s.fx).length)delete s.fx});paintFx()}
-function loadShot(){const s=SH.shots[sel],c=clip(s.file);paintFx();
- $("edtitle").textContent=`Shot ${sel+1} of ${SH.shots.length}: ${s.file}`;
- $("clip").value=s.file;syncSpeed();$("zoom").value=s.zoom===false?"0":"1";$("dir").value=s.reverse?"1":"0";$("dir").disabled=!!s.ramp;$("dirTxt").textContent=s.ramp?"(not with a speed ramp)":"";$("trans").value=s.trans||"cut";$("trans").disabled=sel==0;
+function loadShot(){const s=SH.shots[sel],c=clip(s.file);paintFx();paintOrient();const ph=isPhoto(s);
+ $("edtitle").textContent=`Shot ${sel+1} of ${SH.shots.length}: ${s.file}`+(ph?" (photo)":"");
+ $("rangebox").style.display=ph?"none":"";$("nudgerow").style.display=ph?"none":"";$("photobox").hidden=!ph;["speedrow","dirrow","ramprow","hitrow"].forEach(id=>{if(ph)$(id).style.display="none";else if(id!=="hitrow")$(id).style.display=""});
+ zoomOptions(ph);
+ $("clip").value=s.file;syncSpeed();$("zoom").value=zoomValue(s);$("dir").value=s.reverse?"1":"0";$("dir").disabled=!!s.ramp;$("dirTxt").textContent=s.ramp?"(not with a speed ramp)":"";$("trans").value=s.trans||"cut";$("trans").disabled=sel==0;
  {const nx=SH.shots[sel+1],nm=v=>(TRANS.find(t=>t[0]==v)||[v,v])[1];
   $("transout").innerHTML=`<b>In:</b> ${sel==0?"start of the reel":nm(s.trans||"cut")} &nbsp;&middot;&nbsp; <b>Out:</b> `+(nx?`${nm(nx.trans||"cut")} into shot ${sel+2} <a href="#" onclick="select(${sel+1});return false">(set on shot ${sel+2})</a>`:"end of the reel");}
- paintMore(s);$("ramp").value=s.ramp?s.ramp.preset:"";$("hitrow").style.display=s.ramp?"":"none";$("note").value=s.note||"";
+ paintMore(s);$("ramp").value=s.ramp?s.ramp.preset:"";$("hitrow").style.display=s.ramp&&!ph?"":"none";$("note").value=s.note||"";
  
- if(sv.dataset.f!==s.file){sv.dataset.f=s.file;sv.src=c.proxy;paintSrc();sv.addEventListener("loadedmetadata",()=>{paintSrc();seek()},{once:true})}else{paintSrc();seek()}
+ if(sv.dataset.f!==c.proxy){sv.dataset.f=c.proxy;sv.src=c.proxy;paintSrc();sv.addEventListener("loadedmetadata",()=>{paintSrc();seek()},{once:true})}else{paintSrc();seek()}
  buildFilm()}
 function seek(){const s=SH.shots[sel];if(sv.readyState>=1){sv.currentTime=s.in+0.001;sv.playbackRate=Math.min(4,Math.max(0.25,s.speed||1));if(loopShot&&!rdrag&&hov())sv.play().catch(()=>{});else sv.pause()}}
 function span(s){return s.dur*(s.speed||1)}
@@ -228,8 +242,10 @@ function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||
  $("inr").max=Math.max(0,c.dur-span(s)-0.02).toFixed(3);$("inr").value=s.in;$("inlbl").textContent=`${s.in.toFixed(3)} s`;
  $("durlbl").textContent=`${s.dur.toFixed(3)} s`+(s.speed!=1?` (uses ${span(s).toFixed(2)} s of the clip)`:"");
  if(s.ramp){$("hitr").max=s.dur.toFixed(2);$("hitr").value=s.ramp.hit==null?(s.dur*0.45):s.ramp.hit;$("hitlbl").textContent=(+$("hitr").value).toFixed(2)+" s into the shot"}
- $("resinfo").textContent=`plays ${s.in.toFixed(2)} to ${(s.in+span(s)).toFixed(2)} s of the clip`;
- const w=[];if(fitNote)w.push(fitNote);if(s.in+span(s)>c.dur+0.02)w.push("This runs past the end of the clip.");if(s.ramp&&s.ramp.preset)w.push("A ramp uses more or less of the clip than shown; the render checks it fits.");
+ const ph=isPhoto(s),kbt={in:"zooms in",out:"zooms out",left:"pans to the left",right:"pans to the right"};
+ $("resinfo").textContent=ph?`photo, held ${s.dur.toFixed(2)} s`:`plays ${s.in.toFixed(2)} to ${(s.in+span(s)).toFixed(2)} s of the clip`;
+ if(ph){$("durlbl").textContent=`${s.dur.toFixed(3)} s`;$("photobox").innerHTML=`<b>Photo</b> &middot; held for the shot's ${s.dur.toFixed(2)} s, `+(s.zoom===false?"no movement":s.kb?kbt[s.kb]:"zooms in with a slight drift (automatic)")+`. Drag the crop box to frame it; set the move under More (Ken Burns).`+(c&&c.hold&&Math.abs(c.hold-s.dur)>0.05?` <span class="mut">Its catalogue hold is ${c.hold.toFixed(1)} s; the music sets this shot's length.</span>`:"")}
+ const w=[];if(fitNote)w.push(fitNote);if(!ph&&s.in+span(s)>c.dur+0.02)w.push("This runs past the end of the clip.");if(s.ramp&&s.ramp.preset)w.push("A ramp uses more or less of the clip than shown; the render checks it fits.");
  $("warn").textContent=w.join(" ");posWin()}
 function change(fn){fn(SH.shots[sel]);paintMore(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").textContent=sel+1}
 // filmstrip of the whole clip; the blue box is the part that plays and can be dragged
@@ -276,12 +292,15 @@ $("zr").oninput=()=>change(s=>{const z=+(+$("zr").value).toFixed(2);if(z>1.001){
 $("zc").onclick=()=>change(s=>{s.scale=null;s.y=null;if(clip(s.file).vertical)s.x=null});
 $("inr").oninput=()=>{change(s=>s.in=+(+$("inr").value).toFixed(3));seek()};
 document.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{nudge(+b.dataset.m)});
-function nudge(d){if(!SH||!SH.shots[sel])return;const c=clip(SH.shots[sel].file);change(s=>s.in=+Math.max(0,Math.min(c.dur-span(s)-0.02,s.in+d)).toFixed(3));seek()}
+function nudge(d){if(!SH||!SH.shots[sel]||isPhoto(SH.shots[sel]))return;const c=clip(SH.shots[sel].file);change(s=>s.in=+Math.max(0,Math.min(c.dur-span(s)-0.02,s.in+d)).toFixed(3));seek()}
 $("speed").onchange=()=>{change(s=>{s.speed=+$("speed").value;fit(s,clip(s.file))});syncSpeed();seek()};
 // A shot may not run past its clip's end (the render stops on it): slow it down to fit if it must.
-function fit(s,c){fitNote="";if(span(s)>c.dur-0.05){const sp=Math.max(0.01,Math.floor((c.dur-0.05)/s.dur*1000)/1000);fitNote=`Speed lowered to ${sp.toFixed(2)}× so the shot fits in this ${c.dur.toFixed(2)} s clip.`;s.speed=sp}
+function fit(s,c){fitNote="";if(c&&c.still){s.in=0;s.speed=1;delete s.reverse;s.ramp=null;return}
+ if(span(s)>c.dur-0.05){const sp=Math.max(0.01,Math.floor((c.dur-0.05)/s.dur*1000)/1000);fitNote=`Speed lowered to ${sp.toFixed(2)}× so the shot fits in this ${c.dur.toFixed(2)} s clip.`;s.speed=sp}
  s.in=+Math.max(0,Math.min(s.in,c.dur-span(s)-0.02)).toFixed(3)}
-$("zoom").onchange=()=>change(s=>s.zoom=$("zoom").value=="1");
+$("zoom").onchange=()=>change(s=>{const v=$("zoom").value;
+ if(!isPhoto(s)){s.zoom=v=="1";return}
+ if(v==="0"){s.zoom=false;delete s.kb}else{s.zoom=true;if(STUDIO.KB.includes(v))s.kb=v;else delete s.kb}});
 $("dir").onchange=()=>change(s=>{if($("dir").value=="1")s.reverse=true;else delete s.reverse});
 $("lut").onchange=()=>{const v=$("lut").value;fxEdit(f=>{if(v==="reel")delete f.lut;else if(v==="off")f.lut=false;else{const d=FILMS.find(x=>x.id===v);f.lut={name:v,value:d?d.strength:1}}})};
 $("lutStr").oninput=()=>fxEdit(f=>{if(ownLut({fx:f}))f.lut=Object.assign({},f.lut,{value:+$("lutStr").value})});
@@ -289,7 +308,24 @@ $("trans").onchange=()=>{change(s=>s.trans=$("trans").value);buildStrip();select
 $("ramp").onchange=()=>{change(s=>s.ramp=$("ramp").value?{preset:$("ramp").value,hit:s.ramp&&s.ramp.hit!=null?s.ramp.hit:+(s.dur*0.45).toFixed(2)}:null);loadShot();buildStrip();select(sel)};
 $("hitr").oninput=()=>change(s=>{if(s.ramp)s.ramp.hit=+(+$("hitr").value).toFixed(2)});
 $("note").oninput=()=>change(s=>s.note=$("note").value);
-$("clip").onchange=()=>{const f=$("clip").value,c=clip(f);change(s=>{s.file=f;s.in=+Math.min(c.windows[0][0],Math.max(0,c.dur-span(s)-0.05)).toFixed(3);s.x=c.vertical?null:0.5;fit(s,c)});loadShot();syncSpeed();paintSrc();refreshThumb(sel)};
+$("clip").onchange=()=>{const f=$("clip").value,c=clip(f);change(s=>{if(s.file!==f){delete s.turn;delete s.flip}   // the old clip's orientation is not the new one's
+  if(c.still){Object.assign(s,STUDIO.stillShot(c));if(s.kb==null)delete s.kb;return}
+  if(isPhoto(s)){s.scale=null;s.y=null;delete s.kb;s.zoom=true}   // from a photo to a clip: the clip's own framing
+  s.file=f;s.in=+Math.min(c.windows[0][0],Math.max(0,c.dur-span(s)-0.05)).toFixed(3);s.x=c.vertical?null:0.5;fit(s,c)});loadShot();syncSpeed();paintSrc();refreshThumb(sel)};
+// Orientation (turn/flip): a fix for the clip, so every shot of the file gets it (the engine
+// analyses a clip in one orientation). Each shot's crop centre is carried onto the turned
+// picture; a video shot placed by height alone goes back to automatic framing.
+function paintOrient(){const s=SH.shots[sel],o=STUDIO.orientOf(s.file,CAT,SH.shots);
+ $("orlbl").textContent=[o.turn?o.turn+"\u00b0":"",o.flip?"mirrored":""].filter(Boolean).join(", ")||"as shot";
+ $("brot").classList.toggle("on",!!o.turn);$("bmir").classList.toggle("on",o.flip)}
+function reorient(dt,mirror){const f=SH.shots[sel].file,o=STUDIO.orientOf(f,CAT,SH.shots);
+ const n={turn:(o.turn+dt)%360,flip:mirror?!o.flip:o.flip};
+ for(const x of SH.shots){if(x.file!==f)continue;
+  [x.x,x.y]=STUDIO.remapXY(x.x,x.y,o,n);   // from the old picture to the new (a mirrored clip turns the other way)
+  x.turn=n.turn;x.flip=n.flip}
+ store();sv.dataset.f="";
+ ensureClips().then(()=>{buildStrip();select(sel)})}
+$("brot").onclick=()=>reorient(90,false);$("bmir").onclick=()=>reorient(0,true);
 // ---------- playback (source loop for one shot, or the whole reel with music)
 let loopShot=true;
 // Nothing plays by itself: the shot loops (source clip and result together) only while the mouse
@@ -365,9 +401,12 @@ async function ensureClips(){
  CL=window.STUDIO.pickedClips(CAT);
  for(const s of (SH?SH.shots:[])){if(!clip(s.file)){const it=CAT.find(i=>i.file==s.file),px=STUDIO.proxyOf(s.file,CAT);
   // not in the catalogue: its length is unknown, so allow at least what the reel uses of it
-  CL.push(it?{file:it.file,proxy:px,dur:it.dur,vertical:it.vertical,hdr:it.hdr,subject:it.subject,ids:[it.id],windows:[[it.start,it.end]],notPicked:true}
+  CL.push(it?(c=>it.still?STUDIO.asStill(c,it,CAT):c)({file:it.file,proxy:px,dur:it.dur,vertical:STUDIO.isVertical(it,CAT),hdr:it.hdr,subject:it.subject,ids:[it.id],windows:[[it.start,it.end]],notPicked:true})
    :{file:s.file,proxy:px,dur:Math.max(...SH.shots.filter(x=>x.file==s.file).map(x=>x.in+span(x)))+0.05,vertical:false,subject:"(not in the clip catalogue)",ids:["?"],windows:[[0,0]],notPicked:true})}}
- $("clip").innerHTML=CL.map(c=>`<option value="${c.file}">#${c.ids.join("/")}${c.love?" \u00b7 Love":""} ${c.file} - ${c.subject.slice(0,55)}${c.notPicked?" (not in your picks)":""}</option>`).join("");}
+ // a photo shot from an older master or a hand edit may still carry an in-point, speed, ramp or
+ // reverse: the build drops them, so drop them here too (the same rule as fit), or the page shows them
+ for(const s of (SH?SH.shots:[]))if(isPhoto(s)){s.in=0;s.speed=1;s.ramp=null;delete s.reverse}
+ $("clip").innerHTML=CL.map(c=>`<option value="${c.file}">#${c.ids.join("/")}${c.love?" \u00b7 Love":""}${c.still?" \u00b7 Photo":""} ${c.file} - ${String(c.subject||"").slice(0,55)}${c.notPicked?" (not in your picks)":""}</option>`).join("");}
 function note(t){document.querySelector(".ph").insertAdjacentHTML("afterend",`<div class='box err'>${t}</div>`)}
 function start(){
  if(!SH||!SH.shots||!SH.shots.length){SH=null;$("bplay").disabled=$("bplayfrom").disabled=true;note("No shot list in the master file yet.");return}
