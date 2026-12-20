@@ -4,9 +4,11 @@
     run_setup(project_dir, steps=None, progress=print, quick=False)
     run_song(project_dir, path, progress=print)
 
-Steps, in order: scan (probe the footage), analyse (two 3 s windows per clip,
-scene light), loops (270x480 preview loops), demos (transition demos), song
-(beat grid, bar kinds, drops, presets, hits, pacing demos). Every step skips
+Steps, in order: scan (probe the footage: videos, and photos unless the
+project turns them off), analyse (two 3 s windows per clip, one hold per
+photo, scene light), loops (270x480 preview loops; a photo's is a Ken Burns
+move), demos (transition demos), song (beat grid, bar kinds, drops, presets,
+hits, pacing demos). Every step skips
 work already done, so a re-run only fills the gaps. Progress goes to the
 callback (one line of text) and to <data>/setup.json, which the Studio polls.
 
@@ -35,11 +37,19 @@ PROJECT = "project.json"
 DATA = "studio"
 SETUP = "setup.json"
 SCAN = "scan.json"            # private: probe results and window scores
+LOOPSIG = "loops.json"        # private: what each preview loop shows (loop_sig), to remake stale ones
 STEPS = ("scan", "analyse", "loops", "demos", "song")
 NAME_RE = re.compile(r"\w[\w .\-]*")
 WIN = 3.0                     # catalogue window length (s)
 PAIR_LOSS = 0.1             # see pick_windows
 MIN_CLIP = 1.0                # shorter clips are not catalogued
+PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".heif"}
+MIN_PHOTO = 1000              # px, short side: smaller images (thumbnails, crops) are not catalogued
+HOLD = 2.5                    # a photo's default time on screen (its catalogue "window")
+KB_MOVES = ("in", "out", "left", "right")   # edit.KB_MOVES: a photo's Ken Burns move
+KB_PAN = 0.55                 # edit.KB_PAN
+PROXY_STILL = 10.0            # a photo's browser copy is a still video this long (the engine's nominal still length)
+_SCREEN_RE = re.compile(r"screen[\s_-]?shot|screenrecording|screen[\s_-]recording|^scr_", re.I)
 TRIP_GAP = 36 * 3600          # a gap this long starts a new trip
 LOOP_W, LOOP_H, FPS = 270, 480, 30
 ENC = ["-c:v", "libx264", "-crf", "26", "-preset", "veryfast", "-pix_fmt", "yuv420p",
@@ -145,7 +155,61 @@ def _videos(folder: Path) -> list[Path]:
     return out
 
 
-def create_project(name: str, footage, parent=None, music=None) -> Path:
+def _photos(folder: Path) -> list[Path]:
+    """Photos (PHOTO_EXTS) at the top level and one level of subfolders, in name order."""
+    folder = Path(folder)
+    out = []
+    for p in ffutil.collect_media([str(folder)], PHOTO_EXTS):
+        rel = p.relative_to(folder)
+        if len(rel.parts) <= 2 and not any(s.startswith(".") for s in rel.parts):
+            out.append(p)
+    return out
+
+
+def photos_on(pj: dict | None) -> bool:
+    """Does this project catalogue photos? project.json "photos" (default true)."""
+    return (pj or {}).get("photos", True) is not False
+
+
+def is_still_file(f: str) -> bool:
+    return Path(f).suffix.lower() in PHOTO_EXTS
+
+
+def open_upright(path: Path):
+    """A photo as an upright RGB PIL image (EXIF orientation applied, mirrors too).
+    HEIC/HEIF need pillow-heif: decode.DecodeError with the install hint if missing."""
+    from PIL import Image, ImageOps
+    from . import decode
+    path = Path(path)
+    if decode.is_heif(path) and not decode._register_heif():
+        raise decode.DecodeError(decode.install_hint(path))
+    im = Image.open(path)
+    try:
+        im.draft("RGB", (2400, 2400))      # JPEG: decode at a reduced size when that is plenty
+    except Exception:
+        pass
+    return ImageOps.exif_transpose(im).convert("RGB")
+
+
+def photo_size(path: Path) -> tuple[int, int, str]:
+    """Upright (width, height) and the camera make from the header, without decoding
+    the picture."""
+    from PIL import Image
+    from . import decode
+    path = Path(path)
+    if decode.is_heif(path) and not decode._register_heif():
+        raise decode.DecodeError(decode.install_hint(path))
+    with Image.open(path) as im:
+        w, h = im.size
+        try:
+            ex = im.getexif()
+            o, make = ex.get(0x0112), str(ex.get(0x010F) or "").strip()
+        except Exception:
+            o, make = None, ""
+    return ((h, w) if o in (5, 6, 7, 8) else (w, h)) + (make,)
+
+
+def create_project(name: str, footage, parent=None, music=None, photos: bool = True) -> Path:
     """Make the project folder, project.json, the data dir and the seed master.
     Raises ValueError with a message fit for the user."""
     name = (name or "").strip()
@@ -175,7 +239,7 @@ def create_project(name: str, footage, parent=None, music=None) -> Path:
     data = proj / DATA
     data.mkdir(parents=True, exist_ok=True)
     _write_json(proj / PROJECT, {"version": 1, "id": pid, "name": name, "footage": _posix(footage),
-                                 "data": DATA, "created": _now()})
+                                 "data": DATA, "created": _now(), "photos": bool(photos)})
     _write_json(data / "master.json", {
         "version": 1, "project": pid, "source": _posix(footage),
         "shots": {"name": name, "source": _posix(footage), "style": "vlog", "comp_zoom": 1.0,
@@ -186,6 +250,18 @@ def create_project(name: str, footage, parent=None, music=None) -> Path:
                                "message": "not started", "started": None, "finished": None,
                                "error": None})
     return proj
+
+
+def set_photos(project_dir, on: bool) -> dict:
+    """Turn photos on or off for a project (project.json "photos"). The catalogue
+    follows at the next setup run (scan + analyse + loops). Returns project.json."""
+    p = Path(project_dir).expanduser().resolve()
+    pj = _read_json(p / PROJECT)
+    if not pj:
+        raise ValueError(f"not a Studio project: {p} (no project.json): photos need a project folder")
+    pj["photos"] = bool(on)
+    _write_json(p / PROJECT, pj)
+    return pj
 
 
 def project_paths(project_dir) -> tuple[Path, Path, dict]:
@@ -296,19 +372,59 @@ def _keys(files: list[str]) -> dict[str, str]:
     return out
 
 
-def step_scan(data: Path, footage: Path, pr: _Progress) -> dict:
+def _scan_photo(p: Path, rel: str, st) -> tuple[dict | None, str | None]:
+    """(scan entry, None) for a photo the catalogue takes, or (None, why not)."""
+    from . import decode, meta
+    if _SCREEN_RE.search(Path(rel).name):
+        return None, "screenshot"
+    try:
+        w, h, make = photo_size(p)
+    except decode.DecodeError as e:
+        return None, str(e).splitlines()[0][:160]
+    except Exception as e:
+        return None, f"unreadable: {str(e).splitlines()[-1][:160] if str(e) else type(e).__name__}"
+    if min(w, h) < MIN_PHOTO:
+        return None, f"too small ({w}x{h}; photos need {MIN_PHOTO} px on the short side)"
+    # a phone screenshot: no camera in its EXIF and a screen's shape (19.5:9 and the
+    # like; phone cameras shoot 4:3 to 16:9). ShalliTibba: an iPhone's 1170x2532 HEIC
+    if not make and max(w, h) / min(w, h) > 1.9:
+        return None, f"screenshot ({w}x{h}, no camera in its EXIF)"
+    win_w = min(w, h * 9 / 16)                # the widest 9:16 window's width
+    try:
+        t = float(meta.read_meta(p).capture_time or 0.0)
+    except Exception:
+        t = float(st.st_mtime)
+    return {"file": rel, "size": st.st_size, "mtime": int(st.st_mtime), "is_still": True,
+            "dur": HOLD, "width": w, "height": h, "vertical": h > w, "hdr": False, "wide_sdr": False,
+            "lowres": win_w < 720, "camera": make, "t": t}, None
+
+
+def step_scan(data: Path, footage: Path, pr: _Progress, photos: bool = True) -> dict:
     from . import meta
     vids = _videos(footage)
+    pics = _photos(footage) if photos else []
     old = {f["file"]: f for f in (_read_json(data / SCAN, {}) or {}).get("files", [])}
-    pr.step("scan", len(vids), f"scanning {len(vids)} video(s)")
+    n_all = len(vids) + len(pics)
+    pr.step("scan", n_all, f"scanning {len(vids)} video(s)" + (f" and {len(pics)} photo(s)" if pics else ""))
     files, skipped = [], []
-    for i, p in enumerate(vids, 1):
+    for i, p in enumerate(vids + pics, 1):
         rel = p.relative_to(footage).as_posix()
         st = p.stat()
+        still = i > len(vids)
         prev = old.get(rel)
-        if prev and prev.get("size") == st.st_size and prev.get("mtime") == int(st.st_mtime):
+        if prev and prev.get("size") == st.st_size and prev.get("mtime") == int(st.st_mtime) \
+                and bool(prev.get("is_still")) == still:
             files.append(prev)
             pr.tick(i)
+            continue
+        if still:
+            f, why = _scan_photo(p, rel, st)
+            if f is None:
+                skipped.append({"file": rel, "reason": why})
+                pr.tick(i)
+                continue
+            files.append(f)
+            pr.tick(i, f"scanned {i}/{n_all}: {rel}")
             continue
         try:
             info = ffutil.probe(p)
@@ -324,31 +440,48 @@ def step_scan(data: Path, footage: Path, pr: _Progress) -> dict:
             t = float(meta.read_meta(p).capture_time or 0.0)
         except Exception:
             t = float(st.st_mtime)
-        files.append({"file": rel, "size": st.st_size, "mtime": int(st.st_mtime),
+        files.append({"file": rel, "size": st.st_size, "mtime": int(st.st_mtime), "is_still": False,
                       "dur": round(info.duration, 3), "width": info.width, "height": info.height,
                       "vertical": bool(info.is_vertical), "hdr": bool(info.is_hdr),
                       "wide_sdr": bool(info.is_wide_sdr),
                       "lowres": min(info.width, info.height) < 720, "t": t})
-        pr.tick(i, f"scanned {i}/{len(vids)}: {rel}")
+        pr.tick(i, f"scanned {i}/{n_all}: {rel}")
     files.sort(key=lambda f: (f["t"], f["file"]))
-    # trips: split where the gap between captures passes TRIP_GAP
+    # trips: split where the gap between video captures passes TRIP_GAP. Photos join
+    # the trip of the video nearest in time: an edit saved days later (a crop, a
+    # Lightroom export) must not start a trip of its own or renumber the videos'.
+    vfiles = [f for f in files if not f.get("is_still")] or files
     trip, n, last = [], 1, None
-    for f in files:
+    for f in vfiles:
         if last is not None and f["t"] - last > TRIP_GAP:
             n += 1
         trip.append(n)
         last = f["t"]
-    for f, k in zip(files, trip):
+    vt = [(f["t"], k) for f, k in zip(vfiles, trip)]
+    for f in files:
+        k = min(vt, key=lambda x: abs(x[0] - f["t"]))[1] if vt else 1
         f["trip"] = f"T{k}" if n > 1 else ""
         f["when"] = time.strftime("%d%b %H:%M", time.localtime(f["t"])) if f["t"] > 0 else ""
-    keys = _keys([f["file"] for f in files])
+    # loop names: videos keep the names they always had; a photo whose stem a video
+    # already uses (a Live Photo's HEIC and MOV) gets "_photo" added
+    vkeys = _keys([f["file"] for f in files if not f.get("is_still")])
+    pkeys = _keys([f["file"] for f in files if f.get("is_still")])
+    taken = set(vkeys.values())
     for f in files:
-        f["key"] = keys[f["file"]]
-    scan = {"footage": _posix(footage), "scanned": _now(), "files": files, "skipped": skipped,
-            "scores": (_read_json(data / SCAN, {}) or {}).get("scores", {})}
+        if f.get("is_still"):
+            k = pkeys[f["file"]]
+            f["key"] = k + "_photo" if k in taken else k
+        else:
+            f["key"] = vkeys[f["file"]]
+    prev_scan = _read_json(data / SCAN, {}) or {}
+    scan = {"footage": _posix(footage), "scanned": _now(), "photos": bool(photos), "files": files,
+            "skipped": skipped, "scores": prev_scan.get("scores", {}),
+            "retired_ids": prev_scan.get("retired_ids", {})}
     _write_json(data / SCAN, scan)
     pr.s["skipped"] = skipped
-    pr.end_step("scan", f"{len(files)} video(s), {len(skipped)} skipped")
+    nst = sum(1 for f in files if f.get("is_still"))
+    pr.end_step("scan", f"{len(files) - nst} video(s)" + (f", {nst} photo(s)" if photos else "")
+                + f", {len(skipped)} skipped")
     return scan
 
 
@@ -410,6 +543,13 @@ def _analyse_one(p: Path) -> dict:
         if a is None:
             return {"error": "too short or unreadable"}
         cache.save(p, a, "")
+    if a.is_still:
+        # one hold, framed on the analysis' subject (the engine's own guess at it)
+        q = float(np.mean(a.quality)) if getattr(a.quality, "size", 0) else 0.0
+        sx, sy = a.subject_at(0.0, float(a.info.duration))
+        return {"windows": [[0.0, HOLD, round(q, 4)]], "light": a.colour.label, "cached": hit,
+                "still": True, "crop": {"x": round(float(np.clip(sx, 0, 1)), 3),
+                                        "y": round(float(np.clip(sy, 0, 1)), 3)}}
     return {"windows": pick_windows(a), "light": a.colour.label, "cached": hit}
 
 
@@ -460,18 +600,39 @@ def _worker(req: dict, data: Path):
         raise RuntimeError(f"the analysis worker stopped (exit {proc.returncode}); see {data / 'setup.log'}")
 
 
-def _entry(f: dict, k: int, w: list[float], light: str) -> dict:
-    return {"id": 0, "file": f["file"], "clip": f"clips/{f['key']}_{k}.mp4",
-            "start": w[0], "end": w[1], "dur": f["dur"], "hdr": f["hdr"], "vertical": f["vertical"],
-            "lowres": f["lowres"], "light": light, "when": f["when"], "trip": f["trip"],
-            "cat": "", "appeal": None, "subject": "", "issues": ""}
+def _entry(f: dict, k: int, w: list[float], light: str, crop: dict | None = None) -> dict:
+    e = {"id": 0, "file": f["file"], "clip": f"clips/{f['key']}_{k}.mp4",
+         "start": w[0], "end": w[1], "dur": f["dur"], "hdr": f["hdr"], "vertical": f["vertical"],
+         "lowres": f["lowres"], "light": light, "when": f["when"], "trip": f["trip"],
+         "cat": "", "appeal": None, "subject": "", "issues": ""}
+    if f.get("is_still"):
+        # a photo: its "window" is the hold, 0..end; dur is that hold too (a photo has no
+        # length of its own). crop is the 9:16 window's centre, kenburns the move.
+        e.update(start=0.0, end=round(float(w[1]), 3), dur=round(float(w[1]), 3), still=True,
+                 crop=dict(crop or {"x": 0.5, "y": 0.5}), kenburns="in")
+    return e
 
 
-def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False) -> list[dict]:
-    scan = _read_json(data / SCAN) or step_scan(data, footage, pr)
+def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False, photos: bool = True) -> list[dict]:
+    scan = _read_json(data / SCAN)
+    if not scan or bool(scan.get("photos", False)) != bool(photos):
+        scan = step_scan(data, footage, pr, photos)     # missing, or made with photos the other way
     files = scan["files"]
     scores = scan.setdefault("scores", {})
     have = _read_json(data / "clips.json", []) or []
+    # photos the scan no longer lists (turned off for this project, removed, too small)
+    # leave the catalogue; a video entry is never dropped here (picks refer to it)
+    listed = {f["file"] for f in files}
+    gone = [e for e in have if e.get("still") and e.get("file") not in listed]
+    # a removed photo's id is kept for it (by loop name): included again, it gets its old
+    # id back, so its picks count again; no id is ever handed to another clip
+    retired = scan.setdefault("retired_ids", {})
+    if gone:
+        for e in gone:
+            retired[e["clip"]] = e["id"]
+        have = [e for e in have if e not in gone]
+        _write_json(data / SCAN, scan)                  # the retired ids first
+        _write_json(data / "clips.json", have)
     done_files = {e.get("file") for e in have}
     todo = [f for f in files if f["file"] not in done_files]
     pr.step("analyse", len(files), f"analysing {len(todo)} clip(s)"
@@ -479,7 +640,7 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False) -> list[
             + (" (quick: no analysis)" if quick else ""))
     order = {f["file"]: i for i, f in enumerate(files)}
     new: dict[str, list[dict]] = {}
-    next_id = max([e.get("id", 0) for e in have] + [0]) + 1
+    next_id = max([e.get("id", 0) for e in have] + [int(v) for v in retired.values()] + [0]) + 1
 
     def publish():
         # existing entries keep their ids (picks refer to them); new ones are
@@ -488,8 +649,12 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False) -> list[
         for fname in sorted(new, key=order.get):
             for e in new[fname]:
                 if not e["id"]:
-                    e["id"] = next_id
-                    next_id += 1
+                    old_id = retired.pop(e["clip"], None)
+                    if old_id is not None:
+                        e["id"] = int(old_id)
+                    else:
+                        e["id"] = next_id
+                        next_id += 1
         allv = have + [e for es in new.values() for e in es]
         allv.sort(key=lambda e: (order.get(e["file"], 1 << 30), e["start"]))
         _write_json(data / "clips.json", allv)
@@ -497,7 +662,8 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False) -> list[
     skipped = pr.s.setdefault("skipped", [])
     ndone = len(files) - len(todo)
     if quick:
-        results = ({"i": i, "windows": quick_windows(f["dur"]), "light": ""} for i, f in enumerate(todo))
+        results = ({"i": i, "windows": [[0.0, HOLD, 0.0]] if f.get("is_still") else quick_windows(f["dur"]),
+                    "light": ""} for i, f in enumerate(todo))
     else:
         results = _worker({"op": "clips", "files": [str(footage / f["file"]) for f in todo]}, data) \
             if todo else iter(())
@@ -510,7 +676,7 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False) -> list[
             continue
         es = []
         for k, w in enumerate(r["windows"]):
-            es.append(_entry(f, k, w, r.get("light") or ""))
+            es.append(_entry(f, k, w, r.get("light") or "", r.get("crop")))
             scores[es[-1]["clip"]] = w[2]
         new[f["file"]] = es
         publish()       # progressive: the picker shows clips as they come
@@ -522,7 +688,9 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False) -> list[
         publish()
     _write_json(data / SCAN, scan)
     out = _read_json(data / "clips.json", [])
-    pr.end_step("analyse", f"{len(out)} window(s) from {len({e['file'] for e in out})} clip(s)")
+    nst = sum(1 for e in out if e.get("still"))
+    pr.end_step("analyse", f"{len(out) - nst} window(s) from {len({e['file'] for e in out if not e.get('still')})} clip(s)"
+                + (f", {nst} photo(s)" if nst else "") + (f", {len(gone)} photo(s) removed" if gone else ""))
     return out
 
 
@@ -550,10 +718,96 @@ def make_loop(src: Path, start: float, end: float, out: Path, hdr: bool, wide: b
              "-frames:v", str(max(1, round((end - start) * FPS))), *ENC], out)
 
 
+def kb_motion(move: str | None, span: float) -> tuple[float, float, float, float]:
+    """(zoom from, zoom to, pan from, pan to) of a photo's Ken Burns move, as
+    edit.build_shot_plan plays it (pan: -1..1 of the zoomed headroom)."""
+    z1 = 1.0 + span
+    if move == "out":
+        return z1, 1.0, 0.0, 0.0
+    if move == "left":
+        return z1, z1, KB_PAN, -KB_PAN
+    if move == "right":
+        return z1, z1, -KB_PAN, KB_PAN
+    if move in ("off", "none", False):
+        return 1.0, 1.0, 0.0, 0.0
+    return 1.0, z1, 0.0, 0.0
+
+
+def still_window(w: int, h: int, crop: dict | None) -> tuple[int, int, int, int]:
+    """The 9:16 window (x, y, w, h) the build crops a photo to: compose.manual_window
+    at scale 1, centred on crop {x, y} (the build writes x= and y= for photos)."""
+    from . import compose
+    c = crop or {}
+    win = compose.manual_window(w, h, cx=float(c.get("x", 0.5)), cy=float(c.get("y", 0.5)), zoom=1.0)
+    return win.cx, win.cy, win.cw, win.ch       # cx/cy: the window's top-left corner
+
+
+def make_still_loop(src: Path, e: dict, out: Path) -> None:
+    """A photo's preview loop: its 9:16 window (EXIF orientation applied) moving as
+    its Ken Burns setting says, for the hold (end - start) at 30 fps."""
+    import tempfile
+    from PIL import Image
+    from . import edit, styles
+    im = open_upright(src)
+    x, y, w, h = still_window(im.width, im.height, e.get("crop"))
+    # crop and size in Pillow (one decode), then let zoompan move over a 4x frame:
+    # its whole-pixel steps are a quarter pixel in the loop, so the move does not judder
+    im = im.crop((x, y, x + w, y + h)).resize((LOOP_W * 4, LOOP_H * 4), Image.LANCZOS)
+    n = max(1, round((float(e["end"]) - float(e["start"])) * FPS))
+    span = edit.still_kb_span(styles.get("vlog").zoom_range[1])
+    zf, zt, pf, pt = kb_motion(e.get("kenburns"), span)
+    p = f"min(on/{max(1, n - 1)},1)"
+    z = f"{zf:.4f}+({zt - zf:.4f})*{p}"
+    xe = f"(iw-iw/zoom)/2*(1+({pf:.3f}+({pt - pf:.3f})*{p}))"
+    fd, tmp = tempfile.mkstemp(prefix="still_", suffix=".png")
+    os.close(fd)
+    try:
+        im.save(tmp, "PNG", compress_level=1)
+        vf = (f"zoompan=z='{z}':x='{xe}':y='(ih-ih/zoom)/2':d={n}:s={LOOP_W}x{LOOP_H}:fps={FPS},"
+              "setsar=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p")   # RGB in: tag and matrix agree (ENC says bt709)
+        _ffmpeg(["-threads", "4", "-i", tmp, "-an", "-sn", "-dn", "-map_metadata", "-1", "-vf", vf,
+                 "-frames:v", str(n), *ENC], out)
+    finally:
+        os.unlink(tmp)
+
+
+LOOP_VERSION = 1
+
+
+def loop_sig(e: dict) -> str:
+    """What a preview loop shows: a different start/end (or a photo's crop or move)
+    needs a new loop, even under the same file name."""
+    k = [LOOP_VERSION, e.get("file"), round(float(e.get("start", 0)), 3), round(float(e.get("end", 0)), 3)]
+    if e.get("still"):
+        c = e.get("crop") or {}
+        k += [round(float(c.get("x", 0.5)), 3), round(float(c.get("y", 0.5)), 3), e.get("kenburns") or "in"]
+    return json.dumps(k)
+
+
+def _frames(p: Path) -> int:
+    try:
+        r = subprocess.run([ffutil.FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=nb_frames", "-of", "csv=p=0", str(p)], capture_output=True, text=True, **_low())
+        m = re.match(r"\s*(\d+)", r.stdout or "")    # "90" or "90," (a trailing field on some files)
+        return int(m.group(1)) if m else -1
+    except OSError:
+        return -1
+
+
 def step_loops(data: Path, footage: Path, pr: _Progress) -> int:
     clips = _read_json(data / "clips.json", []) or []
     wide = {f["file"]: f.get("wide_sdr", False) for f in (_read_json(data / SCAN, {}) or {}).get("files", [])}
-    todo = [e for e in clips if not (data / e["clip"]).exists()]
+    sigs = _read_json(data / LOOPSIG, {}) or {}
+    adopted = False
+    for e in clips:
+        # a loop made before loops.json existed: kept if its length still matches the window
+        if e["clip"] not in sigs and (data / e["clip"]).exists():
+            if _frames(data / e["clip"]) == max(1, round((e["end"] - e["start"]) * FPS)):
+                sigs[e["clip"]] = loop_sig(e)
+                adopted = True
+    if adopted:
+        _write_json(data / LOOPSIG, sigs)
+    todo = [e for e in clips if not (data / e["clip"]).exists() or sigs.get(e["clip"]) != loop_sig(e)]
     pr.step("loops", len(clips), f"making {len(todo)} preview loop(s)"
             + (f", {len(clips) - len(todo)} already made" if len(todo) < len(clips) else ""))
     n, made = len(clips) - len(todo), 0
@@ -563,11 +817,23 @@ def step_loops(data: Path, footage: Path, pr: _Progress) -> int:
         if not src.exists():
             pr.tick(n, f"skip {e['clip']}: {e['file']} is missing")
             continue
+        # an entry written by hand or by another tool: its window must lie inside the clip
+        a, b = float(e.get("start", 0)), float(e.get("end", 0))
+        if not (b - a >= 0.2 and a >= 0 and (e.get("still") or b <= float(e.get("dur") or 0) + 0.05)):
+            why = f"window {a:g}-{b:g} s is not inside the clip (0-{float(e.get('dur') or 0):g} s)"
+            pr.s.setdefault("skipped", []).append({"file": e["file"], "reason": f"loop not made: {why}"})
+            pr.tick(n, f"skip {e['clip']}: {why}")
+            continue
         try:
-            make_loop(src, e["start"], e["end"], data / e["clip"], e["hdr"], wide.get(e["file"], False))
+            if e.get("still"):
+                make_still_loop(src, e, data / e["clip"])
+            else:
+                make_loop(src, e["start"], e["end"], data / e["clip"], e["hdr"], wide.get(e["file"], False))
             made += 1
+            sigs[e["clip"]] = loop_sig(e)
+            _write_json(data / LOOPSIG, sigs)
             pr.tick(n, f"loop {n}/{len(clips)}: {e['clip']}")
-        except ffutil.FFError as err:
+        except Exception as err:        # FFError, or a photo Pillow cannot open (DecodeError, OSError)
             pr.s.setdefault("skipped", []).append({"file": e["file"], "reason": f"loop failed: {err}"[:300]})
             pr.tick(n, f"loop failed: {e['clip']}")
     pr.end_step("loops", f"{made} loop(s) made")
@@ -579,10 +845,11 @@ def step_loops(data: Path, footage: Path, pr: _Progress) -> int:
 # --------------------------------------------------------------------------
 
 def _ranked_loops(data: Path, min_len: float = 0.0) -> list[dict]:
-    """Loops that exist, best first: vertical, then the analysis score, then length."""
+    """Video loops that exist, best first: vertical, then the analysis score, then
+    length. Photos are left out: the demos show motion."""
     scores = (_read_json(data / SCAN, {}) or {}).get("scores", {})
     clips = [e for e in (_read_json(data / "clips.json", []) or [])
-             if (data / e["clip"]).exists() and e["end"] - e["start"] >= min_len]
+             if (data / e["clip"]).exists() and e["end"] - e["start"] >= min_len and not e.get("still")]
     return sorted(clips, key=lambda e: (not e["vertical"], -scores.get(e["clip"], 0.0),
                                         -(e["end"] - e["start"]), e["id"]))
 
@@ -905,7 +1172,8 @@ def run_song(project_dir, path, progress=print) -> dict:
 def run_setup(project_dir, steps=None, progress=print, quick: bool = False) -> dict:
     """Run the setup steps in order (all by default; song only if a song is set).
     Returns the final setup.json state."""
-    data, footage, _ = project_paths(project_dir)
+    data, footage, pj = project_paths(project_dir)
+    photos = photos_on(pj)
     if steps is None:
         steps = list(STEPS)
     elif isinstance(steps, str):
@@ -919,9 +1187,9 @@ def run_setup(project_dir, steps=None, progress=print, quick: bool = False) -> d
         try:
             for s in steps:
                 if s == "scan":
-                    step_scan(data, footage, pr)
+                    step_scan(data, footage, pr, photos)
                 elif s == "analyse":
-                    step_analyse(data, footage, pr, quick=quick)
+                    step_analyse(data, footage, pr, quick=quick, photos=photos)
                 elif s == "loops":
                     step_loops(data, footage, pr)
                 elif s == "demos":

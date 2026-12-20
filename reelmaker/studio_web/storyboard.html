@@ -223,7 +223,9 @@ function load(){const T=types();slots=T.map((t,i)=>({t,i}));if(sel!==null&&sel>=
 function save(){localStorage.setItem("music_sec",JSON.stringify(S));if(localStorage.getItem("mal4_sec")!==null)localStorage.removeItem("mal4_sec")}   // the old name goes once the section is saved under the new one
 // clip helpers shared with the shot console's conventions
 function picked(id){return CAT.find(i=>i.id==id)}
-function clipOf(file){return PICKED.find(c=>c.file==file)||(()=>{const it=CAT.find(i=>i.file==file);return it?{file,proxy:STUDIO.proxyOf(file,CAT),dur:it.dur,vertical:it.vertical,subject:it.subject,windows:[[it.start,it.end]],ids:[it.id]}:null})()}
+function clipOf(file){return PICKED.find(c=>c.file==file)||(()=>{const it=CAT.find(i=>i.file==file);if(!it)return null;const c={file,proxy:STUDIO.proxyOf(file,CAT),dur:it.dur,vertical:it.vertical,subject:it.subject,windows:[[it.start,it.end]],ids:[it.id]};return it.still?STUDIO.asStill(c,it):c})()}
+// a photo is one frame: no in-point, speed, ramp or direction; it is framed by its crop and moves by its Ken Burns setting
+function isPhoto(x){const c=x&&clipOf(x.file);return !!(c?c.still:x&&STUDIO.isStill(x.file))}
 function span(x){return x.dur*(x.speed||1)}
 function manual(x){return x&&((x.scale&&x.scale>1.001)||x.y!=null)}
 function cropRect(c,v,x){const W=v.videoWidth||16,H=v.videoHeight||9;
@@ -246,12 +248,14 @@ function nextThumb(){const j=tq.shift();if(!j){tbusy=false;return}tbusy=true;con
 function clipDur(file){const c=clipOf(file);return c&&c.dur?c.dur:Infinity}
 // keep a shot inside its clip (the CLI refuses in+dur*speed past the clip's end): move 'in' back, and if the
 // clip is still too short at this speed, slow the shot down until it fits. Returns true when the speed changed.
-function fitShot(x){const room=clipDur(x.file)-0.05;if(!isFinite(room)||x.ramp)return false;let slowed=false;
+function fitShot(x){if(isPhoto(x)){x.in=0;x.speed=1;x.reverse=false;return false}   // a photo has no length to run past
+ const room=clipDur(x.file)-0.05;if(!isFinite(room)||x.ramp)return false;let slowed=false;
  if(x.dur*(x.speed||1)>room){x.speed=Math.floor(room/x.dur*1000)/1000;slowed=true}
  if(x.in+span(x)>room)x.in=Math.max(0,Math.floor((room-span(x))*1000)/1000);return slowed}
 function useClip(i,it){const x=REEL.shots[i],c=clipOf(it.file);const sp=span(x),was=x.file;
- let inn=Math.max(0,Math.min((c?c.dur:it.dur)-sp-0.05,it.start+Math.max(0,((it.end-it.start)-sp)/2)));
- Object.assign(x,{file:it.file,in:+inn.toFixed(3),x:it.vertical?null:0.5,scale:null,y:null});
+ if(it.still){Object.assign(x,STUDIO.stillShot(STUDIO.asStill({file:it.file},it)))}
+ else{let inn=Math.max(0,Math.min((c?c.dur:it.dur)-sp-0.05,it.start+Math.max(0,((it.end-it.start)-sp)/2)));
+  Object.assign(x,{file:it.file,in:+inn.toFixed(3),x:it.vertical?null:0.5,scale:null,y:null});delete x.kb}
  if(was!=it.file){x.note=was?`replaced ${was} with ${it.file}`:"";delete x.fx}   // a new clip drops the old clip's note and look; another window of the same clip keeps them
  if(fitShot(x))toastLite(`${it.file} is too short for this shot at that speed: slowed to ${x.speed}x so it fits.`);storeReel()}
 // grow or shrink the reel at its end when the section length changes
@@ -263,7 +267,8 @@ function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.ma
   if(last&&last.dur+need<=Math.min(2*D.bar+0.01,need<1?2*fd:fd)){last.dur=+(last.dur+need).toFixed(4);if(fitShot(last))toastLite(`${last.file} is too short to fill the end: slowed to ${last.speed}x so it fits.`);tot=L}
   else{const ok=CAT.filter(i=>PICKED.some(c=>c.file==i.file)&&clipDur(i.file)>0.6),it=ok.find(i=>!used.has(i.file))||ok[0];
    if(!it)break;const room=clipDur(it.file)-0.05,add=Math.min(D.bar,need,room);if(!(add>0.05))break;
-   used.add(it.file);sh.push({file:it.file,in:+Math.max(0,Math.min(it.start,room-add)).toFixed(3),dur:+add.toFixed(4),x:it.vertical?null:0.5,zoom:true,speed:1,trans:"cut",ramp:null,note:"added when the length grew"});tot+=add}}
+   used.add(it.file);const nx={file:it.file,in:+Math.max(0,Math.min(it.start,room-add)).toFixed(3),dur:+add.toFixed(4),x:it.vertical?null:0.5,zoom:true,speed:1,trans:"cut",ramp:null,note:"added when the length grew"};
+   if(it.still)Object.assign(nx,STUDIO.stillShot(STUDIO.asStill({file:it.file},it)));sh.push(nx);tot+=add}}
  while(tot>L+0.02&&sh.length>1){const last=sh[sh.length-1],ex=tot-L;if(last.dur-ex>=0.4){last.dur=+(last.dur-ex).toFixed(4);tot=L}else{sh.pop();tot-=last.dur}}
  storeReel()}
 // A cut "lands on a hit" when the music has a strong attack within 40 ms of it. This uses the song's
@@ -271,17 +276,17 @@ function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.ma
 let HITS=null,HIT_HI=0;fetch("audio/hits.json").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(h=>{HITS=h;const v=[...h.v].sort((a,b)=>a-b);HIT_HI=v[Math.floor(v.length*0.85)];if(CAT.length)render()}).catch(e=>console.log("no hits.json",e));
 function onHit(g){if(!HITS)return false;const i=Math.round((g-HITS.t0)/HITS.step);for(let k=i-4;k<=i+4;k++)if(HITS.v[k]>=HIT_HI)return true;return false}
 let trayFilter="all";var dnd=null;
-const CONTENT=["file","in","x","y","scale","speed","zoom","note","fx"];   // what travels with a clip; cut times, transitions and ramps stay with the music
+const CONTENT=["file","in","x","y","scale","speed","zoom","note","fx","kb"];   // what travels with a clip; cut times, transitions and ramps stay with the music
 function moveShot(from,to){const sh=REEL.shots,cont=sh.map(x=>{const o={};CONTENT.forEach(k=>o[k]=x[k]);o._mid=x.in+span(x)/2;return o});
  const [m]=cont.splice(from,1);cont.splice(to,0,m);
  const slowed=[];cont.forEach((o,i)=>{const x=sh[i],c=clipOf(o.file);CONTENT.forEach(k=>x[k]=o[k]);const sp=x.dur*(x.speed||1),cd=c?c.dur:o._mid*2;
-  x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;if(fitShot(x))slowed.push(i+1)});
+  x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;if(o.kb===undefined)delete x.kb;if(fitShot(x))slowed.push(i+1)});
  if(slowed.length)toastLite(`Shot ${slowed.join(", ")} slowed down so ${slowed.length>1?"they fit their clips":"it fits its clip"} in the new slot.`);
  sel=to;storeReel();load();render()}
 function toastLite(t){let el=document.getElementById("sbToast");if(!el){el=document.createElement("div");el.id="sbToast";document.body.appendChild(el)}
  el.textContent=t;clearTimeout(el.h);el.h=setTimeout(()=>el.remove(),2500)}
 function cutsOnBeat(){const st=starts().slice(1);return [st.filter(t=>onHit(S.start+t)).length,st.length]}
-function win(c){const L=c.end-c.start,a=Math.min(0.5,Math.max(0,L-D.bar));return[a,a+Math.min(D.bar,L)]}
+function win(c){const L=c.end-c.start;if(c.still)return[0,L];const a=Math.min(0.5,Math.max(0,L-D.bar));return[a,a+Math.min(D.bar,L)]}   // a photo's loop is its whole move
 // clip previews load their frame when in view and play only while the mouse is over them
 const IO=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting){if(!v.src)v.src=v.dataset.src;if(v.dataset.hover==="1")v.play().catch(()=>{})}else v.pause()}),{rootMargin:"100px"});
 function vid(c,eager){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload=eager?"auto":"metadata";const[a,b]=win(c);
@@ -417,7 +422,7 @@ function render(){
  items.filter(it=>trayFilter=="all"||(trayFilter=="out"?!inReel(it):it.cat==trayFilter))
   .sort((a,b)=>(inReel(a)-inReel(b))||(loved(b)-loved(a))||(a.id-b.id)).forEach(it=>{
   const p=document.createElement("div");p.className="pc";p.draggable=true;const u=inReel(it);
-  p.appendChild(vid(it));p.insertAdjacentHTML("beforeend",`<span class="id">${loved(it)?STUDIO.icon("heart"):""}#${it.id}</span>${u?'<span class="used">in reel</span>':""}<div class="cap"><b>${it.file}</b><br>${String(it.subject||"").slice(0,70)}${it.vertical?"":'<br><span class="mut">cropped from landscape</span>'}</div>`);
+  p.appendChild(vid(it));p.insertAdjacentHTML("beforeend",`<span class="id">${loved(it)?STUDIO.icon("heart"):""}#${it.id}${it.still?" \u00B7 Photo":""}</span>${u?'<span class="used">in reel</span>':""}<div class="cap"><b>${it.file}</b><br>${String(it.subject||"").slice(0,70)}${it.still?`<br><span class="mut">photo, ${(it.end-it.start).toFixed(1)} s, Ken Burns ${it.kenburns||"in"}</span>`:it.vertical?"":'<br><span class="mut">cropped from landscape</span>'}</div>`);
   p.addEventListener("dragstart",e=>{dnd={kind:"clip",id:it.id};e.dataTransfer.effectAllowed="copy";e.dataTransfer.setData("text/plain","clip:"+it.id);p.classList.add("dragging")});
   p.addEventListener("dragend",()=>{p.classList.remove("dragging");document.querySelectorAll(".strip .s").forEach(t=>t.classList.remove("drop-on"));dnd=null});
   p.onclick=()=>{if(sel===null){toastLite("Click a shot on the stage first, or drag this clip onto one.");return}useClip(sel,it);load();render()};

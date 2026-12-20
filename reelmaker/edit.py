@@ -889,8 +889,14 @@ class ShotSpec:
     base: bool = True            # base=off: no automatic base correction on this shot
     exposure: float = 0.0        # exposure=+0.3: stops, on top of the automatic correction
     warmth: float = 0.0          # warmth=+0.1: log2 of the red/blue ratio (+ warmer)
+    kb: str | None = None        # kb=in|out|left|right: a photo's Ken Burns move (None: the default)
     line: int = 0
 
+
+# Ken Burns moves a shot list can ask of a photo (kb=). "left"/"right" is where the
+# view travels: kb=left starts on the right of the frame and ends on its left.
+KB_MOVES = ("in", "out", "left", "right")
+KB_PAN = 0.55                # a left/right move's reach, -1..1 of the zoomed headroom
 
 # grade key -> (custom grade field, lowest, highest). The limits are ffmpeg's
 # (eq saturation/contrast/brightness, colorbalance), past which a render fails.
@@ -915,13 +921,20 @@ def _transition_name(val: str, where: str, warn) -> str:
     return name
 
 
+def still_kb_span(z1: float) -> float:
+    """How far a photo's Ken Burns zooms, from the style's push-in end scale
+    (vlog: 1.04 -> 0.172). The Studio's photo preview loops use the same rule."""
+    return (z1 - 1.0) * 1.8 + 0.10
+
+
 def parse_shots(path: Path) -> list[ShotSpec]:
     """Read a shot list: one shot per line, `file  in  duration  [key=value ...]`.
 
     Keys: speed, x (crop centre 0..1), zoom (on/off), ramp (smash|bounce|rush,
     optionally @seconds into the shot for the hit), trans (transition into
     the shot), base (on/off: automatic exposure correction), exposure (stops)
-    and warmth (log2 red/blue) nudges. Blank lines and anything after # are ignored. A file name with
+    and warmth (log2 red/blue) nudges, kb (a photo's Ken Burns move: in, out,
+    left, right). Blank lines and anything after # are ignored. A file name with
     spaces or # in it goes in double quotes: "My Clip (1).MOV"  0.5  2.0
     """
     specs: list[ShotSpec] = []
@@ -1031,10 +1044,14 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                 elif key == "trans":
                     spec.transition = _transition_name(val, f"{path}:{n}", warn)
                     spec.trans_set = True
+                elif key == "kb":
+                    if val.lower() not in KB_MOVES:
+                        raise SystemExit(f"{path}:{n}: kb must be {', '.join(KB_MOVES)}, got {val!r}")
+                    spec.kb = val.lower()
                 else:
                     raise SystemExit(f"{path}:{n}: unknown key {key!r} "
                                      "(speed, x, y, scale, zoom, trans, ramp, fx, grade, gsat, gcon, gwarm, gbri, blur, reverse, lut, "
-                                     "base, exposure, warmth)")
+                                     "base, exposure, warmth, kb)")
             except ValueError:
                 raise SystemExit(f"{path}:{n}: bad value in {kv!r}")
         if spec.duration <= 0 or spec.speed <= 0 or spec.src_in < 0:
@@ -1087,6 +1104,9 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
                 print(f"warning: shot {idx + 1} (line {spec.line}): {spec.name} is a photo; "
                       "its in and speed are ignored", file=sys.stderr)
             spec = replace(spec, src_in=0.0, speed=1.0)
+        elif spec.kb is not None:
+            print(f"warning: shot {idx + 1} (line {spec.line}): {spec.name} is a video; "
+                  "kb= only moves photos", file=sys.stderr)
         need = spec.duration * spec.speed
         end = spec.src_in + need
         # A ramped shot's source span depends on where its hit lands, which needs
@@ -1106,10 +1126,16 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
         if not spec.zoom:
             zf = zt = 1.0
         elif clip.is_still:
-            span = (z1 - 1.0) * 1.8 + 0.10
+            span = still_kb_span(z1)
             zf, zt = 1.0, 1.0 + span
-            drift = 0.55 if idx % 2 == 0 else -0.55
-            pan = (-drift * 0.5, drift * 0.5)
+            if spec.kb == "out":
+                zf, zt = zt, zf
+            elif spec.kb in ("left", "right"):
+                zf = zt                     # a pan needs headroom all the way
+                pan = (KB_PAN, -KB_PAN) if spec.kb == "left" else (-KB_PAN, KB_PAN)
+            elif spec.kb is None:
+                drift = 0.55 if idx % 2 == 0 else -0.55
+                pan = (-drift * 0.5, drift * 0.5)
         elif style.zoom_mode == "none":
             zf = zt = 1.0
         elif style.zoom_mode == "out":

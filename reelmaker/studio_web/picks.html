@@ -32,7 +32,7 @@
  <div><h1>Clips</h1><div class="sub" id="sum">Loading the clips&hellip;</div></div>
  <div class="tools"><span id="count"></span><button class="btn ghost" onclick="clearAll()">Clear all</button></div>
 </div>
-<div class="help" hidden><b>Picking clips.</b> Each preview loops the exact moment the reel would use, cropped to 9:16. Mark it <b>Love</b>, <b>Maybe</b> or <b>No</b> with the buttons under it, or click the preview to step through them. The chips hide groups you don't need. The other steps use your Love and Maybe clips once you <b>Save</b> (Ctrl+S). Picks are kept in this browser if you close the page.</div>
+<div class="help" hidden><b>Picking clips.</b> Each preview loops the exact moment the reel would use, cropped to 9:16. Photos (marked <b>Photo</b>) loop their slow Ken Burns move for as long as they would stay on screen. Mark it <b>Love</b>, <b>Maybe</b> or <b>No</b> with the buttons under it, or click the preview to step through them. The chips hide groups you don't need. The other steps use your Love and Maybe clips once you <b>Save</b> (Ctrl+S). Picks are kept in this browser if you close the page.</div>
 <div class="box" id="setup" style="display:none"></div>
 <div class="filters"><div class="chips" id="cats"></div><div class="chips" id="lights"></div><div class="chips" id="other"></div></div>
 <div id="groups"></div>
@@ -64,6 +64,7 @@ function chips(){document.querySelectorAll(".chip").forEach(c=>c.remove());
  if(lights.length>1||BY!=="light"&&lights.length)lights.forEach(l=>chip("lights","l:"+l,LIGHTS[l]||titleCase(l),ITEMS.filter(i=>i.light==l).length));
  if(ITEMS.some(i=>i.vertical===false))chip("other","o:land","Cropped from landscape");
  if(ITEMS.some(i=>i.lowres))chip("other","o:lowres","Low-res");
+ if(ITEMS.some(i=>i.still)){chip("other","o:photo","Photos",ITEMS.filter(i=>i.still).length);if(ITEMS.some(i=>!i.still))chip("other","o:video","Videos",ITEMS.filter(i=>!i.still).length)}
  chip("other","o:no","Clips marked No")}
 // cards
 // HAVE: the loops made so far while setup runs (null: all of them); a loop not made yet waits (no 404)
@@ -75,16 +76,16 @@ const G=document.getElementById("groups");let cards=[];
 const esc=s=>String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");
 function setPick(d,it,k){reloadPicks();if(k)st[it.id]=k;else delete st[it.id];localStorage.setItem("picks",JSON.stringify(st));paint(d,it);apply()}
 function build(){obs.disconnect();G.innerHTML="";cards=[];plan();chips();
- const files=new Set(ITEMS.map(i=>i.file)).size;
- document.getElementById("sum").textContent=ITEMS.length?`${ITEMS.length} clip${ITEMS.length>1?"s":""} from ${files} video${files>1?"s":""}`:"No clips yet";
+ const vids=ITEMS.filter(i=>!i.still),files=new Set(vids.map(i=>i.file)).size,np=ITEMS.length-vids.length,pl=(n,w)=>`${n} ${w}${n!=1?"s":""}`;
+ document.getElementById("sum").textContent=ITEMS.length?(vids.length?`${pl(vids.length,"clip")} from ${pl(files,"video")}`:"")+(vids.length&&np?" and ":"")+(np?pl(np,"photo"):""):"No clips yet";
  if(!ITEMS.length){G.innerHTML=`<div class="empty">${SETUP&&SETUP.state==="running"?"Clips appear here as setup finds and analyses them.":"No clips in the catalogue. Run setup from the overview, or check the footage folder."}</div>`}
  groups.forEach(c=>{const n=ITEMS.filter(i=>gk(i)==c).length,sec=document.createElement("section");sec.dataset.cat=c;sec.innerHTML=`<h2>${esc(gname(c))}<span class="n">${n}</span></h2><div class="grid"></div>`;G.appendChild(sec);
   ITEMS.filter(i=>gk(i)==c).forEach(it=>{const d=document.createElement("div");d.className="card";d.dataset.id=it.id;
-   const info=[`#${it.id}`,`${it.start}\u2013${it.end} s`,it.when,it.trip?tripLabel(it.trip):"",knownLight(it.light)&&BY!=="light"?(LIGHTS[it.light]||titleCase(it.light)):"",it.hdr?"HDR":""].filter(Boolean).map(esc).join(" \u00B7 ");
+   const info=[`#${it.id}`,it.still?`photo, held ${(+(it.end-it.start)).toFixed(1)} s`:`${it.start}\u2013${it.end} s`,it.when,it.trip?tripLabel(it.trip):"",knownLight(it.light)&&BY!=="light"?(LIGHTS[it.light]||titleCase(it.light)):"",it.hdr?"HDR":""].filter(Boolean).map(esc).join(" \u00B7 ");
    const warn=[it.vertical===false?"Cropped from landscape":"",it.lowres?"Low-res":""].filter(Boolean).join(", ");
-   d.innerHTML=`<div class="vid"><video muted loop playsinline preload="metadata" data-src="${esc(it.clip)}"></video><span class="state"></span></div>
+   d.innerHTML=`<div class="vid"><video muted loop playsinline preload="metadata" data-src="${esc(it.clip)}"></video><span class="state"></span>${it.still&&window.STUDIO&&STUDIO.photoBadge?STUDIO.photoBadge():""}</div>
    <div class="pick"><button type="button" data-k="love">Love</button><button type="button" data-k="ok">Maybe</button><button type="button" data-k="no">No</button></div>
-   <div class="meta"><div class="f" title="${esc(it.file)} \u00B7 ${it.start}-${it.end} s of ${it.dur} s">${esc(it.file)}</div><div class="i" title="${info}">${info}</div>${warn?`<div class="w">${ico("alert")}${esc(warn)}</div>`:""}${it.subject?`<div class="s">${esc(it.subject)}</div>`:""}${it.issues?`<div class="x">${esc(it.issues)}</div>`:""}</div>`;
+   <div class="meta"><div class="f" title="${esc(it.file)} \u00B7 ${it.still?`photo, ${it.end-it.start} s on screen, Ken Burns ${esc(it.kenburns||"in")}`:`${it.start}-${it.end} s of ${it.dur} s`}">${esc(it.file)}</div><div class="i" title="${info}">${info}</div>${warn?`<div class="w">${ico("alert")}${esc(warn)}</div>`:""}${it.subject?`<div class="s">${esc(it.subject)}</div>`:""}${it.issues?`<div class="x">${esc(it.issues)}</div>`:""}</div>`;
    const v=d.querySelector("video");v.onerror=()=>{v.dataset.err="1"};if(window.STUDIO&&STUDIO.hoverPlay)STUDIO.hoverPlay(v,d.querySelector(".vid"));   // its loop is not made yet: tried again while setup runs
    // the preview steps through Love, Maybe, No, none; a button sets its own pick (or clears it if it is already set)
    d.querySelector(".vid").onclick=()=>{reloadPicks();const cur=st[it.id]||"";setPick(d,it,CYC[(CYC.indexOf(cur)+1)%4])};
@@ -98,14 +99,14 @@ window.studioRefresh=k=>{if(k!=="picks"&&k!=="hidden")return;reloadPicks();cards
  {let h=[];try{h=JSON.parse(localStorage.getItem("hidden")||"[]")}catch(e){}hidden.clear();h.forEach(x=>hidden.add(x));chips();apply()}};
 function paint(d,it){const s=st[it.id]||"";d.className="card "+s;d.querySelector(".state").innerHTML=s?ico(STATE_ICON[s]):"";
  d.querySelectorAll(".pick button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.k===s?"true":"false"))}
-function apply(){cards.forEach(([d,it])=>{const hide=(BY==="cat"&&hidden.has("c:"+gk(it)))||hidden.has("l:"+it.light)||(hidden.has("o:land")&&it.vertical===false)||(hidden.has("o:lowres")&&it.lowres)||(hidden.has("o:no")&&st[it.id]=="no");d.style.display=hide?"none":""});
+function apply(){cards.forEach(([d,it])=>{const hide=(BY==="cat"&&hidden.has("c:"+gk(it)))||hidden.has("l:"+it.light)||(hidden.has("o:land")&&it.vertical===false)||(hidden.has("o:lowres")&&it.lowres)||(hidden.has("o:photo")&&it.still)||(hidden.has("o:video")&&!it.still)||(hidden.has("o:no")&&st[it.id]=="no");d.style.display=hide?"none":""});
  document.querySelectorAll("section").forEach(s=>s.style.display=[...s.querySelectorAll(".card")].some(c=>c.style.display!="none")?"":"none");
  const n=k=>Object.values(st).filter(v=>v==k).length;document.getElementById("count").innerHTML=`<b>${n("love")}</b> love \u00B7 <b>${n("ok")}</b> maybe \u00B7 <b>${n("no")}</b> no`}
 function clearAll(){if(confirm("Clear all picks?")){for(const k in st)delete st[k];localStorage.setItem("picks","{}");cards.forEach(([d,it])=>paint(d,it));apply()}}
 // load the catalogue; while setup runs, show its progress and take in new clips as they come
 let SETUP=null, sig="";
 async function loadItems(){try{const r=await fetch("clips.json",{cache:"no-store"});if(!r.ok)return false;const j=await r.json();if(!Array.isArray(j))return false;
-  const s=JSON.stringify(j.map(i=>[i.id,i.file,i.clip,i.start,i.cat,i.light,i.subject,i.issues]));if(s===sig)return false;sig=s;ITEMS=j;
+  const s=JSON.stringify(j.map(i=>[i.id,i.file,i.clip,i.start,i.end,i.cat,i.light,i.subject,i.issues,i.crop,i.kenburns]));if(s===sig)return false;sig=s;ITEMS=j;
   // the export needs the catalogue: before it loads, studio.js rebuilds the picks summary itself
   window.studioExport=()=>{const L=k=>ITEMS.filter(i=>st[i.id]==k).map(i=>({id:i.id,file:i.file,start:i.start,end:i.end}));return {love:L("love"),maybe:L("ok"),no:L("no")}};
   return true}catch(e){return false}}

@@ -17,6 +17,7 @@ a.srow .st.dirty{color:var(--ac)}a.srow .st.dirty i{background:var(--ac);border-
 #song{display:flex;align-items:center;justify-content:space-between;gap:16px}
 html[data-theme=graphite] a.btn{text-decoration:none}html[data-theme=graphite] a.btn.primary{color:var(--on-ac)}
 #song .t{color:var(--tx-2);margin-top:2px}
+#photos{display:flex;align-items:center;justify-content:space-between;gap:16px}#photos b{font-weight:600}#photos .t{color:var(--tx-2);margin-top:2px}
 #setup .btn{margin-top:10px}
 .mf{margin-top:28px}
 .mf .p{font-family:var(--mono);font-size:12px;color:var(--tx-2);word-break:break-all}
@@ -29,6 +30,7 @@ html[data-theme=graphite] a.btn{text-decoration:none}html[data-theme=graphite] a
 <b>The master file.</b> <b>Render</b> and <b>Export</b> in the top bar build the reel from exactly what it says. Every save also keeps the previous version in the <code>history</code> folder next to it.<br><br>
 <b>Opening the Studio later.</b> Double-click the <code>Reelmaker Studio</code> shortcut (or <code>Reelmaker Studio.bat</code> in the reelmaker folder). It opens the <a href="projects.html">Projects</a> page, where every reel you made is listed. Keep its window open while you work: closing it stops the Studio.</div>
 <div class="box" id="setup" style="display:none"></div>
+<div class="box" id="photos" style="display:none"></div>
 <div class="box" id="song" style="display:none"><div><b>Choose a song</b><div class="t">This reel has no song yet. The storyboard, the pace demos and the reel's timing all come from it. Pick one from the footage folder, or paste the path of any audio file.</div></div><a class="btn primary" href="storyboard.html">Open Music</a></div>
 <h2>Steps</h2>
 <div class="steps" id="cards"></div>
@@ -59,12 +61,23 @@ function title(){const n=P.name||baseName((M.shots&&M.shots.source)||M.source||P
  const mp=P.path?String(P.path).replace(/[\\/]+$/,"")+"\\"+(P.data||"studio")+"\\master.json":"";
  document.getElementById("mpath").textContent=(window.STUDIO&&window.STUDIO.master?(mp||"master.json in the project's data folder"):"No master file yet: the Studio server is not running, or nothing has been saved")+(M.updated?"  (last saved "+M.updated+")":"");}
 title();
-fetch("/api/project",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j){Object.assign(P,j);title()}}).catch(()=>{});
+fetch("/api/project",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(j){Object.assign(P,j);title();photos()}}).catch(()=>{});
+// photos: included in the clips or left out (project.json "photos"); a change runs the catalogue steps again
+async function photos(){const el=document.getElementById("photos");if(!P.id||P.legacy){el.style.display="none";return}
+ let n=0;try{const c=await (await fetch("clips.json",{cache:"no-store"})).json();n=c.filter(i=>i.still).length}catch(e){}
+ const on=P.photos!==false;el.style.display="";
+ el.innerHTML=`<div><b>Photos ${on?"included":"left out"}</b><div class="t">${on?(n?`${n} photo${n>1?"s are":" is"} among your clips, each held with a slow Ken Burns move.`:"Photos in the footage folder join your clips the next time setup runs."):"Only videos are in your clips. Include photos to add the footage folder's JPG, PNG and HEIC photos."}</div></div><button class="btn" id="phbtn">${on?"Leave photos out":"Include photos"}</button>`;
+ document.getElementById("phbtn").onclick=async()=>{
+  if(on&&n&&!confirm(`Leave the ${n} photo${n>1?"s":""} out of your clips? Their picks stop counting and any shot that uses one is swapped for a picked clip when you next save. You can include them again later.`))return;
+  try{const r=await fetch("/api/project/photos",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({on:!on})});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);Object.assign(P,j);
+   const s=await fetch("/api/setup/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({steps:["scan","analyse","loops"]})});
+   if(!s.ok){const e=await s.json().catch(()=>({}));alert("Saved, but setup did not start: "+(e.error||s.status)+". Run it again from here later.")}
+   wasRunning=true;setTimeout(setup,600);photos()}catch(e){alert("Could not change it: "+e.message)}}}
 // no song yet: say where to choose one (the storyboard has the chooser)
 function songCheck(){fetch("/api/song",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{document.getElementById("song").style.display=j?"none":""}).catch(()=>{})}
 songCheck();
 // setup (catalogue, previews, demos, song): show its progress while it runs
-const STEP={scan:"Finding your videos",analyse:"Analysing the clips",loops:"Making preview loops",demos:"Making the transition demos",song:"Analysing the song"};
+const STEP={scan:"Finding your videos and photos",analyse:"Analysing the clips",loops:"Making preview loops",demos:"Making the transition demos",song:"Analysing the song"};
 let wasRunning=false;
 async function setup(){let j=null;try{const r=await fetch("/api/setup",{cache:"no-store"});if(r.ok)j=await r.json()}catch(e){}
  const el=document.getElementById("setup");
@@ -75,6 +88,6 @@ async function setup(){let j=null;try{const r=await fetch("/api/setup",{cache:"n
   setTimeout(setup,2000)}
  else if(j.state==="error"){el.innerHTML=`<b>Setup stopped: ${STEP[j.step]||j.step||""}</b><div class="mut">${String(j.error||j.message||"").replace(/</g,"&lt;")}</div><button class="btn" id="retry">Try again</button>`;
   document.getElementById("retry").onclick=async()=>{try{await fetch("/api/setup/run",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})}catch(e){}wasRunning=true;setTimeout(setup,800)}}
- else{el.innerHTML=`<b>Setup finished</b> <span class="mut">${j.message||""}</span>`;songCheck();wasRunning=false}}
+ else{el.innerHTML=`<b>Setup finished</b> <span class="mut">${j.message||""}</span>`;songCheck();photos();wasRunning=false}}
 setup();
 </script></body></html>

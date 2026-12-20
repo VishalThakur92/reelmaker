@@ -42,6 +42,15 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 MASTER = "master.json"
 SECTIONS = ("picks", "music", "transitions", "shots", "post")
+# photos as the engine sees them (ffutil.IMAGE_EXTS): no in-point, speed, ramp or reverse
+STILL_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".heic", ".heif", ".hif", ".avif",
+              ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw"}
+KB_MOVES = ("in", "out", "left", "right")      # edit.KB_MOVES
+
+
+def is_still(f) -> bool:
+    """Is this shot or catalogue file a photo? (by extension, as the engine decides)"""
+    return isinstance(f, str) and Path(f).suffix.lower() in STILL_EXTS
 
 
 # One lock for every read and write of master.json. The server handles requests on
@@ -157,6 +166,8 @@ def _check_payload(section: str, payload) -> None:
                 raise ValueError(f"shot {i}: 'in' and 'dur' must be numbers (in >= 0, dur > 0)")
             if s.get("speed") is not None and not (num(s["speed"]) and s["speed"] > 0):
                 raise ValueError(f"shot {i}: speed must be a number above 0")
+            if s.get("kb") is not None and s["kb"] not in KB_MOVES:
+                raise ValueError(f"shot {i}: kb must be one of {', '.join(KB_MOVES)} (or absent)")
         try:
             reel_name(payload)
         except SystemExit as e:
@@ -229,6 +240,10 @@ def picked_clips(root: Path) -> list[dict]:
         d = by_file.setdefault(f, dict(file=f, proxy=proxy_name(f, files), dur=it["dur"],
                                        vertical=it["vertical"], hdr=it.get("hdr", False), light=it.get("light", ""),
                                        subject=it.get("subject", ""), ids=[], windows=[], previews=[], love=False))
+        if it.get("still"):
+            # a photo: its window is the hold; crop and kenburns are how it is framed and moves
+            d.update(still=True, hold=float(it["end"]) - float(it["start"]), crop=it.get("crop"),
+                     kenburns=it.get("kenburns"))
         d["ids"].append(it["id"]); d["windows"].append([it["start"], it["end"]]); d["previews"].append(it.get("clip"))
         d["love"] = d["love"] or mark == "love"
     return sorted(by_file.values(), key=lambda d: (not d["love"], d["ids"][0]))
@@ -307,6 +322,8 @@ def make_proxy(root: Path, stem: str) -> Path | None:
         except (OSError, ValueError):
             meta = None
     from . import vfx
+    if (meta is not None and meta.get("still")) or (meta is None and is_still(cands[0].name)):
+        return _still_proxy(cands[0], out, stem, sig)
     if meta is not None:
         hdr = bool(meta.get("hdr"))
     else:                                   # not in the catalogue: ask the file
@@ -331,6 +348,45 @@ def make_proxy(root: Path, stem: str) -> Path | None:
             why = (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["ffmpeg failed"])[-1]
             _proxy_failed[stem] = sig + (f"could not prepare {cands[0].name}: {why[:200]}",)
             print(f"proxy {cands[0].name}: {why}", file=sys.stderr)
+            return None
+        os.replace(tmp, out)
+    _proxy_failed.pop(stem, None)
+    return out
+
+
+def _still_proxy(src: Path, out: Path, stem: str, sig: tuple) -> Path | None:
+    """A photo's browser copy: the upright picture (EXIF orientation applied) as a
+    still video, 540 on the short side, PROXY_STILL seconds long, so every page that
+    seeks and crops a proxy video handles photos the same way."""
+    from . import studio_setup as su
+    from PIL import Image
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".part.mp4")
+    with _proxy_lock:
+        if out.exists():
+            return out
+        fd, png = tempfile.mkstemp(prefix="still_proxy_", suffix=".png")
+        os.close(fd)
+        try:
+            im = su.open_upright(src)
+            k = 540 / min(im.size)
+            im = im.resize((max(2, round(im.width * k / 2) * 2), max(2, round(im.height * k / 2) * 2)), Image.LANCZOS)
+            im.save(png, "PNG", compress_level=1)
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-threads", "4", "-loop", "1", "-framerate", "30",
+                                "-t", f"{su.PROXY_STILL:g}", "-i", png, "-an", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+                                "-c:v", "libx264", "-crf", "27", "-preset", "veryfast", "-tune", "stillimage",
+                                "-g", "10", "-movflags", "+faststart", str(tmp)], capture_output=True)
+            why = None if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0 else \
+                (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["ffmpeg failed"])[-1]
+        except Exception as e:              # Pillow cannot open it (no HEIF decoder, a damaged file)
+            why = str(e).splitlines()[0] if str(e) else type(e).__name__
+        finally:
+            os.unlink(png)
+        if why:
+            tmp.unlink(missing_ok=True)
+            _proxy_failed[stem] = sig + (f"could not prepare {src.name}: {why[:200]}",)
+            print(f"proxy {src.name}: {why}", file=sys.stderr)
             return None
         os.replace(tmp, out)
     _proxy_failed.pop(stem, None)
@@ -376,7 +432,7 @@ def _reconcile_reel(root: Path) -> list[str]:
         if not free:
             changes.append(f"shot {n}: {x['file']} is no longer picked, but every picked clip is already in the reel")
             continue
-        fit = [i for i in free if float(i.get("dur") or 0) >= need]
+        fit = [i for i in free if i.get("still") or float(i.get("dur") or 0) >= need]
         if not fit:
             changes.append(f"shot {n}: {x['file']} is no longer picked, but no unused picked clip is long enough "
                            f"({span:.1f} s); the shot is unchanged")
@@ -385,11 +441,16 @@ def _reconcile_reel(root: Path) -> list[str]:
             return (st.get(str(i["id"])) != "love", i.get("cat") != old.get("cat"),
                     i.get("vertical") != old.get("vertical"), -i["id"])
         new = sorted(fit, key=rank)[0]
-        mid = (new["start"] + new["end"]) / 2
-        x_in = max(0.0, min(new["dur"] - span - 0.05, mid - span / 2))
         changes.append(f"shot {n}: {x['file']} was un-picked, so it now uses #{new['id']} {new['file']}")
-        x.update(file=new["file"], **{"in": round(x_in, 3)}, x=None if new.get("vertical") else 0.5,
-                 scale=None, y=None, note=f"auto: replaced {x['file']} (no longer picked)")
+        note = f"auto: replaced {x['file']} (no longer picked)"
+        if new.get("still"):
+            x.update(still_shot(new), note=note)
+        else:
+            mid = (new["start"] + new["end"]) / 2
+            x_in = max(0.0, min(new["dur"] - span - 0.05, mid - span / 2))
+            x.update(file=new["file"], **{"in": round(x_in, 3)}, x=None if new.get("vertical") else 0.5,
+                     scale=None, y=None, note=note)
+            x.pop("kb", None)
         used.add(new["file"])
     if changes and any("now uses" in c for c in changes):
         body = {k: v for k, v in sh.items() if k not in ("saved",)}
@@ -412,6 +473,22 @@ def _reconcile_reel(root: Path) -> list[str]:
         body["state"] = state
         save_section(root, "shots", body)
     return changes
+
+
+def still_shot(it: dict) -> dict:
+    """The shot keys a photo's catalogue entry sets: in 0, normal speed, no ramp or
+    reverse, the crop as x/y (a placed 9:16 window), and its Ken Burns move."""
+    c = it.get("crop") or {}
+    kb = it.get("kenburns")
+    d = {"file": it["file"], "in": 0.0, "speed": 1, "ramp": None, "reverse": False, "scale": None,
+         "x": round(float(c.get("x", 0.5)), 3), "y": round(float(c.get("y", 0.5)), 3)}
+    if kb in KB_MOVES:
+        d.update(kb=kb, zoom=True)
+    elif kb in ("off", "none", False):
+        d.update(kb=None, zoom=False)
+    else:
+        d.update(kb=None, zoom=True)
+    return d
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -1052,7 +1129,8 @@ def locate(path, lenient: bool = False) -> dict:
         os.path.normcase(str(data)).encode("utf-8")).hexdigest()[:12]
     name = pj.get("name") or (Path(footage).name if footage else "") or proj.name
     return {"id": str(pid), "name": str(name), "dir": proj, "data": data, "open_path": open_path,
-            "footage": footage, "created": pj.get("created"), "legacy": not (proj / PROJECT).is_file() or pj == {}}
+            "footage": footage, "created": pj.get("created"), "legacy": not (proj / PROJECT).is_file() or pj == {},
+            "photos": pj.get("photos", True) is not False}
 
 
 _id_lock = threading.RLock()
@@ -1103,7 +1181,8 @@ def _same_id_elsewhere(info: dict) -> bool:
 def project_public(info: dict) -> dict:
     """GET /api/project: the active project as the pages see it."""
     return {"id": info["id"], "name": info["name"], "path": str(info["dir"]), "footage": info["footage"],
-            "data": info["data"].name, "data_path": str(info["data"])}
+            "data": info["data"].name, "data_path": str(info["data"]), "photos": info.get("photos", True),
+            "legacy": bool(info.get("legacy"))}
 
 
 class Studio:
@@ -1392,12 +1471,14 @@ def check_new(name, footage, parent=None, music=None) -> tuple[str, Path, Path, 
     return name, src.resolve(), folder, (mus.resolve() if mus else None)
 
 
-def create_project(name, footage, parent=None, music=None) -> dict:
-    """Validate, then studio_setup.create_project; returns the new project's info."""
+def create_project(name, footage, parent=None, music=None, photos=True) -> dict:
+    """Validate, then studio_setup.create_project; returns the new project's info.
+    photos: catalogue the footage folder's photos too (project.json "photos")."""
     name, src, folder, mus = check_new(name, footage, parent, music)
     mod = _setup_module()
     try:
-        made = mod.create_project(name, str(src), parent=str(folder.parent), music=str(mus) if mus else None)
+        made = mod.create_project(name, str(src), parent=str(folder.parent), music=str(mus) if mus else None,
+                                  photos=photos is not False)
     except (ValueError, OSError, SystemExit) as e:
         raise ValueError(f"could not create the reel: {e}")
     return locate(made or folder)
@@ -1756,6 +1837,22 @@ class Handler(SimpleHTTPRequestHandler):
             if steps and known and any(s not in known for s in steps):
                 return self._json(400, {"error": f"unknown setup step in {steps}; steps are {', '.join(known)}"})
             return self._start(lambda: start_job(self.project, "setup", "run_setup", steps=steps))
+        if route == "/api/project/photos":
+            # include or leave out the footage folder's photos; the catalogue follows at the
+            # next setup run (the page offers to run it)
+            on = body.get("on")
+            if not isinstance(on, bool):
+                return self._json(400, {"error": "on must be true or false"})
+            if not (self.project["dir"] / PROJECT).is_file():
+                return self._json(400, {"error": "this reel has no project.json (an older project): photos cannot be turned on here"})
+            try:
+                _setup_module().set_photos(self.project["dir"], on)
+            except (ValueError, OSError) as e:
+                return self._json(400, {"error": str(e)})
+            except SetupUnavailable as e:
+                return self._json(503, {"error": str(e)})
+            self.project["photos"] = on
+            return self._json(200, dict(project_public(self.project), ok=True))
         if route == "/api/song":
             p = body.get("path")
             f = Path(p.strip().strip('"')).expanduser() if isinstance(p, str) and p.strip() else None
@@ -1854,7 +1951,8 @@ class Handler(SimpleHTTPRequestHandler):
         if busy:
             return self._json(409, {"error": f"{cur['name']} is still rendering ({busy}): wait for it or cancel it first"})
         try:
-            info = create_project(body.get("name"), body.get("footage"), body.get("parent"), body.get("music"))
+            info = create_project(body.get("name"), body.get("footage"), body.get("parent"), body.get("music"),
+                                  body.get("photos", True) is not False)
         except SetupUnavailable as e:
             return self._json(503, {"error": str(e)})
         except ValueError as e:
@@ -1956,13 +2054,13 @@ def serve(root: Path | None, port: int, open_browser: bool) -> int:
 
 
 def cmd_new(footage: Path, name: str | None, parent: Path | None, music: Path | None,
-            port: int, open_browser: bool) -> int:
+            port: int, open_browser: bool, photos: bool = True) -> int:
     """Make a reel project from a footage folder, then serve it while setup runs in the
     server (so the pages show its progress)."""
     name = name or default_name(footage.resolve())
     # absolute: a Studio already running elsewhere has its own working folder
     body = {"name": name, "footage": str(footage.resolve()), "parent": str(parent.resolve()) if parent else None,
-            "music": str(music.resolve()) if music else None}
+            "music": str(music.resolve()) if music else None, "photos": photos}
     httpd = _bind(port)
     if httpd is None:                               # a Studio is open: it makes the project
         code, r = _post_running(port, "/api/projects/new", body)
@@ -2038,6 +2136,11 @@ def shot_lines(shots: list[dict]) -> list[str]:
     out = []
     for i, s in enumerate(shots, 1):
         opts = []
+        still = is_still(s.get("file"))
+        if still:
+            # a photo has no in-point, speed, ramp or direction (the engine would ignore them
+            # with a warning): only its crop, its hold and its Ken Burns move
+            s = dict(s, **{"in": 0.0}, speed=None, ramp=None, reverse=None)
         if s.get("x") is not None:
             opts.append(f"x={float(s['x']):.3f}")
         if s.get("scale") not in (None, 1, 1.0) or s.get("y") is not None:
@@ -2046,6 +2149,8 @@ def shot_lines(shots: list[dict]) -> list[str]:
             opts.append(f"y={float(s['y']):.3f}")
         if s.get("zoom") is False:
             opts.append("zoom=off")
+        elif still and s.get("kb") in KB_MOVES:
+            opts.append(f"kb={s['kb']}")
         if s.get("speed") not in (None, 1, 1.0):
             opts.append(f"speed={float(s['speed']):.3f}")
         if s.get("trans") and s["trans"] != "cut" and i > 1:
@@ -2303,6 +2408,7 @@ def main(argv=None) -> int:
     n.add_argument("--name", help="the reel's name (default: the footage folder's name)")
     n.add_argument("--parent", type=Path, help=f"where the project folder goes (default: {default_parent()})")
     n.add_argument("--music", type=Path, help="the song (mp3, m4a, wav, aac, flac); can be chosen later")
+    n.add_argument("--no-photos", action="store_true", help="catalogue the videos only (photos can be turned on later)")
     s = sub.add_parser("serve", help="open the Studio")
     s.add_argument("root", type=Path, nargs="?", default=None,
                    help="a project folder or data folder (e.g. Chandertal_reels/picker); none: the Projects page")
@@ -2323,7 +2429,7 @@ def main(argv=None) -> int:
     if a.cmd == "serve":
         return serve(a.root, a.port, not a.no_browser)
     if a.cmd == "new":
-        return cmd_new(a.footage, a.name, a.parent, a.music, a.port, not a.no_browser)
+        return cmd_new(a.footage, a.name, a.parent, a.music, a.port, not a.no_browser, not a.no_photos)
     if a.cmd == "setup":
         return cmd_setup(a.project, a.steps)
     return build(a.master, a.output, a.source, a.dry_run, extra)

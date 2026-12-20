@@ -232,9 +232,35 @@
       const d = by[it.file] || (by[it.file] = { file: it.file, proxy: window.STUDIO.proxyOf(it.file, catalogue), dur: it.dur,
         vertical: it.vertical, hdr: it.hdr, light: it.light, subject: it.subject, ids: [], windows: [], previews: [], love: false });
       d.ids.push(it.id); d.windows.push([it.start, it.end]); d.previews.push(it.clip); d.love = d.love || mark === "love";
+      if (it.still) window.STUDIO.asStill(d, it);
     }
     return Object.values(by).sort((a, b) => (b.love - a.love) || (a.ids[0] - b.ids[0]));
   };
+  // Photos. A catalogue entry with still:true is a photo: its window is the hold (0..end),
+  // crop {x,y} the centre of its 9:16 window, kenburns its move (in, out, left, right, off).
+  // Its browser copy is a still video PROXY_STILL s long, so every page seeks and crops it
+  // like a clip; dur is set to that length so no page slows or trims a photo to fit.
+  const STILL_RE = /\.(jpe?g|png|webp|tiff?|bmp|heic|heif|hif|avif|dng|cr2|cr3|nef|arw|raf|orf|rw2|pef|srw)$/i;
+  window.STUDIO.PROXY_STILL = 10;
+  window.STUDIO.KB = ["in", "out", "left", "right"];
+  window.STUDIO.isStill = f => STILL_RE.test(String(f || ""));
+  window.STUDIO.asStill = function (d, it) {
+    d.still = true; d.hold = +(it.end - it.start).toFixed(3); d.crop = it.crop || null; d.kenburns = it.kenburns || "in";
+    d.dur = window.STUDIO.PROXY_STILL;
+    return d;
+  };
+  // The shot keys a photo sets when it goes into a shot (studio.py still_shot is the same rule).
+  window.STUDIO.stillShot = function (c) {
+    const cr = c.crop || {}, kb = c.kenburns;
+    const o = { file: c.file, in: 0, speed: 1, ramp: null, reverse: false, scale: null,
+                x: +(cr.x == null ? 0.5 : cr.x).toFixed(3), y: +(cr.y == null ? 0.5 : cr.y).toFixed(3) };
+    if (window.STUDIO.KB.includes(kb)) Object.assign(o, { kb, zoom: true });
+    else if (kb === "off") Object.assign(o, { kb: null, zoom: false });
+    else Object.assign(o, { kb: null, zoom: true });
+    return o;
+  };
+  // A small "Photo" badge for a preview (Graphite: one quiet label, no colour).
+  window.STUDIO.photoBadge = () => '<span class="photo-badge" title="A photo: held on screen with a slow Ken Burns move">Photo</span>';
 
   function state(s) {
     const o = {};
