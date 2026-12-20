@@ -4,12 +4,11 @@ This is the single reference for continuing development of reelmaker. It assumes
 history. Read it top to bottom once. After that, use the table of contents to look things up.
 
 Every name in this guide (file, function, option, JSON key) was taken from the code.
-`[looks-pro]` marks anything that exists only on branch `looks-pro` and not yet on `main`.
 Where something was not verified, the text says so.
 
 Companion documents in the repo: `README.md` (user-facing features and measurements),
 `CLAUDE.md` (short working notes and ffmpeg gotchas), `DEVELOPMENT.md` (pre-repo build
-history and bug table), `reelmaker/looks/README.md` (own looks) `[looks-pro]`,
+history and bug table), `reelmaker/looks/README.md` (own looks),
 `reelmaker/studio_web/LOOK_FORMAT.md` (Studio look JSON).
 
 ---
@@ -57,12 +56,12 @@ The tool is project-independent. Each reel is a project folder (default
 
 | Item | State |
 |---|---|
-| `main` | `2f64c93` (Graphite UI). Same as `origin/main`. |
-| `looks-pro` | `45bca7a`. It is `main` plus 15 colour/looks commits (`2d0dec3`..`45bca7a`). **Pushed to `origin/looks-pro`, not merged into main.** Worked on in the worktree `C:/Users/visha/OneDrive/Documents/GitHub/reelmaker-looks`. |
+| `main` | `c576e26` (merge of `looks-pro`), pushed to `origin/main` after this guide edit. `main` is the single current state. |
+| `looks-pro` | Merged into `main` in `c576e26`; the branch can be deleted. |
 | Test suite | None. Verification is measured by hand (section 12). |
 | Toolchain seen on the dev machine | Python 3.12.10, ffmpeg 8.1.1 (gyan.dev full build), Windows 11 |
 
-**What exists only on looks-pro** (`git diff --stat main..looks-pro`: 27 files, +2849/-171):
+**Most recent major change: the colour pipeline (merged 2026-12-20)** (27 files, +2849/-171 against the previous `main`):
 
 - New: `reelmaker/lookgen.py` (1192 lines), `reelmaker/looks/README.md`, and 13 recipes `reelmaker/looks/*.json`.
 - Changed:
@@ -77,10 +76,8 @@ The tool is project-independent. Each reel is a project folder (default
   - `studio_setup.py`: `_loop_filters(..., info)`.
   - `studio_web/LOOK_FORMAT.md`: the "Finishing" section.
   - `CLAUDE.md` and `README.md`: the colour pipeline and new gotchas.
-- Not in git: `_looks_review/` in the worktree, the look comparison sheet and candidate cubes.
-  It is excluded through the shared `.git/info/exclude`.
-
-All Studio HTML, JS and CSS is identical on both branches.
+- Not in git: the `reelmaker-looks` worktree holds `_looks_review/` (git-excluded: comparison sheet,
+  candidate cubes, test frames).
 
 ---
 
@@ -89,7 +86,7 @@ All Studio HTML, JS and CSS is identical on both branches.
 ### Requirements
 
 - **Python** 3.10+ (README). The dev machine runs 3.12.
-- **ffmpeg and ffprobe on PATH**, ffmpeg 8.x. The code relies on ffmpeg-8 behaviour (`crop` has no `eval`) and works around ffmpeg 8.1.1 bugs (`squeezev`). Needed filters: zscale, lut3d, lut1d, xfade, minterpolate, loudnorm, subtitles (libass). Optional filters: libvidstab for `--stabilise`; libplacebo plus a Vulkan device for GPU HDR tone mapping `[looks-pro]`.
+- **ffmpeg and ffprobe on PATH**, ffmpeg 8.x. The code relies on ffmpeg-8 behaviour (`crop` has no `eval`) and works around ffmpeg 8.1.1 bugs (`squeezev`). Needed filters: zscale, lut3d, lut1d, xfade, minterpolate, loudnorm, subtitles (libass). Optional filters: libvidstab for `--stabilise`; libplacebo plus a Vulkan device for GPU HDR tone mapping.
 - **pip** (`requirements.txt`):
 
 ```
@@ -114,7 +111,7 @@ How each dependency degrades when missing:
 | pillow-heif / rawpy | no | Those files are dropped, with an install hint from `decode.install_hint`. |
 | exifread | no | RAW capture time falls back to the filename, then the file mtime. |
 | libvidstab | no | `--stabilise` is ignored with a warning (`stabilise.available()`). |
-| libplacebo + Vulkan `[looks-pro]` | no | `vfx.libplacebo_ok()` fails and the zscale + `tonemap=hable` fallback is used. `REELMAKER_NO_LIBPLACEBO=1` forces the fallback. |
+| libplacebo + Vulkan | no | `vfx.libplacebo_ok()` fails and the zscale + `tonemap=hable` fallback is used. `REELMAKER_NO_LIBPLACEBO=1` forces the fallback. |
 | faster-whisper | no | `--transcribe` prints a note and is skipped. |
 
 There is no `pyproject.toml` or `setup.py`. Run everything from the repo root.
@@ -220,7 +217,7 @@ Studio (python -m reelmaker.studio serve, 127.0.0.1:8765)
 | `cli.py` | argparse (`_parser`), validation (`_check_args`), cache keys (`_cache_options`), orchestration (`main`), captions assembly (`_build_cues`) |
 | `ffutil.py` | Holds the ffmpeg/ffprobe paths (`FFMPEG`, `FFPROBE`), plus `check_tools`, `run`, `probe` (memoised in `_PROBE_CACHE`), `MediaInfo`, `pcm_mono`, `probe_audio_duration`, `collect_media` and the extension tables. Not the only caller: `analyze`, `render`, `vfx`, `cli`, `meta`, `stabilise`, `studio` (`make_proxy` calls the literal `"ffmpeg"`), `studio_setup` and `lookgen` also run ffmpeg/ffprobe directly with `subprocess`. |
 | `cache.py` | Analysis pickles in `~/.cache/reelmaker/<sha1>.pkl` (`load`, `save`, `clear`, `CACHE_VERSION`) |
-| `analyze.py` | One streaming decode per clip: per-frame scalars, shots/cuts, subject, faces, horizon, scene colour, `[looks-pro]` exposure statistics. `Candidate`, `candidates()` |
+| `analyze.py` | One streaming decode per clip: per-frame scalars, shots/cuts, subject, faces, horizon, scene colour, exposure statistics. `Candidate`, `candidates()` |
 | `beats.py` | Onset envelope, tempo, phase-locked beat grid, downbeats, sections (`BeatGrid`, `analyze_music`, `cut_plan`) |
 | `compose.py` | Horizon and roll tracking (`HorizonTrack`, `track_horizon`), 9:16 crop placement (`crop_window`, `manual_window`) |
 | `faces.py` | Haar face detection (`FaceTrack`, `detect`). Optional. |
@@ -230,15 +227,15 @@ Studio (python -m reelmaker.studio serve, 127.0.0.1:8765)
 | `motion.py` | Speed ramps (`Ramp`, `keyframes`, `setpts_expr`, `resolve_ramps`), drops, punch-ins (`plan_punches`, `pulse_sum`) |
 | `edit.py` | Editing decisions: `Segment`, `EditPlan`, `build_plan`, `build_shot_plan`, `parse_shots`, `_blend`, `_assign_transitions`, `add_loop_tail`, `resolve_lut` |
 | `styles.py` | Named presets (`Style`, `STYLES`, `get`) |
-| `vfx.py` | Filter-string builders: transitions (`HEAD_EFFECTS`, `XFADE`, `head_filters`), retime, tone mapping, gamut, LUTs, `[looks-pro]` 16-bit block, generated LUTs, auto exposure, shoulder, halation/bloom, light leaks, sky, tracking |
+| `vfx.py` | Filter-string builders: transitions (`HEAD_EFFECTS`, `XFADE`, `head_filters`), retime, tone mapping, gamut, LUTs, 16-bit block, generated LUTs, auto exposure, shoulder, halation/bloom, light leaks, sky, tracking |
 | `render.py` | Builds and runs the ffmpeg graphs: `RenderOptions`, `_video_chain`, `_finish_filters`, `build_graph`, `_render_shots` (shot cache), `_render`, audio, encode, `resolve_look`, `look_report`, `music_offset` |
 | `captions.py` | ASS subtitle generation (`write_ass`, `parse_srt`, `beat_cues`, `chunk_script`, `place_cards`, `tracked_cues`, `transcribe`) |
-| `lookgen.py` `[looks-pro]` | Own creative looks: JSON recipe to OKLab transform to baked `.cube`, plus an acceptance `check`. Standalone; nothing imports it. |
+| `lookgen.py` | Own creative looks: JSON recipe to OKLab transform to baked `.cube`, plus an acceptance `check`. Standalone; nothing imports it. |
 | `studio.py` | Studio server, projects registry, master.json save model, API, `Renderer` (render/export queue), `prepare_build`, `shot_lines`, proxies, `PROFILES`, `FILM_LOOKS` |
 | `studio_setup.py` | Project creation and setup steps (scan, analyse, loops, demos, song), analysis worker |
 | `studio_web/` | Static Studio pages (section 9) |
 | `luts/` | 5 bundled film LUTs (t3mujinpack, MIT) + `LICENSE-t3mujinpack.txt` + README |
-| `looks/` `[looks-pro]` | 13 look recipes + README |
+| `looks/` | 13 look recipes + README |
 
 ---
 
@@ -306,12 +303,12 @@ Every section has `state` (the browser localStorage keys of that section, as str
 `trans`, `ramp {preset, hit[, auto, ...]}`, `reverse`, `note`, and
 `fx {lut, motion_blur, base, exposure, warmth}`.
 - `fx.lut`: missing means follow the reel, `false` means none, `{name, value}` means the shot's own look.
-- `base`, `exposure` and `warmth` are read by the server on `[looks-pro]` only.
+- `base`, `exposure` and `warmth` are read by the server.
 
 **Reel look** (`shots.look`, documented in `studio_web/LOOK_FORMAT.md`):
 - `film {on, name, value}`: a bundled LUT id and its strength.
 - `motion_blur`: `light`, `off`, or absent (auto).
-- `[looks-pro]` finishing keys: `base`, `highlights`, `halation {on,value}`, `bloom {on,value}`.
+- finishing keys: `base`, `highlights`, `halation {on,value}`, `bloom {on,value}`.
   No page sets these yet; the build passes them through when present.
 
 Server validation runs in `studio._check_payload`.
@@ -324,22 +321,22 @@ Server validation runs in `studio._check_payload`.
 | RAW/HEIC conversions | `~/.cache/reelmaker/converted/<stem>_<sha1[:20]>.jpg` | path, size, mtime, RawOptions, JPEG_QUALITY | `--clear-cache` (`decode.clear_converted`) |
 | Stabilised clips | `~/.cache/reelmaker/stabilised/<stem>_<sha1[:20]>.mp4` (+`.trf`) | path, size, mtime, `StabiliseOptions.key()` | `--clear-cache` (`stabilise.clear_cache`) |
 | Rendered shots | `%LOCALAPPDATA%/reelmaker/shots/<key24>.mkv` + `.ok` (or `~/.cache/reelmaker/shots`; `--shot-cache DIR`) | sha1 of `SHOT_CACHE_VERSION`, chain text, input args, src path, size, mtime_ns, size@fps | LRU prune to 8 GB (`RenderOptions.cache_gb`); not by `--clear-cache` |
-| Generated grade/base LUTs `[looks-pro]` | in the shot cache root (parallel) or the render workdir: `reelmaker_grade_<sha16>.cube`, `reelmaker_base_<sha16>.cube`, `reelmaker_shoulder_v4.cube` | content hash / fixed versioned name | Shot-cache root: only grade cubes are pruned (`_prune_grades`: not listed in any `.ok`, older than 6 h); `reelmaker_base_*.cube` and `reelmaker_shoulder_v4.cube` accumulate there forever. Render workdir: all generated cubes are deleted at the end of the render (tmpdir removal, or the cleanup list when the workdir is the captions folder). |
+| Generated grade/base LUTs | in the shot cache root (parallel) or the render workdir: `reelmaker_grade_<sha16>.cube`, `reelmaker_base_<sha16>.cube`, `reelmaker_shoulder_v4.cube` | content hash / fixed versioned name | Shot-cache root: only grade cubes are pruned (`_prune_grades`: not listed in any `.ok`, older than 6 h); `reelmaker_base_*.cube` and `reelmaker_shoulder_v4.cube` accumulate there forever. Render workdir: all generated cubes are deleted at the end of the render (tmpdir removal, or the cleanup list when the workdir is the captions folder). |
 | Placed LUT copies | `lut_<sha1[:16]>.cube` in the workdir or cache root | content | cache root: never; workdir: deleted with the render's other temp files |
-| Baked own looks `[looks-pro]` | `~/.cache/reelmaker/looks/<size>/<name>.cube` | recipe-sha1 header | delete by hand |
+| Baked own looks | `~/.cache/reelmaker/looks/<size>/<name>.cube` | recipe-sha1 header | delete by hand |
 | ffprobe | in-process `ffutil._PROBE_CACHE` | path, size, mtime | process exit |
 
 The `options` part of the analysis key is built by `cli._cache_options`, joined with `|`:
 - `stab=<stabilised file name>`
 - `nofaces`
 - videos only: `cut=<g>` when `--cut-sensitivity` is not 6.0; `tm=<name>` when `--tonemap` is not `auto`;
-  `[looks-pro]` otherwise `tm=cpu` when `vfx.libplacebo_ok()` is false
+  otherwise `tm=cpu` when `vfx.libplacebo_ok()` is false
 - RAW/HEIC: `raw=<auto_bright>,<camera_wb>,<max_edge>` when not the default
 
 The empty string is meant to be the default run. The Studio worker (`studio_setup._analyse_one`)
 always uses `cache.load(p, "")` / `cache.save(p, a, "")` with `analyze.analyze_media(p)`.
 
-**Known mismatch `[looks-pro]`:** on a machine where `vfx.libplacebo_ok()` is False, the CLI keys
+**Known mismatch:** on a machine where `vfx.libplacebo_ok()` is False, the CLI keys
 default video analyses with `tm=cpu`, but the Studio worker saves them under `""`. Every Studio
 build then re-analyses each clip, and the Studio's `""` pickles are never used by the CLI. Possible
 fixes: have the Studio worker use `cli._cache_options`-equivalent logic, or drop `tm=cpu` from the key.
@@ -369,13 +366,13 @@ Errors are `SystemExit("<path>:<line>: ...")`.
 | `trans=` / `transition=` | any name in `vfx.ALL_TRANSITIONS` | transition into this shot. It is locked (`trans_locked`). `dissolve` is rewritten to `fade`. Ignored on shot 1. |
 | `ramp=` | `smash\|bounce\|rush[@seconds]` | speed ramp; without `@` the hit goes on a beat |
 | `reverse=` | on/off | play backwards (dropped on ramps) |
-| `fx=` | on/off | off: no grade LUT, sharpen, fringe, vignette, grain or halation/bloom on this clip. Still applied `[looks-pro]`: base correction (`base_ev` + exposure/warmth nudges), the film LUT and the highlight shoulder (section 7.2 step 9). |
+| `fx=` | on/off | off: no grade LUT, sharpen, fringe, vignette, grain or halation/bloom on this clip. Still applied: base correction (`base_ev` + exposure/warmth nudges), the film LUT and the highlight shoulder (section 7.2 step 9). |
 | `grade=` | `auto\|off\|custom` | with `gsat=` 0..3, `gcon=` -1000..1000, `gwarm=` -1..1, `gbri=` -1..1 (hard errors outside these ranges) |
 | `blur=` | `default\|auto\|light\|off` | motion blur on sped-up shots |
 | `lut=` | `on\|off\|name[@s]\|path.cube[@s]` | off: skip the reel LUT. A name is a bundled stem in `reelmaker/luts/`; a path is relative to the shot list. |
-| `base=` `[looks-pro]` | on/off | automatic exposure correction |
-| `exposure=` `[looks-pro]` | -2..2 stops | nudge added to `base_ev` |
-| `warmth=` `[looks-pro]` | -1..1 (log2 R/B, + is warmer) | white-balance nudge |
+| `base=` | on/off | automatic exposure correction |
+| `exposure=` | -2..2 stops | nudge added to `base_ev` |
+| `warmth=` | -1..1 (log2 R/B, + is warmer) | white-balance nudge |
 
 The Studio writes this format with `studio.shot_lines()`:
 `<name> <in:7.3f> <dur:.4f> [x=] [scale=] [y=] [zoom=off] [speed=] [trans=] [ramp=p@h] [reverse=on] [lut=off|lut=id@v] [blur=] [base=off] [exposure=±x.xxx] [warmth=±x.xxx]   # <i> <note>`.
@@ -387,17 +384,17 @@ The Studio writes this format with `studio.shot_lines()`:
 
 | Key | Meaning |
 |---|---|
-| `enabled` | `false` turns off sharpen, vignette, grain, fringe, grade ops and the legacy glow. `[looks-pro]` It does **not** turn off the base correction, the film LUT or the highlight shoulder (gated only by `base`/`highlights`), nor explicitly set `halation`/`bloom`. |
+| `enabled` | `false` turns off sharpen, vignette, grain, fringe, grade ops and the legacy glow. It does **not** turn off the base correction, the film LUT or the highlight shoulder (gated only by `base`/`highlights`), nor explicitly set `halation`/`bloom`. |
 | `auto_grade` | `false` turns off style contrast and the scene grade |
 | `motion_blur` | `auto` (default), `light`, `off` |
 | `saturation`, `warmth`, `contrast`, `brightness`, `vignette`, `sharpen`, `glow`, `grain` | each `{"on":bool,"value":num}`. Off gives the neutral value; a bad value gives the style value. `glow.on` also drives bloom; `grain.on` drives fringe. |
-| `base` `[looks-pro]` | flag, default on. false = no automatic exposure correction. |
-| `highlights` `[looks-pro]` | flag, default on. false = no highlight shoulder. |
-| `halation`, `bloom` `[looks-pro]` | `{on,value}`, clamped to 0..1.5. Independent of `enabled`. If absent, the legacy glow/bloom applies, but only when enabled. |
+| `base` | flag, default on. false = no automatic exposure correction. |
+| `highlights` | flag, default on. false = no highlight shoulder. |
+| `halation`, `bloom` | `{on,value}`, clamped to 0..1.5. Independent of `enabled`. If absent, the legacy glow/bloom applies, but only when enabled. |
 
 Studio builds always send `{"enabled":false,"auto_grade":false}` plus `motion_blur` and the finishing keys
 (only when the master's `shots.look` sets them). `resolve_look` defaults `base` and `highlights` to True, so
-**every Studio build on looks-pro gets the automatic exposure correction and the highlight shoulder**, even
+**every Studio build gets the automatic exposure correction and the highlight shoulder**, even
 though no page exposes them yet. Turn them off with `look.base:false` / `look.highlights:false` (or `base=off`
 per shot).
 
@@ -409,7 +406,7 @@ cards never apply to Studio reels; a blend in a Studio reel comes only from a sh
 
 `--look-report FILE` writes `render.look_report(...)` as JSON and exits without rendering.
 
-### 4.7 LUT sidecars `[looks-pro]`
+### 4.7 LUT sidecars
 
 A file `<lut>.json` beside a `.cube`, read by `vfx.lut_meta()`. Its only key is `"shoulder": false`,
 which skips the highlight shoulder after that LUT when it runs at strength ≥ `vfx.SHOULDER_BYPASS_MIN` (0.5).
@@ -423,7 +420,7 @@ which skips the highlight shoulder after that LUT when it runs at strength ≥ `
 its JSON as a sidecar, find no `shoulder` key, and keep the shoulder on. To bypass the shoulder for a film
 LUT, its sidecar must contain `"shoulder": false`, and the LUT must run at strength ≥ 0.5.
 
-### 4.8 Look recipe format `[looks-pro]` (`reelmaker/looks/<name>.json`, `lookgen.load_recipe` -> `Look`)
+### 4.8 Look recipe format (`reelmaker/looks/<name>.json`, `lookgen.load_recipe` -> `Look`)
 
 - Required: `name`, `title`, `mood` (one of `lookgen.MOODS = ("teal-orange","moody","vivid")`). Optional: `description`.
 - Tone: `contrast` (S-curve on OKLab L about `MID_L`), `mid`, `lift`, `dim`, `chroma_follow`.
@@ -483,7 +480,7 @@ All of this happens in `cli.main`.
 
 Key CLI defaults:
 - `-s punchy`, `-o reel.mp4`, `--order score`, `--compose thirds`, `--comp-zoom 1.25`, `--cut-sensitivity 6.0`.
-- `--tonemap auto` `[looks-pro]` (`hable` on main).
+- `--tonemap auto`.
 - `--fps 30`, `--crf 19`, `--preset medium`, `--loudness -14`, `--source-gain -1`, `--film-look 1.0`, `--lut-strength 1.0`, `--seed 0`, `--variants 1`.
 
 The full list is in `cli._parser()`; use `python -m reelmaker -h`.
@@ -493,19 +490,19 @@ The full list is in `cli._parser()`; use `python -m reelmaker -h`.
 - Decode settings:
   - `_stream_frames` decodes at `ANALYSIS_FPS=8`, fixed 384x216 (so vertical footage is squashed), rgb24, with tone mapping **after** the downscale. stderr goes to DEVNULL.
   - HDR (transfer `smpte2084`/`arib-std-b67` only) goes through `vfx.tonemap_filters`.
-  - `[looks-pro]` Wide-gamut SDR (`color_primaries == bt2020` and not HDR) goes through `vfx.gamut_filters`. This is the same conversion as the renderer.
+  - Wide-gamut SDR (`color_primaries == bt2020` and not HDR) goes through `vfx.gamut_filters`. This is the same conversion as the renderer.
 - Per-frame measures: sharpness (Laplacian), mean luma, blown/highlight/crushed shares, contrast, motion (frame diff), interest map, saturation, RGB mean.
-  `[looks-pro]` `_ExposureAcc`: a linear BT.709 luma histogram plus a log2 average over pixels that are neither clipped nor near black.
+  `_ExposureAcc`: a linear BT.709 luma histogram plus a log2 average over pixels that are neither clipped nor near black.
 - Cuts: `spike = (raw - median_filter(raw,9)) / (median|raw - baseline| + 1e-5) > cut_sensitivity`, at least 0.4 s apart.
   Shots are the pieces of at least 0.5 s between cuts (the analysis covers at most 600 s).
 - Detection at 2 fps (`DETECT_EVERY=4`): faces (`faces.detect`) and horizon (`compose.track_horizon(aspect=)`). The subject is blended toward a confident face.
 - Scene colour:
   - `warmth = log2((R+4)/(B+4))`.
   - `classify_scene` checks in order: night, blue, golden, overcast, else daylight.
-  - `[looks-pro]` `base_ev = vfx.auto_exposure(log_avg, p995, highlight_share, label)`, section 7.3.
+  - `base_ev = vfx.auto_exposure(log_avg, p995, highlight_share, label)`, section 7.3.
 - `quality = 0.32 sharp + 0.20 bell(motion) + 0.19 exposure + 0.13 stability + 0.09 audio + 0.07 face`, smoothed.
 - Stills: `analyze_still` runs `decode.ensure_renderable` and measures one frame with a 10 s nominal length. Quality is redistributed because a photo has no motion or audio.
-- `ClipAnalysis` (pickled) fields: `info`, the per-frame arrays, `cuts`, `subject_x/y`, `face`, `horizon`, `colour`, `shots`, `is_still`, `capture_time`, `place`, `source_path`, `[looks-pro] gamut_709`.
+- `ClipAnalysis` (pickled) fields: `info`, the per-frame arrays, `cuts`, `subject_x/y`, `face`, `horizon`, `colour`, `shots`, `is_still`, `capture_time`, `place`, `source_path`, `gamut_709`.
   `path` is the decoded file (the stabilised or converted copy); `label` is the original file name.
 - `candidates(clip, min_len, max_len, stride=0.25)` slides windows inside shots, with a 0.10 s handle.
   Score = `mean quality + 0.08 tanh(6·arc) − 0.25·cuts_inside − edge_pen`.
@@ -533,11 +530,11 @@ The full list is in `cli._parser()`; use `python -m reelmaker -h`.
 - **Composition:** `horizon_y`, `horizon_conf`, `roll`, `face_conf`, `face_x/y`.
 - **Clip info:** `width`, `height`, `fps`, `src_duration`, `label`, `is_still`, `is_hdr`, `scene`, `highlight_share`.
 - **Story:** `is_hook`, `score`, `place`, `new_place`.
-- **Per-clip look:** `fx_enabled`, `grade_mode`, `grade_custom`, `blur_mode`, `lut_enabled`, `lut_path`, `lut_strength`, and `[looks-pro]` `base_ev`, `base_on`, `exposure_nudge`, `warmth_nudge`.
+- **Per-clip look:** `fx_enabled`, `grade_mode`, `grade_custom`, `blur_mode`, `lut_enabled`, `lut_path`, `lut_strength`, and `base_ev`, `base_on`, `exposure_nudge`, `warmth_nudge`.
 
 `EditPlan` holds `segments`, `duration`, `grid` (unshifted), `style` and `places`. `summary()` is the `--dry-run` EDL:
 one line per shot with the time, duration, label, source in-point, transition, zoom, scene and any non-default
-extras (`x/y/s`, `fx:off`, `grade:…`, `blur:`, `reversed`, `lut:…`, `[looks-pro] base:off`, `ev±`, `exposure±`, `warmth±`).
+extras (`x/y/s`, `fx:off`, `grade:…`, `blur:`, `reversed`, `lut:…`, `base:off`, `ev±`, `exposure±`, `warmth±`).
 
 ### 6.2 Automatic edit: `build_plan(analyses, grid, style, *, duration, seed, hook_clip, order, xfade, hook_at, music_start)`
 
@@ -561,7 +558,7 @@ extras (`x/y/s`, `fx:off`, `grade:…`, `blur:`, `reversed`, `lut:…`, `[looks-
     - Zoom follows `style.zoom_mode` (`in`/`out`/`alternate`/`none`). Stills get Ken Burns.
     - Transition: `style.transition`, where `mixed` is `["flash","cut","whip" if style.whip_pan else "cut","dip"][idx % 4]` (whip only for `hype`). Slot 0 is always `cut`. Downbeats force `flash` for flash/mixed styles.
     - Shake when the beat strength is above 0.55.
-    - `_make_segment` copies composition, scene, HDR and `[looks-pro] base_ev` from the analysis.
+    - `_make_segment` copies composition, scene, HDR and `base_ev` from the analysis.
 11. **After selection**: fold short shots, top up to the full duration (the last shot is trimmed to a beat first; in the top-up loop any place change sets `new_place` and gets `whip`, with no ≥2-shot requirement), `_assign_transitions`, recompute `timeline_start` cumulatively.
 
 ### 6.3 Blended transitions
@@ -671,14 +668,14 @@ Frame exactness:
 4. HDR or gamut:
    - If HDR and not the GPU path: `vfx.tonemap_filters(opts.tonemap, out=yuv420p10le|yuv420p)`.
    - Else if wide-gamut SDR: `vfx.gamut_filters(info)`.
-   - `[looks-pro]` `gpu_frame = hdr and tonemap=="auto" and not interp and libplacebo_ok()`.
+   - `gpu_frame = hdr and tonemap=="auto" and not interp and libplacebo_ok()`.
 5. Retime: `vfx.retime`. That is `minterpolate` (mci/aobmc/bidir) for speed < 0.95 with smooth slow motion, else `fps=`; plus `tmix` motion blur for speed > 1.05 (2–5 frames; `light` = 2; none on ramps).
 6. Framing:
    - GPU: `vfx.libplacebo_frame(...)` tone maps, zooms, pans and scales in one pass at 10 bits.
    - Otherwise: `scale` to output × `supersample` (1.45; 1.0 for previews), `setsar=1`, then `zoompan` (`d=1`) with zoom, pan, shake and the beat punch-ins.
 7. Reverse (`tpad`, `trim`, `reverse`) or head hold (`tpad start clone`).
 8. `_look_filters`: `unsharp` (only when the look is enabled, `fx_enabled`, and sharpen > 0.01).
-9. **`_finish_filters`, the 16-bit block** `[looks-pro]`: `vfx.ENTRY_16`, then the parts below, then `vfx.EXIT_16`. If no part applies, the block is omitted.
+9. **`_finish_filters`, the 16-bit block**: `vfx.ENTRY_16`, then the parts below, then `vfx.EXIT_16`. If no part applies, the block is omitted.
    1. **Grade LUT**: `vfx.grade_filters(_scene_ops + _look_ops)` produces `lut3d=file=reelmaker_grade_<sha16>.cube:interp=tetrahedral`. This replaces 8-bit `eq`/`colorbalance`. `_scene_ops` = custom grade, or style contrast × `contrast_damping` + `SCENE_GRADE[scene]`.
    2. **Base correction**: `vfx.base_filters(ev, warm)` produces `lut1d=file=reelmaker_base_<sha16>.cube`. `ev = (seg.base_ev if look.base and seg.base_on else 0) + seg.exposure_nudge`; `warm = seg.warmth_nudge`.
    3. **Chroma fringe**: `rgbashift`, `style.fringe × --film-look`.
@@ -698,7 +695,7 @@ Frame exactness:
 On main, steps 9.1–9.6 do not exist. Instead there are 8-bit `eq`/`colorbalance` from `_scene_filters`,
 plus the old `vfx.halation()`, `bloom()` and `highlight_rolloff()`.
 
-### 7.3 Colour internals `[looks-pro]`
+### 7.3 Colour internals
 
 - `ENTRY_16 = setparams=...bt709...:range=tv,zscale=m=gbr:r=full,format=gbrp16le`
 - `EXIT_16 = setparams=colorspace=gbr:range=pc,zscale=m=709:r=limited:dither=error_diffusion,format=yuv420p`
@@ -724,8 +721,8 @@ plus the old `vfx.halation()`, `bloom()` and `highlight_rolloff()`.
 - `vfx.LIBPLACEBO_TONEMAP`: spline, `peak_detect=0`, `contrast_recovery=0`, `apply_dolbyvision=0`, `gamut_mode=perceptual`, BT.709 tv. Each choice was measured (comments in `vfx.py`).
 - `tonemap_filters(method="auto", out, npl=FALLBACK_NPL=140)`. The CPU path is
   `zscale=t=linear:npl=140 -> format=gbrpf32le -> zscale=p=bt709 -> tonemap=tonemap=<m>:desat=0:peak=<1000/npl> (7.1429) -> zscale=t=bt709:m=bt709:r=tv -> format=<out>`.
-- Studio: proxies (`studio.make_proxy`) use `tonemap_filters()` (auto, libplacebo when available) `[looks-pro]`
-  (main: `"hable"`); the 270x480 picker loops (`studio_setup._loop_filters`) still force `tonemap_filters("hable")`.
+- Studio: proxies (`studio.make_proxy`) use `tonemap_filters()` (auto, libplacebo when available);
+  the 270x480 picker loops (`studio_setup._loop_filters`) still force `tonemap_filters("hable")`.
 - `TONEMAP_ALGORITHMS = ("auto","hable","mobius","reinhard","clip","linear","none")`, mirrored by `--tonemap`.
 - `gamut_filters(info)`: BT.2020 SDR to BT.709 with no tone curve. Untagged transfer is assumed 709 and untagged matrix 2020_ncl, with a warning.
 - HDR plus optical-flow slow motion cannot use libplacebo, so it is tone mapped to 8-bit before minterpolate.
@@ -739,7 +736,7 @@ plus the old `vfx.halation()`, `bloom()` and `highlight_rolloff()`.
   - Music: atrim, auto fade-out `max(0.4, min(1.2, 0.08·dur))`, `adelay`.
   - Ducking: `sidechaincompress` + `amix`.
   - `loudnorm=I=<-14>:TP=-1.5:LRA=11`, or `alimiter` with `--loudness off`.
-- Dead or vestigial code: `render._grade`; and `[looks-pro]` the `damp` parameter of `_look_filters` plus `extra['damp']`
+- Dead or vestigial code: `render._grade`; and the `damp` parameter of `_look_filters` plus `extra['damp']`
   (set from `reel_damp(plan)` in `build_graph` and `_shot_job`, but feeding only that unused parameter). `reel_damp`/`vfx.look_damping`
   survive only to fill `look_report()['glow_damp']` for the Studio preview; halation/bloom use the per-clip `vfx.glow_damping(seg.highlight_share)`.
 
@@ -755,7 +752,7 @@ plus the old `vfx.halation()`, `bloom()` and `highlight_rolloff()`.
 
 ## 8. The look library
 
-### 8.1 Bundled film LUTs (both branches)
+### 8.1 Bundled film LUTs
 
 `reelmaker/luts/`: `velvia_50`, `kodachrome_64`, `astia_100f`, `provia_100f`, `portra_400`.
 - t3mujinpack HaldCLUTs (MIT, `LICENSE-t3mujinpack.txt`), resampled to 33³, sRGB display-referred.
@@ -764,7 +761,7 @@ plus the old `vfx.halation()`, `bloom()` and `highlight_rolloff()`.
 - `.gitignore` ignores `*.cube` except `reelmaker/luts/*.cube`.
 - The user judged them "too basic" on 2026-12-19.
 
-### 8.2 Own looks: `lookgen.py` `[looks-pro]`
+### 8.2 Own looks: `lookgen.py`
 
 - 13 recipes in 3 moods:
   - teal-orange: blockbuster, commercial, sunset_teal, warm_earth
@@ -856,7 +853,7 @@ GET:
 | `/api/exports` | `{exports:[newest 20], presets:{key:label}}` |
 | `/api/look_auto` | per-shot look report (cached in `look_auto.json`; slow on a miss) |
 | `/render/latest.mp4` | latest render (range requests supported) |
-| `/proxy/<file>.mp4` | proxy, made synchronously if missing (`make_proxy`: libx264 crf 27 veryfast, 540 short side, 30 fps; HDR via `tonemap_filters()` auto `[looks-pro]`, `tonemap_filters("hable")` on main) |
+| `/proxy/<file>.mp4` | proxy, made synchronously if missing (`make_proxy`: libx264 crf 27 veryfast, 540 short side, 30 fps; HDR via `tonemap_filters()` auto) |
 | other | static file from the data folder |
 
 POST:
@@ -910,7 +907,7 @@ Progress goes to `setup.json`. Subprocesses run at below-normal priority. Output
 |---|---|---|
 | `scan` | `scan.json` | videos at the top level and one subfolder down; skips files under `MIN_CLIP=1.0` s. Per file: dur, size, vertical, hdr, wide_sdr, lowres, capture time `t`, `trip` (gap > 36 h), loop `key` |
 | `analyse` | `clips.json` | worker subprocess (`_worker`, stdout `@@ {json}` lines). `cache.load(p,"")` and `pick_windows` (up to two 3 s windows). `--quick` (`python -m reelmaker.studio_setup` CLI only; not reachable from `reelmaker.studio setup` or the API) runs in-process with no worker and uses `quick_windows` at 1/3 and 2/3. `step_analyse` runs `step_scan` itself when `scan.json` is missing. **Ids are stable** (picks reference them). Republished after every clip. Entry: `{id,file,clip,start,end,dur,hdr,vertical,lowres,light,when,trip,cat,appeal,subject,issues}` |
-| `loops` | `clips/<key>_<k>.mp4` | 270x480, 30 fps, crf 26. HDR via `tonemap_filters("hable")`; wide-gamut SDR (`scan.json` `wide_sdr`) via `gamut_filters(info)` `[looks-pro]` (main: `gamut_filters()`, and `make_loop` does not probe the file) |
+| `loops` | `clips/<key>_<k>.mp4` | 270x480, 30 fps, crf 26. HDR via `tonemap_filters("hable")`; wide-gamut SDR (`scan.json` `wide_sdr`) via `gamut_filters(info)` |
 | `demos` | `fx/head_*.mp4`, `fx/xf_*.mp4`, `fx/mo_punch.mp4`, `fx/mo_ramp.mp4`, `fx/demos.json` | two good loops from different files |
 | `song` | `audio/full.mp3`, `audio/song.json`, `audio/hits.json`, `fx/pace_*.mp4` | `song_analysis`: beat grid, per-bar band dB, `bar_kinds` (drop/build/quiet/groove), drops, presets. `_set_master_song` saves `shots` (`music.file`, also inside `shots_state`) and `music` `{file, song}`: up to two history copies. Skipped when the master names no song (`_song_file` reads `shots.music.file` or `music.file`; log "no song chosen yet: song step skipped"). `POST /api/song` runs `run_song` (steps `["song"]`). `pace_*.mp4` are rebuilt when the `fx/pace.json` key `{file,start,bpm}` changes |
 
@@ -981,7 +978,7 @@ Shared files:
      (`--punch on` when `shots.punch` is off but `transitions.motion` contains `"punch"`), then adds:
      - `-m song --music-start --music-fade-out` (unless `--no-music`, which is stripped from `extra`),
      - `--keep-audio|--no-keep-audio`,
-     - `--look '{"enabled":false,"auto_grade":false, motion_blur?, [looks-pro] base?, highlights?, halation?, bloom?}'`,
+     - `--look '{"enabled":false,"auto_grade":false, motion_blur?, base?, highlights?, halation?, bloom?}'`,
      - `film_look_args`: `--lut <absolute path to reelmaker/luts/<id>.cube> --lut-strength v` (skipped if `film.on` is false,
        the id is not in `FILM_IDS`, or v ≤ 0.005),
      - `hook_args` (`--hook`, `--hook-dur`),
@@ -1060,7 +1057,7 @@ Environment variables: `REELMAKER_REGISTRY`, `REELMAKER_REELS` (not read by `stu
   2. Add `{id,title,desc,strength}` to `studio.FILM_LOOKS`.
   3. Add a `<id>.json` sidecar with `{"shoulder": false}` only if measured.
   4. Update `luts/README.md`, the licence files and `LOOK_FORMAT.md`.
-- Own look `[looks-pro]`:
+- Own look:
   1. Add `reelmaker/looks/<name>.json`.
   2. Run `lookgen bake`, then `check --frames ... --controls ...`. It must print ALL PASS, including pairwise distinctness.
   3. Run `preview`, add it to the sheet, and let the user pick.
@@ -1230,16 +1227,16 @@ Environment variables: `REELMAKER_REGISTRY`, `REELMAKER_REELS` (not read by `stu
 1. `blend` `all_opacity`: in `normal` mode it weights the **first** input, so strength S needs `1 − S`. In `screen` and the other effect modes use S. Getting this backwards made glow and light leaks work in reverse.
 2. A screen `blend` must run in RGB (`format=gbrp`). In YUV the picture goes magenta.
 3. Auto-inserted YUV↔RGB uses swscale's fast path, which darkens the picture about 3.5 levels. Hence `SWS_PREFIX` on every graph.
-4. `[looks-pro]` A screen blend on gbrp16le with opacity < 1 lifts black (77/255 at 0.3). Pre-scale the layer with `colorchannelmixer` and blend at opacity 1.
-5. `[looks-pro]` `colorlevels` in gbrpf32le does not clamp.
-6. `[looks-pro]` swscale converts 8 to 16 bits as ×256 (white 65280), while zimg expects 65535. Use zscale at both ends and keep them matched.
-7. `[looks-pro]` `lut`/`lutrgb` at 16 bits clamp at 65280. Use `lut1d`, `lut3d` or `curves`.
-8. `[looks-pro]` `zoompan` and `minterpolate` are 8-bit only. HDR shots use libplacebo's per-frame crop instead.
-9. `[looks-pro]` libplacebo `apply_dolbyvision=1` shifts colour on iPhone DV 8.4 clips, so it is off.
+4. A screen blend on gbrp16le with opacity < 1 lifts black (77/255 at 0.3). Pre-scale the layer with `colorchannelmixer` and blend at opacity 1.
+5. `colorlevels` in gbrpf32le does not clamp.
+6. swscale converts 8 to 16 bits as ×256 (white 65280), while zimg expects 65535. Use zscale at both ends and keep them matched.
+7. `lut`/`lutrgb` at 16 bits clamp at 65280. Use `lut1d`, `lut3d` or `curves`.
+8. `zoompan` and `minterpolate` are 8-bit only. HDR shots use libplacebo's per-frame crop instead.
+9. libplacebo `apply_dolbyvision=1` shifts colour on iPhone DV 8.4 clips, so it is off.
 10. `xfade=transition=dissolve` is a random per-pixel dither, not a crossfade. Use `fade`.
 11. `xfade` refuses mismatched timebases, and `concat` emits its own. Pin with `settb=1/fps`.
-12. `[looks-pro]` `eq` and `vignette` are 8-bit only, and `eq`'s fixed-point path takes a code off per call. Hence the grade LUT.
-13. `[looks-pro]` `lut3d` tetrahedral SIMD misreads tightly packed rawvideo when width % 8 ≠ 0. Tests that pipe raw frames need a filter in front (`hflip,hflip`). Renders are unaffected.
+12. `eq` and `vignette` are 8-bit only, and `eq`'s fixed-point path takes a code off per call. Hence the grade LUT.
+13. `lut3d` tetrahedral SIMD misreads tightly packed rawvideo when width % 8 ≠ 0. Tests that pipe raw frames need a filter in front (`hflip,hflip`). Renders are unaffected.
 14. `crop` in ffmpeg 8 has no `eval` option; its x/y expressions are already per frame.
 15. `zoompan` needs `d=1` plus a matching `fps` to pass frames 1:1.
 16. Composition zoom only suits landscape to 9:16. On native vertical footage it throws pixels away.
@@ -1248,11 +1245,11 @@ Environment variables: `REELMAKER_REGISTRY`, `REELMAKER_REELS` (not read by `stu
 19. `asendcmd`+`atempo` drops about 20 ms per command. Ramp audio is resampled in numpy instead.
 20. `minterpolate` stops at the last input timestamp, hence `RETIME_PAD`.
 21. The `-color_*` flags don't reach the H.264 VUI. Use `-x264-params colorprim/transfer/colormatrix`.
-22. `[looks-pro]` zscale error 3074 ("no path between colorspaces") on untagged wide-gamut clips, hence the assumed tags in `gamut_filters`.
+22. zscale error 3074 ("no path between colorspaces") on untagged wide-gamut clips, hence the assumed tags in `gamut_filters`.
 23. VBV bounds one second to bufsize + maxrate (export presets).
 24. Filter-option paths on Windows are awkward. Pass bare file names with `cwd` set (vidstab `.trf`, LUTs, ASS).
 
-lookgen acceptance thresholds `[looks-pro]`:
+lookgen acceptance thresholds:
 - `MID_TINT_MAX` 0.006, `TINT_TOLERANCE` 0.02
 - skin hue drift ≤ 5°, `SKIN_C_RATIO_MIN` 0.7, `TAN_RATIO_MIN` 0.45, `WARM_FOLLOW_TOL` 0.12
 - `BUMP_MAX` 0.15, `BROWN_COOL_MAX` 0.05, `PRIMARY_DL_MIN` −0.12, sky hue 228–290
@@ -1267,11 +1264,11 @@ lookgen acceptance thresholds `[looks-pro]`:
 - `--look-report` returns during the first variant; `--dry-run` still analyses everything.
 - `--track-text` and `--transcribe` each cost a full extra render.
 - `collect_media` accepts any extension for an explicitly named file.
-- `_stream_frames` hides decoder errors, so a failure shows up as "0 frames". `[looks-pro]` prints a warning for that case.
-- `[looks-pro]` `vfx.libplacebo_ok()` costs one ffmpeg launch per process. Without Vulkan, every video's cache key gets `tm=cpu`, so the CLI and the Studio analyse the same clip twice.
+- `_stream_frames` hides decoder errors, so a failure shows up as "0 frames"; a warning is printed for that case.
+- `vfx.libplacebo_ok()` costs one ffmpeg launch per process. Without Vulkan, every video's cache key gets `tm=cpu`, so the CLI and the Studio analyse the same clip twice.
 - `meta.IMAGE_EXTS` duplicates `ffutil.PLAIN_IMAGE_EXTS`. `decode` must never import `ffutil` (circular import).
 - Dead or unused code: `ffutil.gray_frames`, `render._grade`, `_look_filters`' `damp`, `Style.caption_style`, `Style.freeze_hook`, `captions.tracked_cues(fade=)`, the HALD `apply` line in `vfx.lut_filters`.
-- Studio loops still force `"hable"` while proxies use auto tone mapping `[looks-pro]`. Loops are cached; delete `clips/` to rebuild them.
+- Studio loops still force `"hable"` while proxies use auto tone mapping. Loops are cached; delete `clips/` to rebuild them.
 - Hard links need footage and project on the same volume.
 - `studio_setup.default_parent()` ignores `REELMAKER_REELS`.
 - Category labels in `picks.html` `NAMES` and storyboard `CATNAME` are travel-specific leftovers. Unknown categories are title-cased.
@@ -1319,7 +1316,7 @@ These are non-negotiable unless the user changes them.
 
 - **Visual picking.** Never choose shots or looks silently from file names. Show looping 9:16 previews of the exact window, contact sheets or a picker page, and wait for the user's picks before rendering. Variants change one thing at a time. (For the Chandertal reels: videos only, no photos.)
 - **Render only on request.** Saving never renders. Renders start from the Render button, `POST /api/render`, or an explicit build command.
-- **No filters in the Studio; colour only from looks.** Studio builds always pass `{"enabled":false,"auto_grade":false}`. What still applies: motion blur, HDR to SDR, the chosen film LUT, and (looks-pro) base correction and the shoulder (both on by default), plus halation/bloom when set. The user picks looks by eye, per clip or per reel.
+- **No filters in the Studio; colour only from looks.** Studio builds always pass `{"enabled":false,"auto_grade":false}`. What still applies: motion blur, HDR to SDR, the chosen film LUT, base correction and the shoulder (both on by default), plus halation/bloom when set. The user picks looks by eye, per clip or per reel.
 - **Film-look wishes**:
   - studio-grade looks, 20 or more, in 4 moods (teal-orange, moody/muted, vivid/punchy, true film stock);
   - automatic base correction first;
@@ -1340,7 +1337,7 @@ These are non-negotiable unless the user changes them.
 - **Change pages in the repo** (`reelmaker/studio_web/`), never in a project folder. Test on a sandbox, never on the user's live Studio or footage.
 - When asked, Claude fills the clip descriptions (`subject`, `cat`, `appeal`) in `clips.json`, and writes post texts into the master.
 - **Never commit media.** Generated cubes are a cache.
-- **Branch, then merge**: big work goes on a branch (the colour work is on `looks-pro` in a separate worktree). Commit or push only when asked.
+- **Branch, then merge**: big work goes on a branch (the colour work was done on `looks-pro` in a separate worktree, merged 2026-12-20). Commit or push only when asked.
 - **The tool stays project-independent.** Nothing project-specific belongs in code; projects are folders created by the Studio.
 
 ---
@@ -1355,8 +1352,8 @@ tracking), and draft previews. First real footage was a three-clip Himalayan tre
 
 ### Commit log
 
-Rows are grouped by topic, so they are not strictly chronological. `git log --reverse main..looks-pro` gives the exact
-order of the looks-pro commits (it ends `... 7749a2d, f3f9e5d, 0b70dcf, 2fc5a55, e0ca2e3, d2987e2, bf0c4c2, 45bca7a`).
+Rows are grouped by topic, so they are not strictly chronological. `git log --reverse c576e26^1..c576e26^2` gives the exact
+order of the colour commits from branch `looks-pro`, merged in `c576e26` (it ends `... 7749a2d, f3f9e5d, 0b70dcf, 2fc5a55, e0ca2e3, d2987e2, bf0c4c2, 45bca7a`).
 
 | Date | Commit | What and why (measurements; rejected approaches) |
 |---|---|---|
@@ -1382,21 +1379,22 @@ order of the looks-pro commits (it ends `... 7749a2d, f3f9e5d, 0b70dcf, 2fc5a55,
 | 12-18 | `7ecc124`, `fa3c166` | Five bundled film LUTs; per-clip `lut=`; **user decision: the Studio applies no filters** |
 | 12-18 | `29d62e4`, `40d656b` | Post section with burned-in hook; no-music export preset |
 | 12-18 | `4c9f652` | Generic Studio: pages in the repo, `studio_setup.py`, projects registry, `Reelmaker Studio.bat`, CLI new/serve/setup/build; Chandertal migrated |
-| 12-18 | `8db4438`, `2f64c93` | Graphite theme, top-bar steps, hover-to-play, big previews (**tip of main**) |
-| 12-20 | `2d0dec3` `[looks-pro]` | 16-bit finishing block, base exposure, libplacebo HDR at 10 bits. **Rejected**: automatic white balance (estimators read 8–14% casts into balanced clips) and 16-bit deband (moved skies further from the truth, 0.07 -> 0.29 codes). |
-| 12-20 | `9dcb050` `[looks-pro]` | Pipeline documentation and gotchas |
-| 12-20 | `9990f4e` `[looks-pro]` | Own look library (lookgen), 14 looks |
-| 12-20 | `08e91d9` `[looks-pro]` | Restore `gamut_filters` (its deletion crashed wide-gamut clips); analysis measures in BT.709 |
-| 12-20 | `458818b` `[looks-pro]` | Grade moved into the 16-bit block as a 65³ LUT (eq was 8-bit) |
-| 12-20 | `837d49e`, `0b70dcf` `[looks-pro]` | Monotone shoulder (the old one darkened saturated colours by 63–77%); knee at 56/64, cubic onset |
-| 12-20 | `a6b2aaf` `[looks-pro]` | LUT sidecar `{"shoulder": false}` (measured on spektrafilm LUTs) |
-| 12-20 | `7749a2d` `[looks-pro]` | Documentation |
-| 12-20 | `f3f9e5d`, `d2987e2`, `45bca7a` `[looks-pro]` | Looks fixes: toe, deep skin, no teal rock, distinctness 0.03 on real frames (Golden Vivid merged, leaving 13), skin-only chroma floor, no shadow chroma bump, tan floor 0.5, delivered-clipping check. **ALL PASS.** |
-| 12-20 | `2fc5a55` `[looks-pro]` | Grade cubes shared (3-decimal params) and pruned through `.ok` refs |
-| 12-20 | `e0ca2e3` `[looks-pro]` | Untagged wide-gamut SDR (zscale 3074); `MediaInfo.color_space`; 0-frame warning |
-| 12-20 | `bf0c4c2` `[looks-pro]` | Grade LUT with exact chroma (greys had been about 7 codes green) |
+| 12-18 | `8db4438`, `2f64c93` | Graphite theme, top-bar steps, hover-to-play, big previews (tip of main before the colour merge) |
+| 12-20 | `2d0dec3` | 16-bit finishing block, base exposure, libplacebo HDR at 10 bits. **Rejected**: automatic white balance (estimators read 8–14% casts into balanced clips) and 16-bit deband (moved skies further from the truth, 0.07 -> 0.29 codes). |
+| 12-20 | `9dcb050` | Pipeline documentation and gotchas |
+| 12-20 | `9990f4e` | Own look library (lookgen), 14 looks |
+| 12-20 | `08e91d9` | Restore `gamut_filters` (its deletion crashed wide-gamut clips); analysis measures in BT.709 |
+| 12-20 | `458818b` | Grade moved into the 16-bit block as a 65³ LUT (eq was 8-bit) |
+| 12-20 | `837d49e`, `0b70dcf` | Monotone shoulder (the old one darkened saturated colours by 63–77%); knee at 56/64, cubic onset |
+| 12-20 | `a6b2aaf` | LUT sidecar `{"shoulder": false}` (measured on spektrafilm LUTs) |
+| 12-20 | `7749a2d` | Documentation |
+| 12-20 | `f3f9e5d`, `d2987e2`, `45bca7a` | Looks fixes: toe, deep skin, no teal rock, distinctness 0.03 on real frames (Golden Vivid merged, leaving 13), skin-only chroma floor, no shadow chroma bump, tan floor 0.5, delivered-clipping check. **ALL PASS.** |
+| 12-20 | `2fc5a55` | Grade cubes shared (3-decimal params) and pruned through `.ok` refs |
+| 12-20 | `e0ca2e3` | Untagged wide-gamut SDR (zscale 3074); `MediaInfo.color_space`; 0-frame warning |
+| 12-20 | `bf0c4c2` | Grade LUT with exact chroma (greys had been about 7 codes green) |
 | 12-20 | `878c2df` / `03923fa` | This guide (DEVELOPER_GUIDE.md) written from the code and fact-checked; CLAUDE.md points to it |
-| 12-20 | (this commit) | `.githooks/pre-push`: a push that changes the tool without changing this guide is refused |
+| 12-20 | `c2ed740` / `2344daa` | `.githooks/pre-push`: a push that changes the tool without changing this guide is refused |
+| 12-20 | `c576e26` | Merged looks-pro into main. Smoke test on merged main: 8 s reel from the 7 test segments rendered OK (1080x1920, h264 yuv420p, bt709; HDR segment tone-mapped, exposure +0.07). Luma outside 16-235: 0.0155% of pixels above 235 (worst frame 0.165%), ~0 above 245, 0.103% below 16; pre-merge code on the same inputs 0.0012% / 0.059%, but the edit picked different shots (exposure analysis changed scores), so not a like-for-like comparison. |
 
 ### Approaches tried and rejected (summary)
 
@@ -1418,7 +1416,7 @@ order of the looks-pro commits (it ends `... 7749a2d, f3f9e5d, 0b70dcf, 2fc5a55,
 1. **Look picks pending.** The user picks from `_looks_review/sheet/index.html` (own 13 against spektrafilm film candidates against M-MODE).
 2. **Integrate the picked looks into the Studio**: `FILM_LOOKS`, `film_look_args`, the `/luts/` route, `edit.resolve_lut`, `look.html`/`preview_fx.js`, and `LOOK_FORMAT.md`. Third-party CC BY-SA/BY LUTs go in their own folder with attribution and licence files. Generated looks are baked from code, not committed.
 3. **Look console controls for the finishing keys**: reel `base`, `highlights`, `halation`, `bloom`; per-clip `fx.base`, `fx.exposure`, `fx.warmth`. The server already passes them through. The preview does not model them.
-4. **Merge `looks-pro` into `main`** after 1–3. When merging, update the CLAUDE.md layout table (it lacks `lookgen.py`, `studio*.py`, `studio_web/`, `motion.py`, `stabilise.py`, `cache.py`) and DEVELOPMENT.md (no Studio or colour entries).
+4. **Update the CLAUDE.md layout table** (it lacks `lookgen.py`, `studio*.py`, `studio_web/`, `motion.py`, `stabilise.py`, `cache.py`) and DEVELOPMENT.md (no Studio or colour entries).
 5. **Mood and count target**: the user wants 20+ looks in 4 moods. `lookgen.MOODS` has 3, and there are 13 own looks. "True film stock" would come from the film candidates.
 6. **Tan-skin floor** is Claude's default; confirm with the user.
 7. **Chandertal project**: its footage moved to `D:\2026\Chandertal\Chandertal`, but its `project.json` still points at the old Downloads path. The user may want it updated, or the project closed.
@@ -1441,6 +1439,7 @@ order of the looks-pro commits (it ends `... 7749a2d, f3f9e5d, 0b70dcf, 2fc5a55,
    - Sky replacement uses a straight-line mask.
    - loudnorm is single-pass (within about 1 dB).
    - Deep blues at the gamut edge are 4–6 codes off in the shoulder LUT.
+10. **Check where the few >235 luma pixels come from** (halation/bloom or vignette after `EXIT_16`?) with a like-for-like shot list (see the `c576e26` row in section 14).
 
 ---
 
@@ -1451,7 +1450,7 @@ order of the looks-pro commits (it ends `... 7749a2d, f3f9e5d, 0b70dcf, 2fc5a55,
 - Update the section that describes the changed behaviour (options, keys, filter order, routes, pages, file formats, version constants).
 - Add a row to the history table (section 14): date, commit, what and why, measurements, anything rejected.
 - Move items in and out of section 15 as they open or close.
-- When a branch merges, remove its `[looks-pro]`-style tags and update the status table in section 1.
+- When a branch merges, remove any branch-only tags and update the status table in section 1.
 - New ffmpeg behaviour goes in section 11.3 **and** in `CLAUDE.md`. New user preferences go in section 13.
 - If this guide and the code disagree, the code wins. Fix the guide.
 - **Findable:** `CLAUDE.md` (read automatically by every new AI session) tells the reader to read this guide first and
