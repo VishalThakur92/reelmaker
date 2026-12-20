@@ -1187,7 +1187,7 @@ class Renderer:
 # never from a data folder (Chandertal's picker/ still holds old copies).
 WEB_DIR = Path(__file__).resolve().parent / "studio_web"
 WEB_FILES = {"index.html", "picks.html", "storyboard.html", "transitions.html", "shots.html", "look.html",
-             "post.html", "projects.html", "studio.js", "studio.css", "preview_fx.js", "LOOK_FORMAT.md"}
+             "post.html", "projects.html", "studio.js", "theme.js", "studio.css", "preview_fx.js", "LOOK_FORMAT.md"}
 PROJECT = "project.json"
 SETUP = "setup.json"
 SONG_EXTS = {".mp3", ".m4a", ".wav", ".aac", ".flac"}

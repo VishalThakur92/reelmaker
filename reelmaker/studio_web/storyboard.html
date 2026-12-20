@@ -1,4 +1,4 @@
-<!DOCTYPE html><html data-theme="graphite"><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Music</title>
+<!DOCTYPE html><html data-theme="graphite"><head><script src="theme.js"></script><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Music</title>
 <link rel="stylesheet" href="studio.css">
 <style>
 /* song section */
@@ -12,7 +12,7 @@
 .row .lbl{color:var(--mu);font-size:12px;flex:0 0 56px;line-height:28px}
 .g{display:flex;flex-wrap:wrap;gap:4px;align-items:center;min-width:0}.row .lbl2{color:var(--mu);font-size:12px;margin-right:4px}
 .row .btn{height:28px;padding:0 9px;font-size:12px}
-.row .btn.on{background:var(--ac-soft);border-color:var(--ac);color:var(--ac)}
+.row .btn.on{background:var(--ac-soft);border-color:var(--ac);color:var(--ac-tx)}
 .sep{width:1px;height:20px;background:var(--line-2);margin:0 8px}
 .tin{height:28px;width:104px;background:var(--panel-2);color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);padding:0 8px;font:600 13px var(--mono);text-align:center}
 .tin:focus{border-color:var(--ac);outline:0}
@@ -37,22 +37,22 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .strip .s .t{position:absolute;top:134px;left:4px;right:4px;display:flex;justify-content:space-between;font-size:10px;color:#ddd;text-shadow:0 0 3px #000;pointer-events:none}
 .strip .s .k{font-size:11px;color:var(--mu);padding:5px 2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .strip .s[data-t=drop] .k{color:var(--tx)}
-.strip .n{position:absolute;top:4px;left:4px;font-size:11px;background:rgba(0,0,0,.66);color:var(--tx);padding:0 5px;border-radius:6px}
-.strip .tg{position:absolute;top:4px;right:4px;font-size:9px;background:rgba(0,0,0,.66);color:var(--tx-2);padding:0 5px;border-radius:5px}
+.strip .n{position:absolute;top:4px;left:4px;font-size:11px;background:rgba(0,0,0,.66);color:var(--media-tx);padding:0 5px;border-radius:6px}
+.strip .tg{position:absolute;top:4px;right:4px;font-size:9px;background:rgba(0,0,0,.66);color:var(--media-tx-2);padding:0 5px;border-radius:5px}
 .drop{position:absolute;top:-4px;bottom:0;left:-5px;border-left:1px dashed var(--tx-2)}.drop span{position:absolute;top:-17px;left:4px;font-size:11px;color:var(--tx-2);white-space:nowrap}
 .stage-empty{width:100%;padding:24px;border:1px dashed var(--line-2);border-radius:12px;color:var(--tx-2)}
 /* your clips */
 #trayf{margin:0 0 12px}
 #trayf span{height:28px;display:inline-flex;align-items:center;padding:0 11px;border-radius:14px;border:1px solid var(--line-2);color:var(--tx-2);font-size:12px;cursor:pointer;user-select:none}
-#trayf span:hover{color:var(--tx);border-color:#666}
-#trayf span.on{border-color:var(--ac);background:var(--ac-soft);color:var(--ac)}
+#trayf span:hover{color:var(--tx);border-color:var(--line-5)}
+#trayf span.on{border-color:var(--ac);background:var(--ac-soft);color:var(--ac-tx)}
 .pool{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:16px 10px}
 .pc{position:relative;cursor:pointer;min-width:0}.pc.dragging{opacity:.4}
 .pc video{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000;border-radius:8px;box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
 .pc:hover video{box-shadow:0 0 0 2px var(--line-2)}
-.pc .id{position:absolute;top:6px;left:6px;display:inline-flex;align-items:center;gap:3px;background:rgba(0,0,0,.66);color:var(--tx);border-radius:8px;padding:0 6px;font-size:11px;font-weight:600}
+.pc .id{position:absolute;top:6px;left:6px;display:inline-flex;align-items:center;gap:3px;background:rgba(0,0,0,.66);color:var(--media-tx);border-radius:8px;padding:0 6px;font-size:11px;font-weight:600}
 .pc .id .ico{width:11px;height:11px;flex-basis:11px;color:var(--ac)}
-.pc .used{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.66);color:var(--tx-2);border-radius:8px;padding:0 6px;font-size:10px}
+.pc .used{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.66);color:var(--media-tx-2);border-radius:8px;padding:0 6px;font-size:10px}
 .pc .cap{font-size:11px;line-height:1.35;color:var(--mu);padding:6px 1px 0;overflow-wrap:anywhere}.pc .cap b{color:var(--tx);font-weight:500}
 /* song chooser */
 #chooser{max-width:760px;margin:0 0 20px}
@@ -71,7 +71,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 /* bottom bar, toast */
 #sbbody{padding-bottom:40px}
 .bar{position:fixed;left:var(--rail-w);right:0;bottom:0;z-index:50;background:var(--rail);border-top:1px solid var(--line);padding:10px 32px;font-size:13px}
-#sbToast{position:fixed;bottom:60px;left:calc(50% + var(--rail-w) / 2);transform:translateX(-50%);z-index:99;background:var(--panel);border:1px solid var(--line-2);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--tx);box-shadow:0 12px 40px rgba(0,0,0,.5)}
+#sbToast{position:fixed;bottom:60px;left:calc(50% + var(--rail-w) / 2);transform:translateX(-50%);z-index:99;background:var(--panel);border:1px solid var(--line-2);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--tx);box-shadow:var(--shadow)}
 </style></head><body>
 <div class="ph">
  <div><h1>Music</h1><div class="sub" id="songname"></div></div>
@@ -170,8 +170,11 @@ const SEQ={hook:{label:"Hook",desc:"First shot. It has to stop the scroll on its
  closer:{label:"Closer",desc:"Last shot. The reel loops back to the hook, so it should feel like an ending."}};
 const AUDIO=D.audio||"audio/full.mp3";
 // canvas UI colours come from the theme tokens (studio.css): the accent marks the section, greys the rest
-const TH=(()=>{const cs=getComputedStyle(document.documentElement),v=(k,d)=>cs.getPropertyValue(k).trim()||d;
- return{ac:v("--ac","#e8b04a"),tx:v("--tx","#ececec"),tx2:v("--tx-2","#a6a6a6"),mu:v("--mu","#8a8a8a"),l2:v("--line-2","#3a3a3a")}})();
+// (re-read when light/dark changes: theme.js fires "studio-theme"; marks are 6-digit hex, alpha is appended)
+const readTH=()=>{const cs=getComputedStyle(document.documentElement),v=(k,d)=>cs.getPropertyValue(k).trim()||d;
+ return{ac:v("--ac","#e8b04a"),act:v("--ac-tx","#e8b04a"),tx:v("--tx","#ececec"),tx2:v("--tx-2","#a6a6a6"),mu:v("--mu","#8a8a8a"),l2:v("--line-2","#3a3a3a"),
+  ink:v("--ink","#ffffff"),paper:v("--paper","#000000"),mtx2:v("--media-tx-2","#a6a6a6"),mmu:v("--media-mu","#8a8a8a")}};
+let TH=readTH();addEventListener("studio-theme",()=>{TH=readTH();try{drawWaves()}catch(e){}});
 const ORDER=["hook","ride","quiet","build","drop","after","closer"];
 const G=D.grid, DB=G.downbeats, BT=G.beats, N=Math.min(D.kind.length,DB.length);
 G.duration=G.duration||D.duration;D.drops=(D.drops||[]).filter(b=>b>=0&&b<DB.length);D.presets=(D.presets||[]).filter(p=>DB[p.start]!=null);
@@ -317,17 +320,17 @@ function drawOv(){const dpr=sizeC(ov),g=ov.getContext("2d"),W=ov.width,H=ov.heig
 function drawDt(){const dpr=sizeC(dt),g=dt.getContext("2d"),W=dt.width,H=dt.height,[t0,t1]=view(),X=t=>(t-t0)/(t1-t0)*W;g.clearRect(0,0,W,H);
  g.fillStyle=TH.ac+"14";g.fillRect(X(S.start),0,X(selEnd())-X(S.start),H);
  for(let i=0;i<N;i++){if(DB[i]+D.bar<t0||DB[i]>t1)continue;g.fillStyle=kcol(D.kind[i]);g.globalAlpha=.9;g.fillRect(X(DB[i]),H-14*dpr,X(DB[i]+D.bar)-X(DB[i])-1,8*dpr);g.globalAlpha=1}
- BT.forEach(b=>{if(b<t0||b>t1)return;g.fillStyle="#ffffff22";g.fillRect(X(b),16*dpr,1*dpr,H-34*dpr)});
- g.font=`${11*dpr}px system-ui`;const bw=X(DB[1])-X(DB[0]),every=bw>95*dpr?1:bw>48*dpr?2:4;DB.forEach((b,i)=>{if(b<t0||b>t1)return;g.fillStyle="#ffffff66";g.fillRect(X(b),12*dpr,2*dpr,H-30*dpr);if(i%every==0){g.fillStyle=TH.tx2;g.fillText(bw>95*dpr?`bar ${i+1} · ${fmt1(b)}`:`${i+1}`,X(b)+4*dpr,11*dpr)}});
+ BT.forEach(b=>{if(b<t0||b>t1)return;g.fillStyle=TH.ink+"22";g.fillRect(X(b),16*dpr,1*dpr,H-34*dpr)});
+ g.font=`${11*dpr}px system-ui`;const bw=X(DB[1])-X(DB[0]),every=bw>95*dpr?1:bw>48*dpr?2:4;DB.forEach((b,i)=>{if(b<t0||b>t1)return;g.fillStyle=TH.ink+"66";g.fillRect(X(b),12*dpr,2*dpr,H-30*dpr);if(i%every==0){g.fillStyle=TH.tx2;g.fillText(bw>95*dpr?`bar ${i+1} · ${fmt1(b)}`:`${i+1}`,X(b)+4*dpr,11*dpr)}});
  wavePath(g,t0,t1,W,18*dpr,H-40*dpr,TH.tx2);
  // slot cut lines inside selection
  starts().slice(1).forEach(c=>{const x=X(S.start+c);g.fillStyle=TH.ac+"66";g.fillRect(x,18*dpr,1*dpr,H-40*dpr)});
  [[S.start,"start "+fmt(S.start)],[selEnd(),"end "+fmt(selEnd())]].forEach(([t,l],j)=>{const x=X(t);g.fillStyle=TH.ac;g.fillRect(x-2*dpr,0,4*dpr,H-16*dpr);g.fillRect(j?x-10*dpr:x-2*dpr,H/2-14*dpr,12*dpr,28*dpr);
-  g.font=`bold ${12*dpr}px system-ui`;const tw=g.measureText(l).width,lx=j?x-tw-14*dpr:x+8*dpr;g.fillStyle="#000c";g.fillRect(lx-4*dpr,H/2-32*dpr,tw+8*dpr,18*dpr);g.fillStyle=TH.ac;g.fillText(l,lx,H/2-18*dpr)});
+  g.font=`bold ${12*dpr}px system-ui`;const tw=g.measureText(l).width,lx=j?x-tw-14*dpr:x+8*dpr;g.fillStyle=TH.paper+"cc";g.fillRect(lx-4*dpr,H/2-32*dpr,tw+8*dpr,18*dpr);g.fillStyle=TH.act;g.fillText(l,lx,H/2-18*dpr)});
  D.drops.forEach(i=>{const x=X(DB[i]);if(x<0||x>W)return;g.fillStyle=TH.tx;g.font=`bold ${12*dpr}px system-ui`;g.fillText("↓ drop",x+4*dpr,30*dpr)});
  g.fillStyle=TH.tx;g.fillRect(X(cursor)-1*dpr,0,2*dpr,H);
- if(hover!==null&&!drag){const x=X(hover);g.fillStyle="#ffffff88";g.fillRect(x,0,1*dpr,H);const l=fmt(hover);g.font=`bold ${12*dpr}px ui-monospace,Consolas,monospace`;const tw=g.measureText(l).width;
-  const lx=Math.min(W-tw-8*dpr,x+6*dpr);g.fillStyle="#000d";g.fillRect(lx-3*dpr,H-38*dpr,tw+6*dpr,17*dpr);g.fillStyle=TH.tx;g.fillText(l,lx,H-25*dpr)}}
+ if(hover!==null&&!drag){const x=X(hover);g.fillStyle=TH.ink+"88";g.fillRect(x,0,1*dpr,H);const l=fmt(hover);g.font=`bold ${12*dpr}px ui-monospace,Consolas,monospace`;const tw=g.measureText(l).width;
+  const lx=Math.min(W-tw-8*dpr,x+6*dpr);g.fillStyle=TH.paper+"dd";g.fillRect(lx-3*dpr,H-38*dpr,tw+6*dpr,17*dpr);g.fillStyle=TH.tx;g.fillText(l,lx,H-25*dpr)}}
 function drawWaves(){drawOv();drawDt()}
 window.addEventListener("resize",drawWaves);
 // ---------- interaction
@@ -429,14 +432,14 @@ function render(){
   p.onclick=()=>{if(sel===null){toastLite("Click a shot on the stage first, or drag this clip onto one.");return}useClip(sel,it);load();render()};
   pool.appendChild(p)});
  document.getElementById("sum").textContent=` ${REEL.shots.length} shots, ${total().toFixed(2)} s`;drawIdle()}
-function drawIdle(){cx.fillStyle="#000";cx.fillRect(0,0,360,640);cx.fillStyle=TH.mu;cx.font="22px system-ui";cx.textAlign="center";cx.fillText("Press Play",180,320)}
+function drawIdle(){cx.fillStyle="#000";cx.fillRect(0,0,360,640);cx.fillStyle=TH.mmu;cx.font="22px system-ui";cx.textAlign="center";cx.fillText("Press Play",180,320)}
 function tick(){if(!playing)return;const p=pos();cursor=Math.max(0,p);const t=p-S.start;
  if(stopAt!==null&&p>=stopAt){if(loop){const m=mode;playFrom(S.start,m,selEnd());return}else{stopAll();return}}
  document.getElementById("tm").textContent=Math.max(0,t).toFixed(1)+" s";uiTimes();drawOv();drawDt();
  if(mode=="shots"&&REEL.shots.length){if(!SBP){SBP=new PFX.Player({canvas:cv,getReel:()=>REEL,clipOf});SBP.auto=window.__LOOKAUTO||null}   // final look, from preview_fx.js
   const i=SBP.frame(Math.max(0,t),true);
   if(i!=curSlot){curSlot=i;document.querySelectorAll(".strip .s").forEach((s,k)=>s.classList.toggle("now",k==i))}
-  const ST=starts();cx.fillStyle=TH.tx2;cx.fillRect(0,630,360*Math.min(1,Math.max(0,(t-ST[i])/REEL.shots[i].dur)),10)}
+  const ST=starts();cx.fillStyle=TH.mtx2;cx.fillRect(0,630,360*Math.min(1,Math.max(0,(t-ST[i])/REEL.shots[i].dur)),10)}
  requestAnimationFrame(tick)}
 function start(m){if(!abuf){alert(abufErr?songMissing():"The song is still loading, try again in a second.");return}playFrom(S.start,"shots",selEnd());document.getElementById("play").textContent="Stop"}
 var SBP=null;

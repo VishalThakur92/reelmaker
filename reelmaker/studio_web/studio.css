@@ -1,7 +1,12 @@
 /* Studio — Graphite theme. One stylesheet for every console.
    The footage is the only colour: the chrome is neutral graphite, with one warm accent
    used for what is selected and for the main button. Pages opt in with
-   <html data-theme="graphite"> and <link rel="stylesheet" href="studio.css">. */
+   <html data-theme="graphite"> and <link rel="stylesheet" href="studio.css">.
+   Two modes: dark (the default) and light, <html data-mode="light">, set by theme.js from the
+   top-bar toggle before first paint. Light only overrides the tokens below; chrome colours must
+   come from tokens so neither mode has islands of the other. Footage, previews and look swatches
+   are not chrome: they keep their own colours (black behind video) in both modes, and labels laid
+   over footage use the --media-* tokens, which are the same in both. */
 
 :root {
   --bg: #141414;        /* page */
@@ -10,20 +15,69 @@
   --panel-2: #232323;   /* hover, inputs */
   --line: #2a2a2a;      /* hairlines */
   --line-2: #3a3a3a;    /* stronger lines, hover borders */
+  --line-3: #4a4a4a;    /* hovered input and button borders, chip borders */
+  --line-4: #555555;    /* hovered pick buttons */
+  --line-5: #666666;    /* hovered chips */
   --tx: #ececec;        /* text */
   --tx-2: #a6a6a6;      /* supporting text */
   --mu: #8a8a8a;        /* hints, metadata (4.6:1 or better on every surface) */
   --ac: #e8b04a;        /* the one accent: selection, main button */
+  --ac-hover: #f0bd5c;  /* the main button, hovered */
+  --ac-tx: #e8b04a;     /* the accent as text on the chrome (darker in light mode, to stay readable) */
   --ac-soft: rgba(232, 176, 74, .14);
   --on-ac: #1a1204;     /* text on the accent */
   --bad: #e5645a;       /* errors only */
   --bad-soft: rgba(229, 100, 90, .12);
+  --bad-line: rgba(229, 100, 90, .5);
+  --shadow: 0 12px 40px rgba(0, 0, 0, .5);      /* toasts, cards that float */
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, .55);  /* menus */
+  --scrim: rgba(0, 0, 0, .66);                  /* behind a dialog */
+  --scrim-2: rgba(0, 0, 0, .8);                 /* behind the stopped-page notice */
+  --ink: #ffffff;       /* canvas: the strongest mark on the chrome (beat lines) */
+  --paper: #000000;     /* canvas: label plates on the chrome */
+  /* over footage (labels on previews, black stages): the same in both modes */
+  --media-tx: #ececec;
+  --media-tx-2: #a6a6a6;
+  --media-mu: #8a8a8a;
   --r: 8px;
   --rail-w: 0px;        /* no side rail: the steps are tabs in the top bar */
   --bar-h: 52px;
   --font: system-ui, "Segoe UI", -apple-system, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   color-scheme: dark;
+}
+/* Graphite light: the same neutral chrome and one warm accent, on paper instead of graphite.
+   Contrast (WCAG 2), worst surface incl. the accent tint: text 13.5:1, supporting text 7.2:1,
+   hints 4.7:1, accent text 4.9:1, errors 4.5:1, text on the accent 5.0:1, the accent as a ring
+   or fill 3.1:1 (DEVELOPER_GUIDE.md 9.5 has the table). */
+html[data-theme=graphite][data-mode=light] {
+  --bg: #f3f3f3;
+  --rail: #fbfbfb;
+  --panel: #ffffff;
+  --panel-2: #e9e9e9;
+  --line: #dddddd;
+  --line-2: #c2c2c2;
+  --line-3: #a6a6a6;
+  --line-4: #999999;
+  --line-5: #8a8a8a;
+  --tx: #1a1a1a;
+  --tx-2: #474747;
+  --mu: #636363;
+  --ac: #b47812;
+  --ac-hover: #c4882a;
+  --ac-tx: #875600;
+  --ac-soft: rgba(180, 120, 18, .14);
+  --on-ac: #1a1204;
+  --bad: #bd3127;
+  --bad-soft: rgba(189, 49, 39, .09);
+  --bad-line: rgba(189, 49, 39, .45);
+  --shadow: 0 10px 32px rgba(0, 0, 0, .14);
+  --shadow-lg: 0 14px 40px rgba(0, 0, 0, .18);
+  --scrim: rgba(24, 24, 24, .42);
+  --scrim-2: rgba(24, 24, 24, .6);
+  --ink: #000000;
+  --paper: #ffffff;
+  color-scheme: light;
 }
 
 *, *::before, *::after { box-sizing: border-box }
@@ -55,11 +109,11 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
   background: transparent; color: var(--tx); border: 1px solid var(--line-2); border-radius: var(--r);
   font: 500 13px var(--font); cursor: pointer; white-space: nowrap; text-decoration: none
 }
-.btn:hover { background: var(--panel-2); border-color: #4a4a4a }
+.btn:hover { background: var(--panel-2); border-color: var(--line-3) }
 .btn:active { transform: translateY(1px) }
 .btn:disabled { opacity: .5; cursor: default }
 .btn.primary { background: var(--ac); border-color: var(--ac); color: var(--on-ac) }
-.btn.primary:hover { background: #f0bd5c; border-color: #f0bd5c }
+.btn.primary:hover { background: var(--ac-hover); border-color: var(--ac-hover) }
 .btn.ghost { border-color: transparent; color: var(--tx-2) }
 .btn.ghost:hover { background: var(--panel-2); color: var(--tx) }
 .btn.icon { width: 32px; padding: 0; justify-content: center }
@@ -69,7 +123,7 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 
 /* ---------- boxes, notes ---------- */
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 12px 0 }
-.box.err { border-color: rgba(229, 100, 90, .5); background: var(--bad-soft) }
+.box.err { border-color: var(--bad-line); background: var(--bad-soft) }
 .help { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 0 0 20px; color: var(--tx-2); max-width: 760px }
 .help b { color: var(--tx); font-weight: 600 }
 .help[hidden] { display: none }
@@ -82,10 +136,10 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 .chips:empty { display: none }
 .chip {
   height: 28px; display: inline-flex; align-items: center; padding: 0 11px; border-radius: 14px;
-  background: transparent; border: 1px solid #4a4a4a; color: var(--tx); font: 12px var(--font);
+  background: transparent; border: 1px solid var(--line-3); color: var(--tx); font: 12px var(--font);
   cursor: pointer; user-select: none
 }
-.chip:hover { border-color: #666 }
+.chip:hover { border-color: var(--line-5) }
 .chip.off { color: var(--mu); border-style: dashed; text-decoration: line-through; text-decoration-color: var(--mu) }
 
 /* ---------- top bar ---------- */
@@ -109,7 +163,7 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioSteps .dot.dirty { background: var(--ac); border-color: var(--ac) }
 #studioBar .sp { flex: 1 }
 #studioStatus { color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4em; flex-shrink: 2; margin-right: 6px }
-#studioStatus.dirty { color: var(--ac) }
+#studioStatus.dirty { color: var(--ac-tx) }
 #studioRender {
   display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: var(--r);
   color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 6em; flex-shrink: 3; cursor: default
@@ -128,11 +182,11 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioToast {
   position: fixed; top: calc(var(--bar-h) + 10px); right: 16px; max-width: 400px; z-index: 10000;
   background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px;
-  font: 13px/1.5 var(--font); color: var(--tx); box-shadow: 0 12px 40px rgba(0, 0, 0, .5)
+  font: 13px/1.5 var(--font); color: var(--tx); box-shadow: var(--shadow)
 }
 #studioToast a, #studioWatch a, #studioPop a, #studioStale a { color: var(--tx) !important }
 #studioConflict { position: fixed; top: calc(var(--bar-h) + 10px); left: calc(50% + var(--rail-w) / 2); transform: translateX(-50%); width: max-content; max-width: min(520px, 90vw); z-index: 10002; display: flex; flex-direction: column; gap: 8px }
-#studioConflict .c { background: var(--panel); border: 1px solid var(--ac); border-radius: 12px; padding: 12px 14px; font: 13px/1.5 var(--font); color: var(--tx); box-shadow: 0 12px 40px rgba(0, 0, 0, .5) }
+#studioConflict .c { background: var(--panel); border: 1px solid var(--ac); border-radius: 12px; padding: 12px 14px; font: 13px/1.5 var(--font); color: var(--tx); box-shadow: var(--shadow) }
 #studioToast button, #studioWatch button, #studioConflict button, #studioStale button, #studioPop.dialog .x, #studioPop.dialog .go {
   height: 30px; padding: 0 12px; border-radius: var(--r); border: 1px solid var(--line-2); background: transparent; color: var(--tx);
   font: 500 13px var(--font); cursor: pointer
@@ -141,14 +195,14 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioConflict button[data-a=load], #studioStale button, #studioPop.dialog .go { background: var(--ac); border-color: var(--ac); color: var(--on-ac) }
 #studioPop.menu {
   position: fixed; z-index: 10003; width: 340px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px;
-  padding: 6px; box-shadow: 0 16px 48px rgba(0, 0, 0, .55); font: 13px var(--font); color: var(--tx)
+  padding: 6px; box-shadow: var(--shadow-lg); font: 13px var(--font); color: var(--tx)
 }
 #studioPop .h { font-weight: 600; margin: 6px 8px 6px }
 #studioPop.menu button { display: block; width: 100%; text-align: left; background: transparent; border: 0; color: var(--tx); border-radius: var(--r); padding: 9px 10px; margin: 0; cursor: pointer; font: 13px var(--font) }
 #studioPop.menu button:hover { background: var(--panel-2) }
 #studioPop.menu button b { display: block; font-size: 13px; font-weight: 600 }
 #studioPop.menu button span { color: var(--tx-2); font-size: 12px }
-#studioPop.dialog { position: fixed; inset: 0; z-index: 10003; background: rgba(0, 0, 0, .66); display: flex; align-items: center; justify-content: center; font: 13px var(--font); color: var(--tx) }
+#studioPop.dialog { position: fixed; inset: 0; z-index: 10003; background: var(--scrim); display: flex; align-items: center; justify-content: center; font: 13px var(--font); color: var(--tx) }
 #studioPop.dialog .box { width: min(560px, 94vw); max-height: 90vh; overflow: auto; background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 18px; margin: 0 }
 #studioPop.dialog .opt { display: block; background: transparent; border: 1px solid var(--line); border-radius: var(--r); padding: 9px 10px 9px 34px; margin-top: 6px; cursor: pointer; position: relative }
 #studioPop.dialog .opt:hover { border-color: var(--line-2) }
@@ -165,7 +219,7 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioPop.dialog .h2 { font-weight: 600; margin-bottom: 6px }
 #studioPop.dialog .xf { display: flex; gap: 10px; align-items: center; padding: 3px 0 }
 #studioPop.dialog .xf span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-#studioStale { position: fixed; inset: 0; background: rgba(0, 0, 0, .8); z-index: 10010; display: flex; align-items: center; justify-content: center; font: 14px/1.5 var(--font); color: var(--tx) }
+#studioStale { position: fixed; inset: 0; background: var(--scrim-2); z-index: 10010; display: flex; align-items: center; justify-content: center; font: 14px/1.5 var(--font); color: var(--tx) }
 #studioStale .box { width: min(520px, 94vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 18px 20px }
 #studioStale .h { font-weight: 600; font-size: 16px; color: var(--tx) }
 #studioStale .row { display: flex; gap: 14px; align-items: center; margin-top: 14px }
@@ -190,7 +244,7 @@ html[data-theme=graphite] select, html[data-theme=graphite] input[type=text], ht
   height: 32px; background: var(--panel-2); color: var(--tx); border: 1px solid var(--line-2); border-radius: var(--r);
   padding: 0 8px; font: 13px var(--font); min-width: 0; max-width: 100%
 }
-html[data-theme=graphite] select:hover, html[data-theme=graphite] input:not([type=range]):not([type=checkbox]):not([type=radio]):hover { border-color: #4a4a4a }
+html[data-theme=graphite] select:hover, html[data-theme=graphite] input:not([type=range]):not([type=checkbox]):not([type=radio]):hover { border-color: var(--line-3) }
 html[data-theme=graphite] select:focus, html[data-theme=graphite] input:not([type=range]):not([type=checkbox]):not([type=radio]):focus, html[data-theme=graphite] textarea:focus { outline: none; border-color: var(--tx-2) }
 input[type=range]:focus-visible, input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px }
 html[data-theme=graphite] textarea { background: var(--panel-2); color: var(--tx); border: 1px solid var(--line-2); border-radius: var(--r); padding: 7px 10px; font: 14px/1.45 var(--font) }
@@ -208,4 +262,4 @@ details.more > summary:hover { color: var(--tx) }
 
 @media (max-width: 1250px) { #studioRender { font-size: 0; gap: 0; min-width: 0 } #studioRender .ico { width: 16px; height: 16px } #studioBar .proj { max-width: 120px } }
 /* a photo among the clips: one small label on its preview */
-.photo-badge{position:absolute;left:6px;bottom:6px;z-index:1;font:600 10px/16px var(--font);letter-spacing:.02em;padding:0 6px;border-radius:4px;background:rgba(0,0,0,.66);color:var(--tx);pointer-events:none}
+.photo-badge{position:absolute;left:6px;bottom:6px;z-index:1;font:600 10px/16px var(--font);letter-spacing:.02em;padding:0 6px;border-radius:4px;background:rgba(0,0,0,.66);color:var(--media-tx);pointer-events:none}

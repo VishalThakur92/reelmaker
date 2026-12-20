@@ -1007,8 +1007,8 @@ is empty), `needs song` or `ready`.
 
 ### 9.5 Pages (`reelmaker/studio_web/`)
 
-Every page uses `<html data-theme="graphite">` and loads `studio.js` first in `<head>`, then
-`studio.css`; previewing pages also load `preview_fx.js`. `projects.html` does not load `studio.js`.
+Every page uses `<html data-theme="graphite">` and loads `theme.js` first in `<head>`, then `studio.js`, then
+`studio.css`; previewing pages also load `preview_fx.js`. `projects.html` loads `theme.js` but not `studio.js`.
 
 | Page | Step tab | Master section | What it does |
 |---|---|---|---|
@@ -1027,7 +1027,45 @@ Shared files:
   - `window.STUDIO` (`reel`, `setReel`, `pickedClips`, `proxyOf` (adds the orientation tag), `orientOf(file, catalogue[, shots])`, `isVertical(it, catalogue)`, `turnPoint`, `remapXY(x, y, fromOrient, toOrient)`, `warmProxies`, `save`, `pull`, `hoverPlay`, `hovering`, `watch`, `render`, `icon`, ...);
   - the Graphite top bar (`graphiteChrome`), render status polling, render menu, export dialog, toasts, conflict cards.
   - Page hooks: `window.studioExport()` and `window.studioRefresh(key)`.
-- `studio.css`: Graphite tokens (`--bg #141414`, `--ac #e8b04a` the one accent, `--bar-h 52px`, `--rail-w 0`), the z-index ladder, the responsive bar.
+- `studio.css`: Graphite tokens (`--bg #141414`, `--ac #e8b04a` the one accent, `--bar-h 52px`, `--rail-w 0`), the z-index ladder, the responsive bar,
+  and the light mode (see "Light and dark mode" below).
+- `theme.js` (`window.STUDIO_THEME`: `pref()`, `mode()`, `set(p)`, `button()`): see below.
+
+**Light and dark mode.** Dark is the default. The top bar has a small sun/moon icon button (`#studioTheme`, `.studio-theme-btn`,
+beside the ? button; on Projects it sits in the page header) that cycles **Dark -> Light -> System** (System follows the
+OS `prefers-color-scheme`, live, and is re-checked on focus). The choice is a browser setting, not part of a reel:
+localStorage `studio_theme` (`"light"`/`"system"`; absent = dark), which no `KEYS` predicate in `studio.js` matches, so it is
+never saved into `master.json`, never stashed with a project's edits and never marks a section unsaved (checked: toggling
+on every page leaves `STUDIO.dirty()` unchanged). `theme.js` runs in `<head>` before the body is parsed and sets
+`<html data-mode="dark|light">` (and `data-mode-pref`), so there is no flash of the other mode; another tab's change arrives
+through the `storage` event. It fires `studio-theme` on `window` when the mode changes.
+- Colours: `html[data-theme=graphite][data-mode=light]` in `studio.css` overrides the tokens only (`color-scheme: light`
+  too, for scrollbars and native controls). **Chrome colours must come from tokens**; tokens added for this:
+  `--line-3`/`--line-4`/`--line-5` (the old literal hover borders `#4a4a4a`/`#555`/`#666`), `--ac-hover`, `--ac-tx` (the accent
+  used as text: the accent itself in dark, a darker amber in light), `--bad-line`, `--shadow`, `--shadow-lg`, `--scrim`,
+  `--scrim-2`, and for canvases `--ink` (strongest mark: white in dark, black in light) and `--paper` (label plates).
+- Footage is not chrome: video, preview canvases and look swatches keep their black stages and their own colours in both
+  modes, as do the `PFX` effects, the hook text and the crop mask. Labels laid over footage (shot numbers, "Photo",
+  "Hover to play", the filmstrip playhead, the Shots timeline tags) use `--media-tx`/`--media-tx-2`/`--media-mu`, which are
+  the same in both modes. The transitions cards' "Choose" chips and the picks' state dots stay dark scrims with white text.
+- Canvas: the storyboard waveforms read the tokens into `TH` (`readTH()`) and re-read and redraw on `studio-theme`
+  (beat lines `TH.ink + alpha`, label plates `TH.paper + alpha`, start/end text `TH.act`). Any new canvas that paints
+  chrome must do the same.
+- Contrast (WCAG 2 ratio; worst case = the lowest of `--bg`, `--rail`, `--panel`, `--panel-2` and `--ac-soft` over `--bg`):
+
+| Pair | Dark | Light |
+|---|---|---|
+| `--tx` body text | 11.98 (15.59 on bg) | 13.53 (15.68 on bg) |
+| `--tx-2` supporting text | 5.81 | 7.22 |
+| `--mu` hints | 4.10 on the accent tint, 4.55 on panel-2 | 4.67 |
+| `--ac-tx` accent as text | 7.24 | 4.86 (5.15 on panel-2) |
+| `--bad` errors | 4.25 on the tint, 4.72 on panel-2 | 4.50 |
+| `--on-ac` on `--ac` (main button) | 9.49 (hover 10.72) | 4.98 (hover 6.10) |
+| `--ac` ring/fill against the surface (non-text, 3:1 needed) | 8.04 | 3.07 (3.36 on bg) |
+
+  Light tokens: bg `#f3f3f3`, rail `#fbfbfb`, panel `#ffffff`, panel-2 `#e9e9e9`, line `#dddddd`, line-2 `#c2c2c2`, tx `#1a1a1a`,
+  tx-2 `#474747`, mu `#636363`, ac `#b47812`, ac-tx `#875600`, on-ac `#1a1204`, bad `#bd3127`. The dark `--mu` on the accent
+  tint (4.10) predates this and was left as it was.
 - `preview_fx.js` (`window.PFX`):
   - `Player` draws the reel on a canvas, mirroring renderer timing: head effects, centred blends of length `min(0.30, 0.6 × previous shot dur, 0.6 × this shot dur)` (`XFADE_DUR`, mirroring `edit._blend`), ramp keyframes, push-in 1.00 -> 1.04, motion blur, film LUT (trilinear), reverse.
   - Its per-shot video is cached by proxy name (not file), so a Rotate/Mirror on the Shots page swaps the picture at once.
@@ -1170,7 +1208,8 @@ Environment variables: `REELMAKER_REGISTRY`, `REELMAKER_REELS` (not read by `stu
 4. Add the `resolve_look` key, the `look_report` effective tuple entry, the `prepare_build` pass-through tuple, the `--look` help text, and `LOOK_FORMAT.md`.
 
 **Add a Studio page**
-1. Create `studio_web/<page>.html` (Graphite, `studio.js` in `<head>`).
+1. Create `studio_web/<page>.html` (Graphite, `theme.js` then `studio.js` in `<head>`; colours from the `studio.css` tokens
+   only, `--media-*` for text over footage, so it works in light and dark mode, 9.5).
 2. Add it to `studio.py` **`WEB_FILES`**.
 3. Add `PAGES` and `RAIL` entries (and an `ICON` if needed) in `studio.js`.
    - `PAGES` rows are `[file, masterSection|null, "N Label"]`. The section decides what Save writes and what `studioExport`
@@ -1423,7 +1462,8 @@ These are non-negotiable unless the user changes them.
   - **videos play only while hovered, never autoplay**;
   - steps as horizontal top-bar tabs;
   - big previews (the look preview at least as large as the main panel), compact settings;
-  - use the `studio.css` tokens.
+  - use the `studio.css` tokens;
+  - dark is the default; a light mode (same neutral chrome, one warm accent) is a top-bar switch (asked for 2026-12-20).
 - **Keep CPU low**: setup is one clip at a time at below-normal priority, previews are hover-to-play, and the shot cache keeps re-renders short.
 - **Change pages in the repo** (`reelmaker/studio_web/`), never in a project folder. Test on a sandbox, never on the user's live Studio or footage.
 - When asked, Claude fills the clip descriptions (`subject`, `cat`, `appeal`) in `clips.json`, and writes post texts into the master.
@@ -1490,6 +1530,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-20 | `67648e1` | **Clip orientation fix** (branch `studio-photos`): shot-list keys `turn=90|180|270` (clockwise, after autorotation) and `flip=h`, applied first in the shot chain (`vfx.orient_filters`); the clip is analysed turned (`analyze_* turn/flip`, cache key `turn=`/`flip=h`, `ClipAnalysis.turn/flip`), one orientation per file (`cli._orientations`). Studio: `clips.json` `turn`/`flip`, loops and proxies apply them (`loop_sig`, `orient_tag` `@t270`/`@h`), shot dicts may override per file, `shot_lines` writes them, Shots page Rotate 90° / Mirror. Measured on ShalliTibba (stored 3838x2160, rotation -90, sideways after autorotate): 540x960 renders, frame 0.75 s into the shot against an independent `transpose=2` reference with the same crop: IMG_9841 MAE 18.9 (sideways old render 52.5; a `transpose=1` reference 49.9), IMG_9864 13.9 (old 66.8, transpose=1 82.5); the pipeline's own baseline (unturned render against its unturned reference) is 13.9 / 8.5, the gap being the look the reference lacks. IMG_4535 `flip=h`: 17.7 against the stored (un-mirrored) pixels, 85.0 against the EXIF-mirrored ones; the old render is 17.8 from the mirrored ones; HILFIGER reads correctly. Loops on a project copy: 1.2 levels from a transpose=2 reference (old loops 41-100); photo loop 1.5 from the un-mirrored window (67.8 from the mirrored). Proxies: 2.4 (transpose=1: 59.7) and 1.3 (mirrored: 65.9). Turned analysis found more faces on IMG_9864 (coverage 0.55 against 0.27 sideways) and a horizon on the real picture, which is why the clip is re-analysed rather than its unturned results transformed (Haar faces and horizon lines are orientation-bound; what the sideways pass missed cannot be transformed back). HLG through the turn: no auto-inserted scaler, yuv420p10le out of libplacebo. Unturned shot lists: per-shot filter scripts byte-identical to `b9e812c`. |
 | 12-20 | `78df332` | **Orientation review fixes** (branch `studio-photos`). A photo's catalogue `crop` is kept on the upright picture and mapped through `turn`/`flip` where it is read (`studio_setup.turned_crop`: loops, `still_shot`, `picked_clips`, `STUDIO.asStill`), so a turn set in `clips.json` no longer frames the wrong region; turned photo loops get `,upright` in `loop_sig` and are remade. `studio.remap_xy` / `STUDIO.remapXY` carry shot `x`/`y` between orientations (fixes the Shots page's Rotate on a mirrored clip, which turned the crop the wrong way); `python -m reelmaker.studio orient` (`set_orient`) writes `clips.json` and remaps the reel's shots in one step. JS reads `turn` modulo 360 like Python (-90 = 270). Look/Storyboard rebuild their clip lists on `shots_state`; Shots/Storyboard players keyed by proxy. `make_proxy` serves `selfie@h.jpg` as itself. Default framing of a replaced shot uses the turned `vertical`. `look_auto` key includes the files' orientations. Measured (MAE 0-255): mirrored photo, `crop.x` 0.2, against the mirror image of the unmirrored one at 0.2: loops 1.3 / 3.7 (old 78 / 68), engine renders 0.6 / 1.4 (old 85 / 78; the shot gets `x=0.8`); quarter turns against a pre-rotated copy cropped at the tracked pixel: loops 0.0-1.2 (old 39-67), renders 0.4 (old 61 / 73). JS `remapXY` and `orientIn` agree with Python on 400 random cases and 7 turn values; `pickedClips`/`stillShot` crops equal Python's. Unturned loop signatures and look-report keys are unchanged. |
 | 12-20 | `c576e26` | Merged looks-pro into main. Smoke test on merged main: 8 s reel from the 7 test segments rendered OK (1080x1920, h264 yuv420p, bt709; HDR segment tone-mapped, exposure +0.07). Luma outside 16-235: 0.0155% of pixels above 235 (worst frame 0.165%), ~0 above 245, 0.103% below 16; pre-merge code on the same inputs 0.0012% / 0.059%, but the edit picked different shots (exposure analysis changed scores), so not a like-for-like comparison. |
+| 12-20 | `THEMECOMMIT` | **Studio light mode** (branch `studio-light-mode`, worktree `reelmaker-theme`). New `studio_web/theme.js` (in `WEB_FILES`, first in every page's `<head>`, Projects too): Dark (default) / Light / System toggle in the top bar and on Projects, stored in localStorage `studio_theme` (not a section key: never saved, never unsaved), applied before first paint. `studio.css` light token set; every chrome literal in the pages routed through tokens (new `--line-3..5`, `--ac-hover`, `--ac-tx`, `--bad-line`, `--shadow*`, `--scrim*`, `--ink`, `--paper`, `--media-*`); storyboard waveforms re-read the tokens on `studio-theme`. Contrast table in 9.5. Tested in headless Edge at 1440x900 against a copy of ShalliTibba (served on 8896/8897, registry in scratch): all 8 pages in both modes, no console errors from the change (the only messages, "Blocked attempt to show a beforeunload panel", come from the storyboard's automatic music section and appear with the old code too). **Dark is pixel-identical** to the base commit `45b23aa` on every page except the 12x12 toggle icon (and the ? icon moving 38 px left): 0 changed pixels outside that area, also on the storyboard with a waveform. Built-in browser: the toggle persists across pages and reloads, System follows an emulated light/dark scheme at load, the waveform recolours on toggle (overview wave 138 -> 99 grey), and `STUDIO.dirty()` is unchanged by toggling. |
 
 ### Approaches tried and rejected (summary)
 
