@@ -428,7 +428,10 @@ Each console page loads `studio.js`, which adds a top bar linking all of them an
 **Save to master** button (Ctrl+S). Save posts that console's section (`picks`,
 `music`, `transitions`, `shots`) to `/api/master`; the server merges it into
 `master.json` and keeps the previous version in `history/`. On load, a console
-takes its saved state from the master unless it has unsaved edits.
+takes its saved state from the master unless it has unsaved edits. While anything is
+unsaved, a **Discard** button sits beside Save: after a confirmation it puts every
+unsaved section back to its last save (a section never saved goes back to empty) and
+reloads the open consoles. Discarding writes nothing to the master.
 
 `build` reads the master's `shots` section - file, in-point, duration, crop `x`,
 speed, push-in, transition and ramp per shot, plus the music start - writes a

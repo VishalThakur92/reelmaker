@@ -181,6 +181,8 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioRender .spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--tx-2); border-right-color: transparent; border-radius: 50%; animation: studioSpin .9s linear infinite }
 @keyframes studioSpin { to { transform: rotate(360deg) } }
 #studioBar .btn[data-busy="1"] { background: var(--panel-2); border-color: var(--line-2); color: var(--tx) }
+/* Discard, beside Save: only while something is unsaved (.btn's display would beat the hidden attribute) */
+#studioDiscard[hidden] { display: none }
 
 /* ---------- floating: toast, conflict, menu, dialog, stale, player ---------- */
 #studioToast {
@@ -223,6 +225,16 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioPop.dialog .h2 { font-weight: 600; margin-bottom: 6px }
 #studioPop.dialog .xf { display: flex; gap: 10px; align-items: center; padding: 3px 0 }
 #studioPop.dialog .xf span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+/* the Discard confirmation: small, and its action reads as destructive (error colour, not the accent) */
+#studioPop.dialog.discard .box { width: min(420px, 94vw) }
+#studioPop.dialog.discard p { margin: 4px 8px 8px; color: var(--tx-2) }
+#studioPop.dialog.discard p b { color: var(--tx); font-weight: 600 }
+#studioPop.dialog.discard ul { margin: 0 8px; padding: 0 0 0 18px }
+#studioPop.dialog.discard li { margin: 3px 0 }
+#studioPop.dialog.discard li b { font-weight: 600 }
+#studioPop.dialog .go.danger { background: transparent; border-color: var(--bad-line); color: var(--bad) }
+#studioPop.dialog .go.danger:hover { background: var(--panel-2); border-color: var(--bad) }   /* --bad on the tint is 4.45:1 in dark; on panel-2 4.72 */
+#studioPop.dialog button:disabled { opacity: .5; cursor: default }
 #studioStale { position: fixed; inset: 0; background: var(--scrim-2); z-index: 10010; display: flex; align-items: center; justify-content: center; font: 14px/1.5 var(--font); color: var(--tx) }
 #studioStale .box { width: min(520px, 94vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 18px 20px }
 #studioStale .h { font-weight: 600; font-size: 16px; color: var(--tx) }
