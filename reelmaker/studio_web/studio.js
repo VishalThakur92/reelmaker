@@ -326,8 +326,9 @@
   // trapezoid sum in the same order, so the pages agree with the build (measured: guide 9.5). A build
   // plays only preset@hit (studio.shot_lines writes the hit with 3 decimals and the length with 4), so
   // the default fast and slow speeds apply; a ramp sets the shot's speed, so the shot's own speed is
-  // ignored, as the engine ignores it. No hit: the build puts it on a beat; 45% of the shot here (its
-  // pre-check, studio.ramp_problems, tries every hit the engine could pick).
+  // ignored, as the engine ignores it. No hit: the build puts it on a beat; 45% of the shot here, and
+  // fitRamp writes that hit into the shot, so the build plays what the page checked (the pre-check,
+  // studio.ramp_problems, checks a hit-less ramp at the hit the engine could pick that needs the most).
   const RAMP = { EASE: 0.28, FAST: 2.2, SLOW: 0.4, STEP: 1 / 1200, PRESETS: ["smash", "bounce", "rush"] };
   function rampKeyframes(r, d) {
     const h = Math.min(Math.max(r.hit != null ? +r.hit : d * 0.45, 0), d), e = Math.min(RAMP.EASE, Math.max(0.05, h * 0.6));
@@ -397,26 +398,46 @@
   window.STUDIO.srcNeed = (shots, i) => window.STUDIO.srcSpan(shots[i]) + window.STUDIO.rampTail(shots, i);
   window.STUDIO.maxIn = (shots, i, clipDur) => clipDur - window.STUDIO.srcNeed(shots, i) - window.STUDIO.SRC_MARGIN;
   // Keep a ramped shot inside its clip: move its in-point back just enough (its end lands on the clip's
-  // end, as near its old place as it can be). Returns "" when nothing changed, else a note for the user;
-  // when even an in-point of 0 is too late it changes nothing and says so (short: true), and the page
-  // decides (put the old ramp back, or drop the ramp). The build itself never changes an edit.
+  // end, as near its old place as it can be). Returns {note} with note "" when nothing needs saying;
+  // when even an in-point of 0 is too late it does not move the shot and says so (short: true), and the
+  // page decides (put the old ramp back, or drop the ramp). The build itself never changes an edit.
+  // A ramp without a hit gets one first, at 45% of the shot (what the Shots page writes for a new
+  // ramp; pinned: true): the engine would put it on a beat, which can need far more footage (a 2 s
+  // smash: 1.45 s of source with the hit at 25%, 3.25 s at 75%), so the pages fit the hit the build plays.
   window.STUDIO.fitRamp = function (shots, i, clipDur) {
-    const s = shots[i], r = rampOf(s);
-    if (!r || !(clipDur > 0) || !isFinite(clipDur)) return { note: "" };
+    const s = shots[i];
+    if (!rampOf(s)) return { note: "" };
+    let pinned = false;
+    if (s.ramp.hit == null) { s.ramp.hit = +((+s.dur || 0) * 0.45).toFixed(2); pinned = true; }
+    const r = rampOf(s), pin = pinned ? `Shot ${i + 1}: its ${r.preset} ramp had no hit, so it now hits at ${r.hit.toFixed(2)} s (45% of the shot).` : "";
+    if (!(clipDur > 0) || !isFinite(clipDur)) return { note: pin, pinned };
     const need = window.STUDIO.srcNeed(shots, i), tail = window.STUDIO.rampTail(shots, i), m = window.STUDIO.maxIn(shots, i, clipDur);
     const what = `its ${r.preset} ramp needs ${need.toFixed(2)} s of ${s.file}` + (tail > 0.005 ? ` (with ${tail.toFixed(2)} s for the blend into shot ${i + 2})` : "");
-    if (m < 0) return { short: true, need, note: `Shot ${i + 1}: ${what}, which is only ${clipDur.toFixed(2)} s long.` };
-    if ((+s.in || 0) <= m + 1e-9) return { note: "" };
+    if (m < 0) return { short: true, pinned, need, note: (pin ? pin + " " : "") + `Shot ${i + 1}: ${what}, which is only ${clipDur.toFixed(2)} s long.` };
+    if ((+s.in || 0) <= m + 1e-9) return { note: pin, pinned };
     const was = +s.in || 0;
     s.in = Math.floor(m * 1000) / 1000;
-    return { moved: true, note: `Shot ${i + 1} now starts at ${s.in.toFixed(2)} s instead of ${was.toFixed(2)} s: ${what}, and the clip ends at ${clipDur.toFixed(2)} s.` };
+    let note = (pin ? pin + " " : "") + `Shot ${i + 1} now starts at ${s.in.toFixed(2)} s instead of ${was.toFixed(2)} s: ${what}, and the clip ends at ${clipDur.toFixed(2)} s.`;
+    // A blend into this shot overlaps it with footage from before its in-point, which a ramp's lead-in
+    // plays at its first speed (2.2x for smash and bounce): edit._blend shortens the blend to what is
+    // there, or plays a cut when under min(0.08, half the style's blend) of a side would be left.
+    const pv = shots[i - 1];
+    if (pv && window.STUDIO.isBlend(s.trans)) {
+      const kf = rampKeyframes(r, lenOf(s)), xf = window.STUDIO.xfadeDur();
+      const half = Math.min(xf, 0.6 * (+pv.dur || 0), 0.6 * lenOf(s)) / 2, lead = s.in / kf[0][1];
+      if (lead < half - 1e-6) note += lead < Math.min(0.08, xf / 2) - 1e-9
+        ? ` That leaves ${lead < 0.005 ? "no" : "too little"} footage before it for the blend into it (${s.trans}), so the render plays a cut there.`
+        : ` That leaves ${lead.toFixed(2)} s of footage before it for the blend into it (${s.trans}), so the render shortens that blend.`;
+    }
+    return { moved: true, pinned, note };
   };
   // Every ramped shot of a reel, as the pages load it: a placement the build would refuse is moved
-  // (or, when the clip is too short for the ramp at all, left for the build's pre-check to explain).
-  // Returns what it did, one {i, note, moved | short} per shot it moved or could not fit.
+  // (or, when the clip is too short for the ramp at all, left for the build's pre-check to explain),
+  // and a ramp without a hit gets one. Returns one {i, note, moved | short | pinned} per shot it changed
+  // or could not fit.
   window.STUDIO.fitRamps = function (shots, durOf) {
     const out = [];
-    (shots || []).forEach((s, i) => { if (!rampOf(s)) return; const f = window.STUDIO.fitRamp(shots, i, durOf(s.file)); if (f.moved || f.short) out.push(Object.assign({ i }, f)); });
+    (shots || []).forEach((s, i) => { if (!rampOf(s)) return; const f = window.STUDIO.fitRamp(shots, i, durOf(s.file)); if (f.moved || f.short || f.pinned) out.push(Object.assign({ i }, f)); });
     return out;
   };
 

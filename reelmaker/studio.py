@@ -2749,18 +2749,27 @@ def ramp_problems(text: str, files: dict[str, Path], style: str, where: Path) ->
     for r in edit.ramp_shortfalls(specs, clips, st):
         sp, n = r.spec, r.index + 1
         name = Path(sp.name).name
-        hit = f" (hit at {sp.ramp.hit:.2f} s)" if sp.ramp.hit is not None else ""
-        missing = math.ceil((r.need + r.blend - r.room) * 100 - 1e-6) / 100    # rounded up, as the shift is
-        msg = (f"Shot {n} ({name}): its {sp.ramp.preset} speed ramp{hit} needs {r.need:.2f} s of the clip "
+        d = sp.duration
+        if sp.ramp.hit is not None:
+            what = f"its {sp.ramp.preset} speed ramp (hit at {sp.ramp.hit:.2f} s) needs"
+        else:     # the engine puts the hit on a beat, so the ramp must fit at the hit that needs the most
+            what = (f"its {sp.ramp.preset} speed ramp has no hit set, so the build puts the hit on a beat "
+                    f"{d * 0.25:.2f}-{d * 0.75:.2f} s into the shot; with the hit at {r.hit:.2f} s it needs")
+        # rounded as the engine's own message rounds it (motion.resolve_ramps)
+        gap = r.need + r.blend - r.room
+        missing = f"{gap:.2f} s" if gap >= 0.005 else "less than 0.01 s"
+        msg = (f"Shot {n} ({name}): {what} {r.need:.2f} s of the clip "
                f"from {sp.src_in:.3f} s" + (f", plus {r.blend:.2f} s for the blend into shot {n + 1}" if r.blend > 0.005 else "")
-               + f", but {name} ends at {r.clip_dur:.2f} s: {missing:.2f} s of footage is missing. ")
+               + f", but {name} ends at {r.clip_dur:.2f} s: {missing} of footage is missing. ")
+        set_hit = " or set its hit" if sp.ramp.hit is None else ""
         if r.shift is not None:
             # the shift is rounded up to 0.01 s, so its in-point is a little before the latest that fits
             msg += (f"Move the shot at least {r.shift:.2f} s earlier (start it at {round(sp.src_in - r.shift, 3):.3f} s "
-                    "or before) in the Shot console, or remove the ramp.")
+                    f"or before){set_hit} in the Shot console, or remove the ramp.")
         else:
-            msg += ("The clip is too short for this ramp even from its start: remove the ramp, "
-                    "or put a longer clip in this shot.")
+            msg += ("The clip is too short for this ramp even from its start: "
+                    + ("set its hit in the Shot console, " if sp.ramp.hit is None else "")
+                    + "remove the ramp, or put a longer clip in this shot.")
         out.append(msg)
     return out
 

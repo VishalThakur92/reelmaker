@@ -1244,6 +1244,8 @@ class RampShortfall:
     shift: float | None          # how much earlier the shot must start to fit (rounded up to 0.01 s);
                                  # None: not even from 0
     latest_in: float | None = None   # the latest in-point (shot lists have 3 decimals) at which it fits
+    hit: float | None = None     # the hit it was checked at: the shot list's, or for a ramp without one,
+                                 # the hit the engine could pick that needs the most (see ramp_shortfalls)
 
 
 def ramp_shortfalls(specs: list[ShotSpec], clips: dict[str, tuple[float, bool]],
@@ -1257,8 +1259,11 @@ def ramp_shortfalls(specs: list[ShotSpec], clips: dict[str, tuple[float, bool]],
     fit is motion.ramp_fit. A blend out of a ramped shot is sized before the ramp is (its
     room is measured from in + duration * speed), and the ramp must then leave room for it.
 
-    A ramp with no hit (`ramp=bounce`) has it put on a beat later; it is reported only when no
-    hit the engine could pick (25-75% of the shot) fits.
+    A ramp with no hit (`ramp=bounce`) has it put on a beat by the engine (motion.resolve_ramps
+    pick_hit: the strongest beat in 25-75% of the shot, else 45%), which is chosen for the music,
+    not for the fit, and a smash's span moves a lot with its hit (2 s shot: 1.45 s of source at
+    25%, 3.25 s at 75%). The beat is not known without the music analysis, so such a ramp must fit
+    at every hit the engine could pick: it is checked at the one that needs the most (`hit`).
     """
     from copy import copy
     from . import motion, vfx
@@ -1291,39 +1296,45 @@ def ramp_shortfalls(specs: list[ShotSpec], clips: dict[str, tuple[float, bool]],
         need, avail = motion.ramp_fit(seg, ramp)
         return need, avail, seg.tail_out * motion.keyframes(ramp, seg.duration)[-1][1]
 
+    def worst_hit(k: int, spec: ShotSpec) -> float:
+        """The hit pick_hit could choose (25-75% of the shot, or 45%) at which the ramp lacks the most."""
+        d = spec.duration
+        cands = [d * 0.45] + [d * (0.25 + 0.01 * j) for j in range(51)]
+
+        def short(h: float) -> float:
+            ramp = copy(spec.ramp)
+            ramp.hit = h
+            need, avail, _ = room_at(k, spec.src_in, ramp)
+            return need - avail
+        return max(cands, key=short)
+
     out: list[RampShortfall] = []
     for k, spec in enumerate(specs):
         c = clips.get(Path(spec.name).name.lower())
         if spec.ramp is None or c is None or c[1]:
             continue
-        d = spec.duration
-        hits = ([spec.ramp.hit] if spec.ramp.hit is not None
-                else [d * 0.45] + [d * (0.25 + 0.05 * j) for j in range(11)])
-        best = None
-        for h in hits:
-            ramp = copy(spec.ramp)
-            ramp.hit = h
-            need, avail, blend = room_at(k, spec.src_in, ramp)
-            if need <= avail + motion.FIT_TOL:
-                best = None
-                break
-            fits = lambda a, r=ramp: (lambda n, v, _b: n <= v + motion.FIT_TOL)(*room_at(k, a, r))
-            shift = latest = None
-            if fits(0.0):
-                # the room only grows as the in-point moves earlier: the latest in-point that fits, on
-                # the shot list's 1 ms grid (what the engine will read), by bisection
-                lo, hi = 0, int(math.floor(spec.src_in * 1000 + 1e-6))      # fits at lo / not at hi
-                if fits(hi / 1000):
-                    lo = hi
-                while hi - lo > 1:
-                    mid = (lo + hi) // 2
-                    lo, hi = (mid, hi) if fits(mid / 1000) else (lo, mid)
-                latest = lo / 1000
-                shift = min(spec.src_in, math.ceil(round((spec.src_in - latest) * 1000) / 10) / 100)
-            cand = RampShortfall(k, spec, need, blend, avail + blend, c[0], shift, latest)
-            if best is None or (cand.shift is not None and (best.shift is None or cand.shift < best.shift)):
-                best = cand
-        if best is not None:
-            out.append(best)
+        ramp = copy(spec.ramp)
+        if ramp.hit is None:
+            ramp.hit = worst_hit(k, spec)
+        need, avail, blend = room_at(k, spec.src_in, ramp)
+        if need <= avail + motion.FIT_TOL:
+            continue
+
+        def fits(a: float) -> bool:
+            n, v, _b = room_at(k, a, ramp)
+            return n <= v + motion.FIT_TOL
+        shift = latest = None
+        if fits(0.0):
+            # the room only grows as the in-point moves earlier: the latest in-point that fits, on
+            # the shot list's 1 ms grid (what the engine will read), by bisection
+            lo, hi = 0, int(math.floor(spec.src_in * 1000 + 1e-6))      # fits at lo / not at hi
+            if fits(hi / 1000):
+                lo = hi
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                lo, hi = (mid, hi) if fits(mid / 1000) else (lo, mid)
+            latest = lo / 1000
+            shift = min(spec.src_in, math.ceil(round((spec.src_in - latest) * 1000) / 10) / 100)
+        out.append(RampShortfall(k, spec, need, blend, avail + blend, c[0], shift, latest, ramp.hit))
     return out
 

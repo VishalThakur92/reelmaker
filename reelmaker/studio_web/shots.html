@@ -250,7 +250,7 @@ function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||
  const ph=isPhoto(s),kbt={in:"zooms in",out:"zooms out",left:"pans to the left",right:"pans to the right"};
  $("resinfo").textContent=ph?`photo, held ${s.dur.toFixed(2)} s`:`plays ${s.in.toFixed(2)} to ${(s.in+span(s)).toFixed(2)} s of the clip`;
  if(ph){$("durlbl").textContent=`${s.dur.toFixed(3)} s`;$("photobox").innerHTML=`<b>Photo</b> &middot; held for the shot's ${s.dur.toFixed(2)} s, `+(s.zoom===false?"no movement":s.kb?kbt[s.kb]:"zooms in with a slight drift (automatic)")+`. Drag the crop box to frame it; set the move under More (Ken Burns).`+(c&&c.hold&&Math.abs(c.hold-s.dur)>0.05?` <span class="mut">Its catalogue hold is ${c.hold.toFixed(1)} s; the music sets this shot's length.</span>`:"")}
- const w=[];if(fitNote)w.push(fitNote);if(!ph&&s.in>maxIn()+0.001)w.push(s.ramp?`This ramp runs past the end of the clip: it needs ${STUDIO.srcNeed(SH.shots,sel).toFixed(2)} s from ${s.in.toFixed(2)} s, and the clip is ${c.dur.toFixed(2)} s. The render would stop here; move the shot earlier or change the ramp.`:"This runs past the end of the clip.");
+ const w=[];if(fitNote)w.push(fitNote);if(!ph&&(s.ramp?s.in>maxIn()+0.001:s.in+span(s)>c.dur+0.02))w.push(s.ramp?`This ramp runs past the end of the clip: it needs ${STUDIO.srcNeed(SH.shots,sel).toFixed(2)} s from ${s.in.toFixed(2)} s, and the clip is ${c.dur.toFixed(2)} s. The render would stop here; move the shot earlier or change the ramp.`:"This runs past the end of the clip.");
  $("warn").textContent=w.join(" ");posWin()}
 function change(fn){fn(SH.shots[sel]);paintMore(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").textContent=sel+1}
 // filmstrip of the whole clip; the blue box is the part that plays and can be dragged
@@ -276,7 +276,9 @@ function buildFilm(){const s=SH.shots[sel],c=clip(s.file),f=$("film");f.innerHTM
   sv.currentTime=SH.shots[sel].in+0.001};
  f.onpointerup=()=>{if(!rdrag)return;rdrag=null;syncSpeed();seek()};
  posWin()}
-function clampIn(t){return +Math.max(0,Math.min(Math.floor(maxIn()*1000)/1000,t)).toFixed(3)}
+// the in-point clamp: a ramped shot's is floored to the millisecond (rounding up could cross maxIn); a shot
+// without a ramp keeps the old rule, min(clip - span - 0.02, t) rounded to 3 decimals
+function clampIn(t){const m=maxIn();return +Math.max(0,Math.min(SH.shots[sel].ramp?Math.floor(m*1000)/1000:m,t)).toFixed(3)}
 function syncSpeed(){const s=SH.shots[sel],el=$("speed"),v=String(s.speed||1);
  if(![...el.options].some(o=>o.value==v)){[...el.options].filter(o=>o.dataset.custom).forEach(o=>o.remove());const o=document.createElement("option");o.value=v;o.dataset.custom=1;o.textContent=`${(+v).toFixed(2)}× (dragged)`;el.appendChild(o)}
  el.value=v}
@@ -315,19 +317,32 @@ $("lut").onchange=()=>{const v=$("lut").value;fxEdit(f=>{if(v==="reel")delete f.
 $("lutStr").oninput=()=>fxEdit(f=>{if(ownLut({fx:f}))f.lut=Object.assign({},f.lut,{value:+$("lutStr").value})});
 $("trans").onchange=()=>{const old=SH.shots[sel].trans;change(s=>s.trans=$("trans").value);
  // a blend in here plays on past the previous shot's ramp: that shot must keep the footage for it
- let n="";if(sel>0&&SH.shots[sel-1].ramp){const p=SH.shots[sel-1],f=STUDIO.fitRamp(SH.shots,sel-1,clip(p.file).dur);
-  if(f.short){SH.shots[sel].trans=old;store();n=`${f.note} So this transition was not changed.`}else if(f.moved){store();refreshThumb(sel-1);n=f.note}}
+ // (fitted from where the user put that shot, so a blend tried and taken back returns it there)
+ let n="";if(sel>0&&SH.shots[sel-1].ramp){const p=SH.shots[sel-1],in0=p.in,o=rampOrigin(sel-1,in0),f=STUDIO.fitRamp(SH.shots,sel-1,clip(p.file).dur);
+  if(f.short){p.in=in0;SH.shots[sel].trans=old;n=`${f.note} So this transition was not changed.`}else n=f.note||backNote(sel-1,in0);
+  o.got=p.in;if(p.in!==in0||f.pinned||f.short){store();refreshThumb(sel-1)}}
  buildStrip();select(sel);if(n){fitNote=n;paintSrc()}};
 $("ramp").onchange=()=>{const s0=SH.shots[sel],old=s0.ramp?Object.assign({},s0.ramp):null,in0=s0.in;
  change(s=>s.ramp=$("ramp").value?{preset:$("ramp").value,hit:s.ramp&&s.ramp.hit!=null?s.ramp.hit:+(s.dur*0.45).toFixed(2)}:null);rampFit(old,in0);loadShot();buildStrip();select(sel)};
 $("hitr").oninput=()=>{const s0=SH.shots[sel];if(!s0.ramp)return;const old=Object.assign({},s0.ramp),in0=s0.in;change(s=>{s.ramp.hit=+(+$("hitr").value).toFixed(2)});rampFit(old,in0)};
 // A ramp plays more or less of the clip than the shot did: keep the shot inside its clip by moving its
 // in-point back (with a note), or, when the clip is too short for it even from its start, keep the old ramp.
+// Each step is fitted from the in-point the user chose (rampOrigin), not from where the last step left it:
+// a drag of the hit slider across a long hit and back, or a preset (or a blend into the next shot) tried
+// and changed back, used to leave the shot at the earliest in-point any step needed. A shot's origin is
+// forgotten once its clip or in-point changes in any other way (its "got" no longer matches).
+const RAMP_ORIG=new Map();
+function rampOrigin(i,in0){const s=SH.shots[i];let o=RAMP_ORIG.get(i);
+ if(!o||o.file!==s.file||Math.abs(o.got-in0)>1e-9){o={file:s.file,want:in0};RAMP_ORIG.set(i,o)}
+ s.in=o.want;return o}
+// "fitted back to where you put it" when a ramp edit lets the shot return to its chosen in-point
+function backNote(i,in0){const s=SH.shots[i];return Math.abs(s.in-in0)>1e-9?`Shot ${i+1} is back at ${s.in.toFixed(2)} s, where you put it: the ramp fits there again.`:""}
 function rampFit(old,in0){const s=SH.shots[sel],c=clip(s.file);fitNote="";
  if(!s.ramp){fit(s,c);store();paintSrc();return}
- const f=STUDIO.fitRamp(SH.shots,sel,c.dur);
+ const o=rampOrigin(sel,in0),f=STUDIO.fitRamp(SH.shots,sel,c.dur);
  if(f.short){s.ramp=old;s.in=in0;fitNote=f.note+(old?" The ramp was left as it was.":" No ramp was added.");$("ramp").value=old?old.preset:"";if(old){$("hitr").value=old.hit==null?s.dur*0.45:old.hit;$("hitlbl").textContent=(+$("hitr").value).toFixed(2)+" s into the shot"}}
- else fitNote=f.note;
+ else fitNote=f.note||backNote(sel,in0);
+ o.got=s.in;
  store();paintMore(s);paintSrc();seek()}
 $("note").oninput=()=>change(s=>s.note=$("note").value);
 $("clip").onchange=()=>{const f=$("clip").value,c=clip(f);change(s=>{if(s.file!==f){delete s.turn;delete s.flip}   // the old clip's orientation is not the new one's
@@ -430,14 +445,20 @@ async function ensureClips(){
  for(const s of (SH?SH.shots:[]))if(isPhoto(s)){s.in=0;s.speed=1;s.ramp=null;delete s.reverse}
  $("clip").innerHTML=CL.map(c=>`<option value="${c.file}">#${c.ids.join("/")}${c.love?" \u00b7 Love":""}${c.still?" \u00b7 Photo":""} ${c.file} - ${String(c.subject||"").slice(0,55)}${c.notPicked?" (not in your picks)":""}</option>`).join("");}
 function note(t,cls){document.querySelector(".ph").insertAdjacentHTML("afterend",`<div class='box ${cls==null?"err":cls}'>${t}</div>`)}
-// A ramped shot the build would refuse (it runs past its clip's end) is moved back as the page opens, and
-// said so: an older save, a hand edit, or an edit made before the pages knew a ramp's real span.
+// A ramped shot the build would refuse (it runs past its clip's end) is moved back as the page opens, and a
+// ramp without a hit gets the one the page checks (STUDIO.fitRamps), and a box says so: an older save, a
+// hand edit, or an edit made before the pages knew a ramp's real span. This happens in memory only, as the
+// storyboard's load-time music start does: storing it marked the reel unsaved every time the page opened,
+// so Discard (which reloads the page) could never come clean while the saved reel held such a ramp. The
+// box's "Keep" link stores it (then Save writes it); so does any edit, since store() writes the whole reel.
+// If the reel is unsaved already, it is stored at once (that changes nothing Discard would see).
 function fitRampsOnLoad(){const esc=t=>String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;");
  const done=STUDIO.fitRamps(SH.shots,f=>{const c=clip(f);return c&&c.ids[0]!=="?"?c.dur:Infinity});   // a clip not in the catalogue: its length is unknown
- if(!done.length)return;const moved=done.filter(f=>f.moved).map(f=>esc(f.note)),short=done.filter(f=>f.short).map(f=>esc(f.note));
- if(moved.length)store();
- note((moved.length?`<b>Speed ramps kept inside their clips.</b> ${moved.join(" ")} Save to keep this.`:"")+
-  (short.length?`${moved.length?"<br>":""}<b>Too short for its ramp.</b> ${short.join(" ")} The render stops on this: remove the ramp or use a longer clip.`:""),short.length?"err":"")}
+ if(!done.length)return;const fixed=done.filter(f=>!f.short).map(f=>esc(f.note)),short=done.filter(f=>f.short).map(f=>esc(f.note));
+ const kept=!fixed.length||window.STUDIO.dirty().includes("shots");if(fixed.length&&kept)store();
+ note((fixed.length?`<b>Speed ramps kept inside their clips.</b> ${fixed.join(" ")} `+(kept?"Save to keep this.":`<span id="rampKeep">This is not saved yet, and the render still uses the saved placement: <a href="#" onclick="keepRampFits();return false">Keep it</a> (any edit keeps it too), then Save.</span>`):"")+
+  (short.length?`${fixed.length?"<br>":""}<b>Too short for its ramp.</b> ${short.join(" ")} The render stops on this: remove the ramp or use a longer clip.`:""),short.length?"err":"")}
+function keepRampFits(){store();const k=$("rampKeep");if(k)k.textContent="Kept: Save to write it to the master file."}
 function start(){
  if(!SH||!SH.shots||!SH.shots.length){SH=null;$("bplay").disabled=$("bplayfrom").disabled=true;note("No shot list in the master file yet.");return}
  $("bplay").disabled=$("bplayfrom").disabled=false;
