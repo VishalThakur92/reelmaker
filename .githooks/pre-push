@@ -1,0 +1,33 @@
+#!/bin/sh
+# Refuse a push that changes the tool without updating DEVELOPER_GUIDE.md.
+#
+# "The tool" is the code and launch scripts: reelmaker/**, root *.py/*.bat/*.ps1,
+# requirements.txt. Docs-only pushes pass. Turned on per clone with:
+#     git config core.hooksPath .githooks
+# The user (not an AI session) may bypass it once with: git push --no-verify
+
+zero=0000000000000000000000000000000000000000
+fail=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$local_sha" = "$zero" ] && continue          # deleting a branch
+    case "$local_sha" in 00000000*) continue ;; esac
+    if [ "$remote_sha" = "$zero" ] || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+        range="$local_sha --not --remotes"           # new branch: commits on no remote yet
+    else
+        range="$remote_sha..$local_sha"
+    fi
+    files=$(git log -m --name-only --format= $range 2>/dev/null | sort -u)
+    [ -z "$files" ] && continue
+    tool=$(printf '%s\n' "$files" | grep -E '^(reelmaker/|requirements\.txt$|[^/]+\.(py|bat|ps1)$)' || true)
+    guide=$(printf '%s\n' "$files" | grep -x 'DEVELOPER_GUIDE.md' || true)
+    if [ -n "$tool" ] && [ -z "$guide" ]; then
+        echo "" >&2
+        echo "push refused ($remote_ref): these commits change the tool but not DEVELOPER_GUIDE.md:" >&2
+        printf '%s\n' "$tool" | head -15 | sed 's/^/    /' >&2
+        echo "Update the guide (the affected section + the history log in section 14), commit, push again." >&2
+        fail=1
+    fi
+done
+
+exit $fail

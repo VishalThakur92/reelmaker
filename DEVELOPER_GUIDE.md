@@ -1395,6 +1395,8 @@ order of the looks-pro commits (it ends `... 7749a2d, f3f9e5d, 0b70dcf, 2fc5a55,
 | 12-20 | `2fc5a55` `[looks-pro]` | Grade cubes shared (3-decimal params) and pruned through `.ok` refs |
 | 12-20 | `e0ca2e3` `[looks-pro]` | Untagged wide-gamut SDR (zscale 3074); `MediaInfo.color_space`; 0-frame warning |
 | 12-20 | `bf0c4c2` `[looks-pro]` | Grade LUT with exact chroma (greys had been about 7 codes green) |
+| 12-20 | `878c2df` / `03923fa` | This guide (DEVELOPER_GUIDE.md) written from the code and fact-checked; CLAUDE.md points to it |
+| 12-20 | (this commit) | `.githooks/pre-push`: a push that changes the tool without changing this guide is refused |
 
 ### Approaches tried and rejected (summary)
 
@@ -1452,7 +1454,14 @@ order of the looks-pro commits (it ends `... 7749a2d, f3f9e5d, 0b70dcf, 2fc5a55,
 - When a branch merges, remove its `[looks-pro]`-style tags and update the status table in section 1.
 - New ffmpeg behaviour goes in section 11.3 **and** in `CLAUDE.md`. New user preferences go in section 13.
 - If this guide and the code disagree, the code wins. Fix the guide.
-- **Make the guide findable.** A new thread reads `CLAUDE.md` first, and today its line 4 points only to `README.md` and
-  `DEVELOPMENT.md`. `CLAUDE.md` must point to `DEVELOPER_GUIDE.md` as the first thing to read (for example: "Read
-  DEVELOPER_GUIDE.md first: it is the full reference. README.md covers features, DEVELOPMENT.md pre-repo history.").
-  Commit this guide (it was untracked on `looks-pro` when written) and carry it to `main` with the merge.
+- **Findable:** `CLAUDE.md` (read automatically by every new AI session) tells the reader to read this guide first and
+  to update it in the same commit as every change.
+- **Enforced:** `.githooks/pre-push` refuses a push whose commits change the tool (`reelmaker/**`, root
+  `*.py`/`*.bat`/`*.ps1`, `requirements.txt`) without also changing `DEVELOPER_GUIDE.md`. Docs-only pushes pass.
+  Git hooks are not active by default, so every clone runs this once:
+
+      git config core.hooksPath .githooks
+
+  (Already set in the user's clone; the `reelmaker-looks` worktree shares that config.) Only the user may bypass it,
+  once, with `git push --no-verify`; an AI session must never do so. If the hook refuses, update the affected section
+  and section 14, commit, and push again.
