@@ -3,6 +3,12 @@
 Vertical reel editor. Python orchestrates analysis and decisions; ffmpeg does
 all the pixel work. See README.md for features, DEVELOPMENT.md for history.
 
+**Read DEVELOPER_GUIDE.md before changing anything.** It is the complete
+reference: architecture, file formats, the render/colour pipeline, the Studio,
+step-by-step recipes for extending the tool, the user's working rules, history
+and open issues. Every change must update the relevant section of the guide and
+its history log in the same commit.
+
 ## Layout
 
 | Module | Responsibility |
