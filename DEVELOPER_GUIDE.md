@@ -329,6 +329,15 @@ Every section has `state` (the browser localStorage keys of that section, as str
   orientations of one file. A page or `reconcile_reel` that puts another clip into a shot drops the old `turn`/`flip`;
   the storyboard's drag moves them with the clip (`CONTENT`). `_check_payload` rejects a `turn` that is not one of
   0/90/180/270 (numbers only) and a `flip` other than true/false/"h". Shot `x`/`y` are on the turned picture.
+  Readers of a catalogue or shot `turn` (`orient_of`, `entry_orient`, `STUDIO.orientOf`) take any whole number of
+  degrees modulo 360 (-90 is 270) and anything else as 0, on both sides, so the proxies the pages ask for always match
+  the build's.
+  Changing a file's orientation moves its shots' `x`/`y` onto the new picture (`studio.remap_xy` = `STUDIO.remapXY`:
+  back through the old turn/flip to the upright picture, then forward through the new; `None` stays `None`; a window
+  placed by `x` alone keeps its place under a mirror and goes back to automatic framing under a turn). The Shots page's
+  Rotate/Mirror does it in the browser; outside the Studio use `python -m reelmaker.studio orient <project> <file>
+  [--turn 90|180|270] [--flip]` (`studio.set_orient`), which writes `clips.json` and remaps the master's shots of the
+  file in the same step. A hand edit of `clips.json` `turn`/`flip` leaves shots already in the reel on the old picture.
 
 **Reel look** (`shots.look`, documented in `studio_web/LOOK_FORMAT.md`):
 - `film {on, name, value}`: a bundled LUT id and its strength.
@@ -889,9 +898,9 @@ GET:
 | `/api/clips` | `picked_clips(root)` |
 | `/api/render` | `Renderer.info()` |
 | `/api/exports` | `{exports:[newest 20], presets:{key:label}}` |
-| `/api/look_auto` | per-shot look report (cached in `look_auto.json`; slow on a miss) |
+| `/api/look_auto` | per-shot look report (cached in `look_auto.json`, keyed by version, shots, look, style and, when any is set, the files' orientations `file_orients(catalogue, shots)`, since a `clips.json` turn changes the build's shot lines; slow on a miss) |
 | `/render/latest.mp4` | latest render (range requests supported) |
-| `/proxy/<file>[@t<deg>][h].mp4` | proxy, made synchronously if missing. A turned or mirrored clip's copy carries `orient_tag` (`IMG_9841@t270.mp4`, `IMG_4535@h.mp4`), so a change of orientation is a new copy; `make_proxy` reads the tag and applies `vfx.orient_filters` (a photo: `orient_image` in Pillow) (`make_proxy`: libx264 crf 27 veryfast, 540 short side, 30 fps; HDR via `tonemap_filters()` auto). A photo (`still` entry, or a still extension when not catalogued): `_still_proxy`, the upright picture (`studio_setup.open_upright`) as a 10 s (`PROXY_STILL`) still video, `-tune stillimage`, bt709 matrix and tags |
+| `/proxy/<file>[@t<deg>][h].mp4` | proxy, made synchronously if missing. A turned or mirrored clip's copy carries `orient_tag` (`IMG_9841@t270.mp4`, `IMG_4535@h.mp4`), so a change of orientation is a new copy; `make_proxy` reads the tag (only when the whole name is not itself a catalogue file's proxy name or a footage file's stem: `selfie@h.jpg` is served as itself, measured: the old code served `selfie.jpg` mirrored) and applies `vfx.orient_filters` (a photo: `orient_image` in Pillow) (`make_proxy`: libx264 crf 27 veryfast, 540 short side, 30 fps; HDR via `tonemap_filters()` auto). A photo (`still` entry, or a still extension when not catalogued): `_still_proxy`, the upright picture (`studio_setup.open_upright`) as a 10 s (`PROXY_STILL`) still video, `-tune stillimage`, bt709 matrix and tags |
 | other | static file from the data folder |
 
 POST:
@@ -922,7 +931,7 @@ Errors and extras:
 - **Server**: `save_section` runs under `_master_lock`. It validates, copies the current file to history, replaces the **whole section**, and stamps `saved` and `rev`. It writes a temp file and then `_replace` (40 retries for Windows locks). A failure deletes the new history copy.
 - **`reconcile_reel`** (`_reconcile_reel`): replaces shots whose clip is no longer picked with unused picked clips (love first, same category, same orientation). It rewrites both `shots.shots` and `shots_state` and keeps `look`.
   - A candidate must be at least `dur·speed·(1.5 if ramp else 1) + 0.1` s long. Rank = `(not love, different cat, different vertical, −id)`.
-  - The replaced shot gets `x=None` for vertical clips (else 0.5), `scale=None`, `y=None`, `note="auto: replaced <file> (no longer picked)"`, and `in` centred on the new clip's window.
+  - The replaced shot gets `x=None` for vertical clips (else 0.5), `scale=None`, `y=None`, `note="auto: replaced <file> (no longer picked)"`, and `in` centred on the new clip's window. "Vertical" is as the reel sees it: the catalogue's `vertical` swapped for a quarter turn (`file_orients`), in the ranking too; the pages do the same (`STUDIO.isVertical`). A photo gets `still_shot(entry, orientation)`.
   - It saves through `save_section`, which makes a **second history copy** for the same press.
 - **Client** (`studio.js`):
   - A synchronous `GET /api/master` in `<head>` copies sections into localStorage.
@@ -959,9 +968,20 @@ Progress goes to `setup.json`. Subprocesses run at below-normal priority. Output
 - Optional on any entry: `"turn": 0|90|180|270` (clockwise, after autorotation) and `"flip": true` (or `"h"`), the
   clip's orientation fix (4.3). All entries of a file should agree (the first one wins). The loops step applies it;
   the pages copy it into `picked_clips` / `STUDIO.pickedClips` (`turn`, `flip`, the proxy name, and `vertical`
-  swapped for a quarter turn); the build writes it unless a shot overrides it. A photo's `crop` is on the turned
-  picture: whoever sets `turn`/`flip` also moves `crop` (a mirror: x -> 1 - x). The analysis step itself does not read
-  it (its windows and photo subject are measured unturned).
+  swapped for a quarter turn); the build writes it unless a shot overrides it. **A photo's `crop` is always on the
+  upright, unturned picture** (`open_upright`: what setup analysed and what a reviewer sees), so adding, changing or
+  removing `turn`/`flip` never needs the crop moved. Every reader maps it onto the turned picture where it reads it:
+  `studio_setup.turned_crop` (each quarter turn (x, y) -> (1 - y, x), then a mirror x -> 1 - x; scale kept) in
+  `make_still_loop`, `studio.still_shot(entry, orientation)` and `picked_clips`, and `STUDIO.asStill(d, it, catalogue)`
+  in the pages (so `STUDIO.stillShot` and every clip object's `crop` are on the turned picture, like shot `x`/`y`).
+  A turned photo's `loop_sig` ends `,upright`, so loops made when the crop was read on the turned picture are remade.
+  Measured (scratch copies, loop frame 0 and 540x960 engine renders at 0.75 s, MAE 0-255): a mirrored photo with
+  `crop.x` 0.2 frames the mirror image of the unmirrored photo at 0.2, i.e. shot `x` 0.8: loops 1.3 (synthetic) and
+  3.7 (IMG_4535), renders 0.6 / 1.4; reading 0.2 on the mirrored picture (the old code) gave 78 / 68 and 85 / 78.
+  Quarter turns against the same photo saved already turned (numpy `rot90`), cropped at the pixel tracked through the
+  rotation: loops 0.0-1.2 for turn 90/180/270, 90 + mirror and mirror alone (old 39-67), renders 0.4 (turn 90, turn
+  270 + mirror; old 61 / 73). The analysis step itself does not read `turn`/`flip` (its windows and photo subject
+  are measured unturned, which is the frame `crop` is kept in).
 - Photo: the same keys plus `"still": true`, `"start": 0`, `"end"` = the hold (default `HOLD` 2.5 s), `"dur"` = the
   hold too, `"crop": {"x": 0..1, "y": 0..1[, "scale": 1..4]}` (centre of the 9:16 window; default the analysis subject).
   **Every phone photo (3:4 portrait, 4:3 landscape, 16:9) is wider than 9:16, so at scale 1 the window is the photo's
@@ -974,7 +994,7 @@ Progress goes to `setup.json`. Subprocesses run at below-normal priority. Output
   frame 0 is 6.9-7.8 levels MAE from the Pillow window at y 0.2 and 0.8, and the two differ by 61.6.
   `"kenburns": "in"|"out"|"left"|"right"|"off"` (default `"in"`, in `still_shot`, `STUDIO.asStill`/`stillShot` and
   the loop alike; the automatic alternating drift is only a Shots page choice). `hdr` false.
-- The pages turn a photo entry into a clip object with `STUDIO.asStill`: `still`, `hold`, `crop`, `kenburns`, and
+- The pages turn a photo entry into a clip object with `STUDIO.asStill(d, it, catalogue)`: `still`, `hold`, `crop` (on the turned picture), `kenburns`, and
   `dur` = `PROXY_STILL` (10 s, the proxy's length), so no page slows, trims or shortens a photo to fit. A photo shot
   can be any length: the music decides it, not the hold. `picked_clips` adds `still`, `hold`, `crop`, `kenburns`.
 
@@ -997,14 +1017,14 @@ Every page uses `<html data-theme="graphite">` and loads `studio.js` first in `<
 | `picks.html` | 1 Clips | `picks` | looping clip cards (lazy, hover-to-play); Love/Maybe/No; grouped by `cat` if any clip has one, else by `light`, else one group (`BY`); filter chips (stored in localStorage `hidden`) for categories, light, "Cropped from landscape", "Low-res", "Photos"/"Videos" and "Clips marked No". Photos carry a small `Photo` badge (`STUDIO.photoBadge`, `.photo-badge`) and "photo, held N s" in place of the window |
 | `storyboard.html` | 2 Music & storyboard | `music` (+writes `shots_state`) | song chooser; waveform section picker with beat/bar snapping; reel strip (drag to reorder content; `dur`/`trans`/`ramp` stay with the slot, `kb` travels with the photo); picks tray (photos: "#id · Photo", their whole move loops); fill; canvas preview with music. A photo put into a slot takes `STUDIO.stillShot`; `fitShot` never slows or trims a photo |
 | `transitions.html` | 3 Transitions | `transitions` | pace/head/xfade/motion demo cards; "Apply to reel" places effects on cuts by hit strength and **saves immediately**; renderer mirrors (`XFD`, `blendLen`, `kfs`; a photo lends a blend unlimited overlap, as `edit._blend` gives stills) |
-| `shots.html` | 4 Shot console | `shots` | timeline, source crop box, filmstrip (drag window/edges for in/speed), controls (clip, zoom, x/y, transition, note, LUT, blur, speed, push-in, reverse, ramp); result loop and full-reel preview. On a photo the filmstrip, nudges, speed, direction and ramp are hidden, a line says how long it is held and how it moves, and Push-in becomes **Ken Burns** (zoom in, zoom out, pan left, pan right, automatic, off -> `kb`/`zoom`). **Orientation** row under Clip: Rotate 90° and Mirror (`reorient`) set `turn`/`flip` on every shot of the file, carry each shot's crop centre onto the turned picture (90° clockwise: (x, y) -> (1 - y, x); a video shot without `y` goes back to automatic x; mirror: x -> 1 - x), and reload the clip list so previews use the turned proxy |
+| `shots.html` | 4 Shot console | `shots` | timeline, source crop box, filmstrip (drag window/edges for in/speed), controls (clip, zoom, x/y, transition, note, LUT, blur, speed, push-in, reverse, ramp); result loop and full-reel preview. On a photo the filmstrip, nudges, speed, direction and ramp are hidden, a line says how long it is held and how it moves, and Push-in becomes **Ken Burns** (zoom in, zoom out, pan left, pan right, automatic, off -> `kb`/`zoom`). **Orientation** row under Clip: Rotate 90° and Mirror (`reorient`) set `turn`/`flip` on every shot of the file, carry each shot's crop centre onto the new picture (`STUDIO.remapXY` from the old orientation to the new: on an unmirrored clip 90° clockwise is (x, y) -> (1 - y, x), mirror x -> 1 - x; a mirrored clip's picture turns the other way, which the old fixed (1 - y, x) got wrong; a video shot without `y` goes back to automatic x), and reload the clip list so previews use the turned proxy. Its players are keyed by proxy name, not file, so a reel changed in another tab also swaps the video; the Look and Storyboard pages rebuild their clip lists on `shots_state` for the same reason |
 | `look.html` | 5 Look | `shots` | film look grid with hover preview, strength, motion blur, per-clip LUT/blur table with up to 8 hover loops. Each hover loop is a one-shot reel (`oneShot(i)`) whose shot carries `_j: i`, its place in the reel, so `PFX` runs the automatic Ken Burns drift and the push-in the way the reel does (checked: shots 1 and 2 drift +0.275 -> -0.275 and back) |
 | `post.html` | 6 Post | `post` | hook text (burned in at build), caption versions, hashtags, extras, tips; canvas preview of the hook |
 
 Shared files:
 - `studio.js`:
   - tables `PAGES`, `KEYS`, `ICON`, `RAIL`, `NAMES`, `PRESETS`;
-  - `window.STUDIO` (`reel`, `setReel`, `pickedClips`, `proxyOf` (adds the orientation tag), `orientOf(file, catalogue[, shots])`, `warmProxies`, `save`, `pull`, `hoverPlay`, `hovering`, `watch`, `render`, `icon`, ...);
+  - `window.STUDIO` (`reel`, `setReel`, `pickedClips`, `proxyOf` (adds the orientation tag), `orientOf(file, catalogue[, shots])`, `isVertical(it, catalogue)`, `turnPoint`, `remapXY(x, y, fromOrient, toOrient)`, `warmProxies`, `save`, `pull`, `hoverPlay`, `hovering`, `watch`, `render`, `icon`, ...);
   - the Graphite top bar (`graphiteChrome`), render status polling, render menu, export dialog, toasts, conflict cards.
   - Page hooks: `window.studioExport()` and `window.studioRefresh(key)`.
 - `studio.css`: Graphite tokens (`--bg #141414`, `--ac #e8b04a` the one accent, `--bar-h 52px`, `--rail-w 0`), the z-index ladder, the responsive bar.
@@ -1468,6 +1488,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-20 | `1234c40` | **Photos in the Studio** (branch `studio-photos`, worktree `reelmaker-photos`). Setup catalogues photos (JPG/PNG/HEIC) with `still: true` entries (hold, crop, kenburns), photo preview loops (Ken Burns, EXIF orientation via Pillow), photo proxies (10 s still videos), per-project switch (`project.json` `"photos"`, New reel checkbox, Overview card, `POST /api/project/photos`, `studio new --no-photos`), every page handles photo shots, new shot-list key `kb=`. Loops are remade when their window changes (`loops.json`), so windows of any length (1.0-6.0 s checked) work. Measured on a copy of ShalliTibba (31 videos, 106 photos): 105 photos catalogued, 2 files skipped (a 0.9 s video and a 1170x2532 HEIC screenshot); analysis 19.5 s for 105 photos, loops 55 s; loop frame 0 within 4-8 levels MAE of the upright window (37-62 for the stored orientation); dry-run build of 2 videos + 2 photos plans `z1.00>1.17` for `kb=in` and `z1.17>1.17` for `kb=right`. **Rejected**: ffmpeg `-loop 1` on the full-size JPEG for loops (decodes the 12 MP picture every frame); trips over photos too (a crop saved six days later started a second trip and renumbered the videos'). |
 | 12-20 | `82cd9eb` | **Photos: review fixes** (branch `studio-photos`). Stale loop adoption checks the picture (`loop_matches`, `ADOPT_MAE` 4.5; photo loops never adopted); photo `crop.scale` (1-4) so vertical framing can be chosen, and the docs now say `y` does nothing at scale 1; retired photos keep their whole entry (hold, crop, move, notes) and a HEIC skipped for a missing decoder is not retired; `"photos"` absent = videos only (existing projects, Chandertal); photo-only reels can be created; Shots page normalises stale photo shots; one Ken Burns default (`in`) and the Look page passes the reel index; undated photos join T1; screen recordings skipped in the video scan. Numbers in 9.4. |
 | 12-20 | `67648e1` | **Clip orientation fix** (branch `studio-photos`): shot-list keys `turn=90|180|270` (clockwise, after autorotation) and `flip=h`, applied first in the shot chain (`vfx.orient_filters`); the clip is analysed turned (`analyze_* turn/flip`, cache key `turn=`/`flip=h`, `ClipAnalysis.turn/flip`), one orientation per file (`cli._orientations`). Studio: `clips.json` `turn`/`flip`, loops and proxies apply them (`loop_sig`, `orient_tag` `@t270`/`@h`), shot dicts may override per file, `shot_lines` writes them, Shots page Rotate 90° / Mirror. Measured on ShalliTibba (stored 3838x2160, rotation -90, sideways after autorotate): 540x960 renders, frame 0.75 s into the shot against an independent `transpose=2` reference with the same crop: IMG_9841 MAE 18.9 (sideways old render 52.5; a `transpose=1` reference 49.9), IMG_9864 13.9 (old 66.8, transpose=1 82.5); the pipeline's own baseline (unturned render against its unturned reference) is 13.9 / 8.5, the gap being the look the reference lacks. IMG_4535 `flip=h`: 17.7 against the stored (un-mirrored) pixels, 85.0 against the EXIF-mirrored ones; the old render is 17.8 from the mirrored ones; HILFIGER reads correctly. Loops on a project copy: 1.2 levels from a transpose=2 reference (old loops 41-100); photo loop 1.5 from the un-mirrored window (67.8 from the mirrored). Proxies: 2.4 (transpose=1: 59.7) and 1.3 (mirrored: 65.9). Turned analysis found more faces on IMG_9864 (coverage 0.55 against 0.27 sideways) and a horizon on the real picture, which is why the clip is re-analysed rather than its unturned results transformed (Haar faces and horizon lines are orientation-bound; what the sideways pass missed cannot be transformed back). HLG through the turn: no auto-inserted scaler, yuv420p10le out of libplacebo. Unturned shot lists: per-shot filter scripts byte-identical to `b9e812c`. |
+| 12-20 | (this commit) | **Orientation review fixes** (branch `studio-photos`). A photo's catalogue `crop` is kept on the upright picture and mapped through `turn`/`flip` where it is read (`studio_setup.turned_crop`: loops, `still_shot`, `picked_clips`, `STUDIO.asStill`), so a turn set in `clips.json` no longer frames the wrong region; turned photo loops get `,upright` in `loop_sig` and are remade. `studio.remap_xy` / `STUDIO.remapXY` carry shot `x`/`y` between orientations (fixes the Shots page's Rotate on a mirrored clip, which turned the crop the wrong way); `python -m reelmaker.studio orient` (`set_orient`) writes `clips.json` and remaps the reel's shots in one step. JS reads `turn` modulo 360 like Python (-90 = 270). Look/Storyboard rebuild their clip lists on `shots_state`; Shots/Storyboard players keyed by proxy. `make_proxy` serves `selfie@h.jpg` as itself. Default framing of a replaced shot uses the turned `vertical`. `look_auto` key includes the files' orientations. Measured (MAE 0-255): mirrored photo, `crop.x` 0.2, against the mirror image of the unmirrored one at 0.2: loops 1.3 / 3.7 (old 78 / 68), engine renders 0.6 / 1.4 (old 85 / 78; the shot gets `x=0.8`); quarter turns against a pre-rotated copy cropped at the tracked pixel: loops 0.0-1.2 (old 39-67), renders 0.4 (old 61 / 73). JS `remapXY` and `orientIn` agree with Python on 400 random cases and 7 turn values; `pickedClips`/`stillShot` crops equal Python's. Unturned loop signatures and look-report keys are unchanged. |
 | 12-20 | `c576e26` | Merged looks-pro into main. Smoke test on merged main: 8 s reel from the 7 test segments rendered OK (1080x1920, h264 yuv420p, bt709; HDR segment tone-mapped, exposure +0.07). Luma outside 16-235: 0.0155% of pixels above 235 (worst frame 0.165%), ~0 above 245, 0.103% below 16; pre-merge code on the same inputs 0.0012% / 0.059%, but the edit picked different shots (exposure analysis changed scores), so not a like-for-like comparison. |
 
 ### Approaches tried and rejected (summary)
@@ -1519,9 +1540,12 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
     - The preview does not show the engine's lead-in/tail frames on a photo's Ken Burns (a blend lengthens the move slightly).
     - A photo's catalogue `light` comes from `analyze_still` (ShalliTibba's foggy forest photos: 39 "golden"); the light chips group by it.
     - The default `kenburns` is `"in"` for every photo; choosing per photo is left to the user (or a reviewing agent).
-    - Orientation: the setup's own analysis (windows, photo subject) ignores `turn`/`flip`, so a turned photo's catalogue
-      `crop` must be set by whoever turns it; loops follow the catalogue only (a Shots page override changes the
-      proxies and the build, not the Clips page loops). A turned clip is decoded, autorotated by ffmpeg and turned back
+    - Orientation: the setup's own analysis (windows, photo subject) ignores `turn`/`flip` (fine for the photo crop,
+      which is kept on the upright picture; a turned video's windows are still chosen sideways); loops follow the
+      catalogue only (a Shots page override changes the proxies and the build, not the Clips page loops). A hand edit
+      of `clips.json` `turn`/`flip` does not move the `x`/`y` of shots already in the reel (use `studio orient`).
+      A file named like an orientation tag (`selfie@h.jpg`) is served as itself (`_names_a_file`), but if `selfie.jpg`
+      is also mirrored both want `proxy/selfie@h.mp4`; the first one asked for wins. A turned clip is decoded, autorotated by ffmpeg and turned back
       (two full-frame transposes on 4K); `-noautorotate` with one combined transpose would be cheaper, not measured.
 11. **Check where the few >235 luma pixels come from** (halation/bloom or vignette after `EXIT_16`?) with a like-for-like shot list (see the `c576e26` row in section 14).
 

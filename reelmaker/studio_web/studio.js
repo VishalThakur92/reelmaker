@@ -228,7 +228,9 @@
   // A clip's orientation fix {turn: 0|90|180|270 clockwise, flip}: the first shot of the reel
   // that sets "turn"/"flip" (the Shots page's Rotate/Mirror), else its catalogue entry.
   // studio.py file_orients is the same rule; the build writes it as turn=/flip=.
-  const orientIn = d => { const t = typeof d.turn === "number" ? d.turn : 0; return { turn: [90, 180, 270].includes(t) ? t : 0, flip: d.flip === true || d.flip === "h" || d.flip === "H" }; };
+  // A whole number of degrees counts modulo 360 (-90 is 270), as studio.py orient_of reads it.
+  const orientIn = d => { let t = typeof d.turn === "number" && Number.isInteger(d.turn) ? ((d.turn % 360) + 360) % 360 : 0;
+    return { turn: [90, 180, 270].includes(t) ? t : 0, flip: d.flip === true || d.flip === "h" || d.flip === "H" }; };
   const hasOrient = d => d && ("turn" in d || "flip" in d);
   window.STUDIO.orientOf = function (file, catalogue, shots) {
     if (!shots) { const r = window.STUDIO.reel(); shots = r && r.shots; }
@@ -237,6 +239,25 @@
     const e = (catalogue || []).find(i => i.file === file && hasOrient(i));
     return e ? orientIn(e) : { turn: 0, flip: false };
   };
+  // A point (fractions of width, height) of the upright picture on the picture turned by o:
+  // each clockwise quarter turn takes (x, y) to (1 - y, x), the mirror x to 1 - x
+  // (studio_setup.turn_point). unturn is the way back.
+  const turnPoint = (x, y, o) => { for (let k = 0; k < (o.turn || 0) / 90; k++) [x, y] = [1 - y, x]; return [o.flip ? 1 - x : x, y]; };
+  const unturn = (x, y, o) => { if (o.flip) x = 1 - x; for (let k = 0; k < (o.turn || 0) / 90; k++) [x, y] = [y, 1 - x]; return [x, y]; };
+  window.STUDIO.turnPoint = turnPoint;
+  // A shot's crop centre set on the picture turned by a, on the picture turned by b (studio.py
+  // remap_xy): null stays null; a window placed by x alone (y null) keeps its place under a
+  // mirror and goes back to automatic framing under a turn.
+  window.STUDIO.remapXY = function (x, y, a, b) {
+    const r3 = v => +v.toFixed(3);
+    if ((a.turn || 0) === (b.turn || 0) && !!a.flip === !!b.flip || x == null) return [x, y];
+    if (y == null) return (a.turn || 0) !== (b.turn || 0) ? [null, null] : [!!a.flip !== !!b.flip ? r3(1 - x) : x, null];
+    const [ux, uy] = unturn(x, y, a), [nx, ny] = turnPoint(ux, uy, b);
+    return [r3(nx), r3(ny)];
+  };
+  // Portrait as the reel sees it: a quarter turn swaps the catalogue's "vertical" (default framing:
+  // x null for portrait, 0.5 for landscape).
+  window.STUDIO.isVertical = (it, catalogue) => !!it.vertical !== !!(window.STUDIO.orientOf(it.file, catalogue).turn % 180);
   window.STUDIO.pickedClips = function (catalogue) {
     let st = {};
     try { st = JSON.parse(localStorage.getItem("picks") || "{}"); } catch (e) {}
@@ -248,11 +269,11 @@
       if (!d) {
         const o = window.STUDIO.orientOf(it.file, catalogue);
         d = by[it.file] = { file: it.file, proxy: window.STUDIO.proxyOf(it.file, catalogue), dur: it.dur,
-          vertical: !!it.vertical !== !!(o.turn % 180), hdr: it.hdr, light: it.light, subject: it.subject, ids: [], windows: [], previews: [], love: false };
+          vertical: window.STUDIO.isVertical(it, catalogue), hdr: it.hdr, light: it.light, subject: it.subject, ids: [], windows: [], previews: [], love: false };
         if (o.turn || o.flip) Object.assign(d, o);
       }
       d.ids.push(it.id); d.windows.push([it.start, it.end]); d.previews.push(it.clip); d.love = d.love || mark === "love";
-      if (it.still) window.STUDIO.asStill(d, it);
+      if (it.still) window.STUDIO.asStill(d, it, catalogue);
     }
     return Object.values(by).sort((a, b) => (b.love - a.love) || (a.ids[0] - b.ids[0]));
   };
@@ -265,8 +286,15 @@
   window.STUDIO.PROXY_STILL = 10;
   window.STUDIO.KB = ["in", "out", "left", "right"];
   window.STUDIO.isStill = f => STILL_RE.test(String(f || ""));
-  window.STUDIO.asStill = function (d, it) {
-    d.still = true; d.hold = +(it.end - it.start).toFixed(3); d.crop = it.crop || null; d.kenburns = it.kenburns || "in";
+  // The catalogue keeps crop on the upright picture (setup's, and what a reviewer sees), so a turn
+  // or mirror added later cannot leave it on the wrong picture; d.crop is it on the clip's turned
+  // picture (studio_setup.turned_crop), which is what a shot's x/y are on.
+  window.STUDIO.asStill = function (d, it, catalogue) {
+    const o = window.STUDIO.orientOf(it.file, catalogue || [it]);
+    let cr = it.crop || null;
+    if (cr && (o.turn || o.flip)) { const [x, y] = turnPoint(cr.x == null ? 0.5 : +cr.x, cr.y == null ? 0.5 : +cr.y, o);
+      cr = Object.assign({}, cr, { x: +x.toFixed(4), y: +y.toFixed(4) }); }
+    d.still = true; d.hold = +(it.end - it.start).toFixed(3); d.crop = cr; d.kenburns = it.kenburns || "in";
     d.dur = window.STUDIO.PROXY_STILL;
     return d;
   };

@@ -167,7 +167,8 @@ const ZOOM_PHOTO=[["in","Zoom in"],["out","Zoom out"],["left","Pan to the left"]
 function zoomOptions(photo){const el=$("zoom"),want=photo?"photo":"video";if(el.dataset.kind===want)return;el.dataset.kind=want;
  el.innerHTML=(photo?ZOOM_PHOTO:ZOOM_VIDEO).map(([v,l])=>`<option value="${v}">${l}</option>`).join("");$("zoomL").textContent=photo?"Ken Burns":"Push-in"}
 function zoomValue(s){return isPhoto(s)?(s.zoom===false?"0":STUDIO.KB.includes(s.kb)?s.kb:"auto"):(s.zoom===false?"0":"1")}
-function video(f){if(!vids[f]){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src=clip(f).proxy;vids[f]=v}return vids[f]}
+// by browser copy, not file: a Rotate/Mirror (here or in another tab) names another copy
+function video(f){const k=clip(f).proxy;if(!vids[k]){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src=k;vids[k]=v}return vids[k]}
 function starts(){let t=0;return SH.shots.map(s=>{const a=t;t+=s.dur;return a})}
 function total(){return SH.shots.reduce((a,s)=>a+s.dur,0)}
 function manual(s){return s&&((s.scale&&s.scale>1.001)||s.y!=null)}
@@ -226,7 +227,7 @@ function loadShot(){const s=SH.shots[sel],c=clip(s.file);paintFx();paintOrient()
   $("transout").innerHTML=`<b>In:</b> ${sel==0?"start of the reel":nm(s.trans||"cut")} &nbsp;&middot;&nbsp; <b>Out:</b> `+(nx?`${nm(nx.trans||"cut")} into shot ${sel+2} <a href="#" onclick="select(${sel+1});return false">(set on shot ${sel+2})</a>`:"end of the reel");}
  paintMore(s);$("ramp").value=s.ramp?s.ramp.preset:"";$("hitrow").style.display=s.ramp&&!ph?"":"none";$("note").value=s.note||"";
  
- if(sv.dataset.f!==s.file){sv.dataset.f=s.file;sv.src=c.proxy;paintSrc();sv.addEventListener("loadedmetadata",()=>{paintSrc();seek()},{once:true})}else{paintSrc();seek()}
+ if(sv.dataset.f!==c.proxy){sv.dataset.f=c.proxy;sv.src=c.proxy;paintSrc();sv.addEventListener("loadedmetadata",()=>{paintSrc();seek()},{once:true})}else{paintSrc();seek()}
  buildFilm()}
 function seek(){const s=SH.shots[sel];if(sv.readyState>=1){sv.currentTime=s.in+0.001;sv.playbackRate=Math.min(4,Math.max(0.25,s.speed||1));if(loopShot&&!rdrag&&hov())sv.play().catch(()=>{});else sv.pause()}}
 function span(s){return s.dur*(s.speed||1)}
@@ -318,12 +319,11 @@ function paintOrient(){const s=SH.shots[sel],o=STUDIO.orientOf(s.file,CAT,SH.sho
  $("orlbl").textContent=[o.turn?o.turn+"\u00b0":"",o.flip?"mirrored":""].filter(Boolean).join(", ")||"as shot";
  $("brot").classList.toggle("on",!!o.turn);$("bmir").classList.toggle("on",o.flip)}
 function reorient(dt,mirror){const f=SH.shots[sel].file,o=STUDIO.orientOf(f,CAT,SH.shots);
- const turn=(o.turn+dt)%360,flip=mirror?!o.flip:o.flip,r3=v=>+v.toFixed(3);
+ const n={turn:(o.turn+dt)%360,flip:mirror?!o.flip:o.flip};
  for(const x of SH.shots){if(x.file!==f)continue;
-  if(dt&&x.x!=null){if(x.y!=null){const nx=1-x.y,ny=x.x;x.x=r3(nx);x.y=r3(ny)}else x.x=null}   // 90 clockwise: (x, y) -> (1 - y, x)
-  if(mirror&&x.x!=null)x.x=r3(1-x.x);
-  x.turn=turn;x.flip=flip}
- store();delete vids[f];sv.dataset.f="";
+  [x.x,x.y]=STUDIO.remapXY(x.x,x.y,o,n);   // from the old picture to the new (a mirrored clip turns the other way)
+  x.turn=n.turn;x.flip=n.flip}
+ store();sv.dataset.f="";
  ensureClips().then(()=>{buildStrip();select(sel)})}
 $("brot").onclick=()=>reorient(90,false);$("bmir").onclick=()=>reorient(0,true);
 // ---------- playback (source loop for one shot, or the whole reel with music)
@@ -401,7 +401,7 @@ async function ensureClips(){
  CL=window.STUDIO.pickedClips(CAT);
  for(const s of (SH?SH.shots:[])){if(!clip(s.file)){const it=CAT.find(i=>i.file==s.file),px=STUDIO.proxyOf(s.file,CAT);
   // not in the catalogue: its length is unknown, so allow at least what the reel uses of it
-  CL.push(it?(c=>it.still?STUDIO.asStill(c,it):c)({file:it.file,proxy:px,dur:it.dur,vertical:!!it.vertical!==!!(STUDIO.orientOf(it.file,CAT).turn%180),hdr:it.hdr,subject:it.subject,ids:[it.id],windows:[[it.start,it.end]],notPicked:true})
+  CL.push(it?(c=>it.still?STUDIO.asStill(c,it,CAT):c)({file:it.file,proxy:px,dur:it.dur,vertical:STUDIO.isVertical(it,CAT),hdr:it.hdr,subject:it.subject,ids:[it.id],windows:[[it.start,it.end]],notPicked:true})
    :{file:s.file,proxy:px,dur:Math.max(...SH.shots.filter(x=>x.file==s.file).map(x=>x.in+span(x)))+0.05,vertical:false,subject:"(not in the clip catalogue)",ids:["?"],windows:[[0,0]],notPicked:true})}}
  // a photo shot from an older master or a hand edit may still carry an in-point, speed, ramp or
  // reverse: the build drops them, so drop them here too (the same rule as fit), or the page shows them

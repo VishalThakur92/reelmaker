@@ -216,6 +216,29 @@ def orient_image(im, turn: int = 0, flip: bool = False):
     return im
 
 
+def turn_point(x: float, y: float, turn: int = 0, flip: bool = False) -> tuple[float, float]:
+    """A point (fractions of width and height) of the upright picture, on the same
+    picture turned `turn` degrees clockwise and then mirrored (orient_image): each
+    quarter turn takes (x, y) to (1 - y, x), the mirror x to 1 - x.
+    studio.remap_xy and STUDIO.turnPoint are the same rule."""
+    for _ in range((int(turn) % 360) // 90):
+        x, y = 1.0 - y, x
+    return (1.0 - x if flip else x), y
+
+
+def turned_crop(crop: dict | None, turn: int = 0, flip: bool = False) -> dict:
+    """A photo's catalogue crop on its turned picture. The catalogue keeps crop {x, y}
+    on the upright, unturned picture (what setup analysed and a reviewer looks at), so
+    a turn or mirror added later, by hand or by an agent, cannot leave it on the wrong
+    picture: every reader (the preview loop, studio.still_shot, picked_clips,
+    STUDIO.asStill) maps it here. Scale is kept: the window is 9:16 either way."""
+    c = dict(crop or {})
+    if int(turn) % 360 or flip:
+        x, y = turn_point(float(c.get("x", 0.5)), float(c.get("y", 0.5)), turn, flip)
+        c.update(x=round(x, 4), y=round(y, 4))
+    return c
+
+
 def photo_size(path: Path) -> tuple[int, int, str]:
     """Upright (width, height) and the camera make from the header, without decoding
     the picture."""
@@ -818,8 +841,9 @@ def make_still_loop(src: Path, e: dict, out: Path) -> None:
     import tempfile
     from PIL import Image
     from . import edit, styles
-    im = orient_image(open_upright(src), *entry_orient(e))     # crop is on the turned picture
-    x, y, w, h = still_window(im.width, im.height, e.get("crop"))
+    o = entry_orient(e)
+    im = orient_image(open_upright(src), *o)
+    x, y, w, h = still_window(im.width, im.height, turned_crop(e.get("crop"), *o))   # crop is on the upright picture
     # crop and size in Pillow (one decode), then let zoompan move over a 4x frame:
     # its whole-pixel steps are a quarter pixel in the loop, so the move does not judder
     im = im.crop((x, y, x + w, y + h)).resize((LOOP_W * 4, LOOP_H * 4), Image.LANCZOS)
@@ -855,7 +879,9 @@ def loop_sig(e: dict) -> str:
             k.append(round(crop_scale(c), 3))
     o = entry_orient(e)
     if o != (0, False):                 # likewise: only a turned or mirrored clip adds it
-        k.append(f"turn={o[0]}" + (",flip" if o[1] else ""))
+        # a photo's crop is read on the upright picture since the crop-frame fix (",upright"),
+        # so a turned photo's loop made before it, with the crop on the turned picture, is remade
+        k.append(f"turn={o[0]}" + (",flip" if o[1] else "") + (",upright" if e.get("still") else ""))
     return json.dumps(k)
 
 

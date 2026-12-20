@@ -97,6 +97,35 @@ def orient_tag(o) -> str:
 _TAG_RE = re.compile(r"^(.+)@(t(?:90|180|270))?(h)?$")
 
 
+def _unturn(x, y, o):
+    """turn_point backwards: a point of the picture turned by o, on the upright one."""
+    t, f = o
+    if f:
+        x = 1.0 - x
+    for _ in range((t % 360) // 90):
+        x, y = y, 1.0 - x
+    return x, y
+
+
+def remap_xy(x, y, a, b):
+    """A shot's crop centre (x, y) set on the picture turned by orientation a, on the
+    picture turned by b (both (turn, flip); studio_setup.turn_point says how a point
+    moves). None stays None (automatic framing). A window placed by x alone (y None:
+    full height) keeps its place under a mirror; a turn sends it back to automatic
+    framing, as the Shots page's Rotate does. STUDIO.remapXY is the same rule."""
+    from . import studio_setup as su
+    a, b = tuple(a or (0, False)), tuple(b or (0, False))
+    if a == b or x is None:
+        return x, y
+    if y is None:
+        if a[0] % 360 != b[0] % 360:
+            return None, None
+        return (round(1.0 - float(x), 3) if a[1] != b[1] else x), None
+    ux, uy = _unturn(float(x), float(y), a)
+    nx, ny = su.turn_point(ux, uy, *b)
+    return round(nx, 3), round(ny, 3)
+
+
 # One lock for every read and write of master.json. The server handles requests on
 # threads: without it, parallel saves lost sections, shared one temp file (which once
 # left master.json unreadable, so no later save could succeed), and a save could fail
@@ -282,6 +311,7 @@ def picked_clips(root: Path) -> list[dict]:
     m = load_master(root)
     st = _picks_state(m)
     ors = file_orients(items, (m.get("shots") or {}).get("shots"))
+    from . import studio_setup as su
     by_file: dict[str, dict] = {}
     for it in items:
         mark = st.get(str(it["id"]))
@@ -296,8 +326,9 @@ def picked_clips(root: Path) -> list[dict]:
             d.update(turn=o[0], flip=o[1])
         if it.get("still"):
             # a photo: its window is the hold; crop and kenburns are how it is framed and moves
-            d.update(still=True, hold=float(it["end"]) - float(it["start"]), crop=it.get("crop"),
-                     kenburns=it.get("kenburns"))
+            # the catalogue's crop is on the upright picture; the pages place it on the turned one
+            d.update(still=True, hold=float(it["end"]) - float(it["start"]),
+                     crop=su.turned_crop(it["crop"], *o) if it.get("crop") else None, kenburns=it.get("kenburns"))
         d["ids"].append(it["id"]); d["windows"].append([it["start"], it["end"]]); d["previews"].append(it.get("clip"))
         d["love"] = d["love"] or mark == "love"
     return sorted(by_file.values(), key=lambda d: (not d["love"], d["ids"][0]))
@@ -333,6 +364,19 @@ def proxy_error(stem: str) -> str | None:
     return f[3] if f else None
 
 
+def _names_a_file(stem: str, files, src_dir: Path | None) -> bool:
+    """Is this untagged proxy name a clip of its own: a catalogue file's proxy name, or
+    a file of that stem in the footage folder? (make_proxy: a name such as "selfie@h"
+    is then the file selfie@h.jpg, not selfie.jpg mirrored)"""
+    if any(proxy_name(f, files) == f"proxy/{stem}.mp4" for f in files):
+        return True
+    *sub, base = stem.split("/")
+    if not src_dir or any(p in ("", ".", "..") or p.startswith(".") for p in sub + [base]):
+        return False
+    where = src_dir.joinpath(*sub)
+    return where.is_dir() and any(p.stem == base and p.is_file() for p in where.iterdir())
+
+
 def make_proxy(root: Path, stem: str) -> Path | None:
     """A light H.264 copy of a source clip for the browser, made the first time it is asked for."""
     out = root / "proxy" / f"{stem}.mp4"
@@ -340,9 +384,18 @@ def make_proxy(root: Path, stem: str) -> Path | None:
         return out
     tagged = stem
     orient = (0, False)
+    src_dir = _footage_dir(root)
+    # the catalogue file this proxy name stands for (proxy_name), so two clips sharing a
+    # stem (A.MOV, A.MP4) each get their own copy
+    try:
+        files = [i["file"] for i in json.loads((root / "clips.json").read_text(encoding="utf-8"))
+                 if isinstance(i, dict) and isinstance(i.get("file"), str)]
+    except (OSError, ValueError):
+        files = []
     mt = _TAG_RE.match(stem)
-    if mt and (mt.group(2) or mt.group(3)):
-        # a turned or mirrored copy (orient_tag): the clip is the name before the @
+    if mt and (mt.group(2) or mt.group(3)) and not _names_a_file(stem, files, src_dir):
+        # a turned or mirrored copy (orient_tag): the clip is the name before the @.
+        # Only when the whole name is no clip of its own: "selfie@h.jpg" is a file.
         stem = mt.group(1)
         orient = (int(mt.group(2)[1:]) if mt.group(2) else 0, bool(mt.group(3)))
     # stem may name a clip one subfolder down ("day2/IMG_1"): the catalogue's file is
@@ -351,15 +404,7 @@ def make_proxy(root: Path, stem: str) -> Path | None:
     if any(p in ("", ".", "..") or p.startswith(".") for p in sub + [base]):
         _proxy_failed[tagged] = (None, 0, 0, "no source clip for " + stem)
         return None
-    src_dir = _footage_dir(root)
     where = src_dir.joinpath(*sub) if src_dir else None
-    # the catalogue file this proxy name stands for (proxy_name), so two clips sharing a
-    # stem (A.MOV, A.MP4) each get their own copy
-    try:
-        files = [i["file"] for i in json.loads((root / "clips.json").read_text(encoding="utf-8"))
-                 if isinstance(i, dict) and isinstance(i.get("file"), str)]
-    except (OSError, ValueError):
-        files = []
     hit = next((f for f in files if proxy_name(f, files) == f"proxy/{stem}.mp4"), None)
     if hit and src_dir and (src_dir / hit).is_file() and _inside(src_dir / hit, src_dir):
         cands = [src_dir / hit]
@@ -481,6 +526,9 @@ def _reconcile_reel(root: Path) -> list[str]:
                 "that are no longer picked"] if gone else []
     by_file = {i["file"]: i for i in cat}
     used = {x["file"] for x in shots}
+    ors = file_orients(cat, shots)
+    # portrait or landscape as the reel sees it: a quarter turn swaps the catalogue's
+    vert = lambda i: bool(i.get("vertical")) != bool(ors.get(i.get("file"), (0, False))[0] % 180)
     changes = []
     for n, x in enumerate(shots, 1):
         if x["file"] in pfiles:
@@ -500,42 +548,92 @@ def _reconcile_reel(root: Path) -> list[str]:
             continue
         def rank(i):
             return (st.get(str(i["id"])) != "love", i.get("cat") != old.get("cat"),
-                    i.get("vertical") != old.get("vertical"), -i["id"])
+                    vert(i) != vert(old), -i["id"])
         new = sorted(fit, key=rank)[0]
         changes.append(f"shot {n}: {x['file']} was un-picked, so it now uses #{new['id']} {new['file']}")
         note = f"auto: replaced {x['file']} (no longer picked)"
+        x.pop("turn", None)                 # the old clip's orientation, not the new one's
+        x.pop("flip", None)
         if new.get("still"):
-            x.update(still_shot(new), note=note)
+            # an unused file: its orientation is its catalogue entry's
+            x.update(still_shot(new, ors.get(new["file"], (0, False))), note=note)
         else:
             mid = (new["start"] + new["end"]) / 2
             x_in = max(0.0, min(new["dur"] - span - 0.05, mid - span / 2))
-            x.update(file=new["file"], **{"in": round(x_in, 3)}, x=None if new.get("vertical") else 0.5,
+            x.update(file=new["file"], **{"in": round(x_in, 3)}, x=None if vert(new) else 0.5,
                      scale=None, y=None, note=note)
             x.pop("kb", None)
-        x.pop("turn", None)                 # the old clip's orientation, not the new one's
-        x.pop("flip", None)
         used.add(new["file"])
     if changes and any("now uses" in c for c in changes):
-        body = {k: v for k, v in sh.items() if k not in ("saved",)}
-        # Change only the shots in the consoles' saved reel; everything else in it (the
-        # reel-wide look above all) is kept. Rebuilding it from shots and music alone
-        # dropped the look, and the next Save from any console then erased it.
-        state = dict(sh.get("state") or {})
-        try:
-            reel = json.loads(state.get("shots_state") or "{}")
-            if not isinstance(reel, dict):
-                reel = {}
-        except ValueError:
-            reel = {}
-        reel["shots"] = shots
-        if "music" not in reel and sh.get("music") is not None:
-            reel["music"] = sh.get("music")
-        if "look" not in reel and sh.get("look"):
-            reel["look"] = sh.get("look")
-        state["shots_state"] = json.dumps(reel)
-        body["state"] = state
-        save_section(root, "shots", body)
+        _save_shots(root, sh, shots)
     return changes
+
+
+def _save_shots(root: Path, sh: dict, shots: list) -> None:
+    """Save a changed shot list into the master's shots section and the consoles' saved reel."""
+    body = {k: v for k, v in sh.items() if k not in ("saved",)}
+    body["shots"] = shots
+    # Change only the shots in the consoles' saved reel; everything else in it (the
+    # reel-wide look above all) is kept. Rebuilding it from shots and music alone
+    # dropped the look, and the next Save from any console then erased it.
+    state = dict(sh.get("state") or {})
+    try:
+        reel = json.loads(state.get("shots_state") or "{}")
+        if not isinstance(reel, dict):
+            reel = {}
+    except ValueError:
+        reel = {}
+    reel["shots"] = shots
+    if "music" not in reel and sh.get("music") is not None:
+        reel["music"] = sh.get("music")
+    if "look" not in reel and sh.get("look"):
+        reel["look"] = sh.get("look")
+    state["shots_state"] = json.dumps(reel)
+    body["state"] = state
+    save_section(root, "shots", body)
+
+
+def set_orient(root: Path, file: str, turn: int = 0, flip: bool = False) -> list[str]:
+    """Turn or mirror a clip: the one way to change a clip's orientation outside the
+    Shots page (a reviewing agent, a script). Writes clips.json "turn"/"flip" on every
+    entry of the file (dropped at 0 / false), and in the same step carries each shot of
+    the file in the master onto the new picture (remap_xy from the orientation the reel
+    had, file_orients), as the Shots page's Rotate/Mirror does; shots that carry their
+    own turn/flip get the new one. The catalogue's photo crop needs nothing: it is kept
+    on the upright picture (studio_setup.turned_crop). Returns what changed, in words."""
+    if not (isinstance(turn, int) and not isinstance(turn, bool) and turn in TURNS):
+        raise ValueError("turn must be 0, 90, 180 or 270 (clockwise degrees)")
+    new = (turn, bool(flip))
+    with _master_lock:
+        cat_p = root / "clips.json"
+        cat = json.loads(cat_p.read_text(encoding="utf-8"))
+        if not any(isinstance(e, dict) and e.get("file") == file for e in cat):
+            raise ValueError(f"{file} is not in the clip catalogue ({cat_p})")
+        m = load_master(root)
+        sh = m.get("shots") or {}
+        shots = [dict(x) for x in sh.get("shots") or []]
+        old = file_orients(cat, shots).get(file, (0, False))
+        for e in cat:
+            if isinstance(e, dict) and e.get("file") == file:
+                e.pop("turn", None)
+                e.pop("flip", None)
+                if turn:
+                    e["turn"] = turn
+                if flip:
+                    e["flip"] = "h"
+        _write_json_atomic(cat_p, cat)
+        mine = [x for x in shots if x.get("file") == file]
+        own = any(has_orient(x) for x in mine)
+        for x in mine:
+            x["x"], x["y"] = remap_xy(x.get("x"), x.get("y"), old, new)
+            if own:
+                x["turn"], x["flip"] = new
+        out = [f"{file}: " + (f"turned {turn}°" if turn else "not turned") + (", mirrored" if flip else "")
+               + (f" (was {old[0]}°" + (", mirrored" if old[1] else "") + ")" if old != new else " (unchanged)")]
+        if mine and old != new:
+            _save_shots(root, sh, shots)
+            out.append(f"{len(mine)} shot{'s' if len(mine) != 1 else ''} of it reframed on the new picture")
+        return out
 
 
 def still_scale(c: dict | None) -> float | None:
@@ -548,12 +646,15 @@ def still_scale(c: dict | None) -> float | None:
     return round(z, 3) if z > 1.0005 else None
 
 
-def still_shot(it: dict) -> dict:
+def still_shot(it: dict, orient=(0, False)) -> dict:
     """The shot keys a photo's catalogue entry sets: in 0, normal speed, no ramp or
     reverse, the crop as x/y (a placed 9:16 window) with its optional scale, and its
     Ken Burns move. A missing kenburns is "in", as in the catalogue default, the pages
-    (STUDIO.asStill) and the preview loop; the automatic move is a Shots page choice."""
-    c = it.get("crop") or {}
+    (STUDIO.asStill) and the preview loop; the automatic move is a Shots page choice.
+    orient: the file's (turn, flip) in the reel (file_orients). The catalogue's crop is
+    on the upright picture and a shot's x/y on the turned one, so it is mapped."""
+    from . import studio_setup as su
+    c = su.turned_crop(it.get("crop"), *orient) if it.get("crop") else {}
     kb = it.get("kenburns") or "in"
     d = {"file": it["file"], "in": 0.0, "speed": 1, "ramp": None, "reverse": False, "scale": still_scale(c),
          "x": round(float(c.get("x", 0.5)), 3), "y": round(float(c.get("y", 0.5)), 3)}
@@ -590,7 +691,14 @@ def look_auto(root: Path) -> tuple[int, dict]:
     sh = m.get("shots") or {}
     if not sh.get("shots"):
         return 200, None                          # no shot list yet (a new reel): nothing to report, not an error
-    key = hashlib.sha1(json.dumps([LOOK_REPORT_VERSION, sh.get("shots"), sh.get("look"), sh.get("style")], sort_keys=True)
+    try:
+        cat = json.loads((root / "clips.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cat = []
+    # the catalogue's turn/flip reach the build's shot lines (shot_lines), so they are part of the key
+    ors = sorted([f, list(o)] for f, o in file_orients(cat if isinstance(cat, list) else [], sh.get("shots")).items())
+    key = hashlib.sha1(json.dumps([LOOK_REPORT_VERSION, sh.get("shots"), sh.get("look"), sh.get("style")]
+                                  + ([ors] if ors else []), sort_keys=True)
                        .encode("utf-8")).hexdigest()[:16]
     cache = root / "look_auto.json"
     with _look_lock:
@@ -2514,6 +2622,11 @@ def main(argv=None) -> int:
     for p in (n, s):
         p.add_argument("--port", type=int, default=8765)
         p.add_argument("--no-browser", action="store_true")
+    o = sub.add_parser("orient", help="turn or mirror a clip (clips.json and the reel's shots in one step)")
+    o.add_argument("project", type=Path, help="a project folder, its data folder or its master.json")
+    o.add_argument("file", help="the clip as clips.json names it (e.g. IMG_9841.MOV or day2/IMG_1.JPG)")
+    o.add_argument("--turn", type=int, default=0, choices=TURNS, help="clockwise degrees (default 0)")
+    o.add_argument("--flip", action="store_true", help="mirror left-right (after the turn)")
     b = sub.add_parser("build", help="render the reel a master file describes")
     b.add_argument("master", type=Path)
     b.add_argument("-o", "--output", type=Path)
@@ -2528,6 +2641,13 @@ def main(argv=None) -> int:
         return cmd_new(a.footage, a.name, a.parent, a.music, a.port, not a.no_browser, not a.no_photos)
     if a.cmd == "setup":
         return cmd_setup(a.project, a.steps)
+    if a.cmd == "orient":
+        try:
+            print("\n".join(set_orient(locate(a.project)["data"], a.file, a.turn, a.flip)))
+        except (ValueError, OSError) as e:
+            print(f"orient: {e}", file=sys.stderr)
+            return 2
+        return 0
     return build(a.master, a.output, a.source, a.dry_run, extra)
 
 

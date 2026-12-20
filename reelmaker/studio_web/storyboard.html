@@ -223,7 +223,7 @@ function load(){const T=types();slots=T.map((t,i)=>({t,i}));if(sel!==null&&sel>=
 function save(){localStorage.setItem("music_sec",JSON.stringify(S));if(localStorage.getItem("mal4_sec")!==null)localStorage.removeItem("mal4_sec")}   // the old name goes once the section is saved under the new one
 // clip helpers shared with the shot console's conventions
 function picked(id){return CAT.find(i=>i.id==id)}
-function clipOf(file){return PICKED.find(c=>c.file==file)||(()=>{const it=CAT.find(i=>i.file==file);if(!it)return null;const c={file,proxy:STUDIO.proxyOf(file,CAT),dur:it.dur,vertical:it.vertical,subject:it.subject,windows:[[it.start,it.end]],ids:[it.id]};return it.still?STUDIO.asStill(c,it):c})()}
+function clipOf(file){return PICKED.find(c=>c.file==file)||(()=>{const it=CAT.find(i=>i.file==file);if(!it)return null;const c={file,proxy:STUDIO.proxyOf(file,CAT),dur:it.dur,vertical:STUDIO.isVertical(it,CAT),subject:it.subject,windows:[[it.start,it.end]],ids:[it.id]};return it.still?STUDIO.asStill(c,it,CAT):c})()}
 // a photo is one frame: no in-point, speed, ramp or direction; it is framed by its crop and moves by its Ken Burns setting
 function isPhoto(x){const c=x&&clipOf(x.file);return !!(c?c.still:x&&STUDIO.isStill(x.file))}
 function span(x){return x.dur*(x.speed||1)}
@@ -233,10 +233,11 @@ function cropRect(c,v,x){const W=v.videoWidth||16,H=v.videoHeight||9;
   return[Math.max(0,Math.min(W-cw,(x.x==null?0.5:x.x)*W-cw/2)),Math.max(0,Math.min(H-ch,(x.y==null?0.5:x.y)*H-ch/2)),cw,ch]}
  if(c.vertical||W/H<0.6){const ch=Math.min(H,W*16/9);return[0,(H-ch)/2,W,ch]}
  const cw=H*9/16;return[Math.max(0,Math.min(W-cw,(x.x==null?0.5:x.x)*W-cw/2)),0,cw,H]}
-const pv={};function proxyVid(file){if(!pv[file]){const c=clipOf(file);const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src=c?c.proxy:"";pv[file]=v}return pv[file]}
+// by browser copy, not file: a turned clip's copy has another name (proxy/IMG_1@t90.mp4)
+const pv={};function proxyVid(file){const c=clipOf(file),k=c?c.proxy:file;if(!pv[k]){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src=c?c.proxy:"";pv[k]=v}return pv[k]}
 // a still of each shot, cut exactly as it will render
 const thumbs={},tq=[];let tbusy=false;
-function thumbKey(x){return [x.file,x.in,x.x,x.scale,x.y].join("|")}
+function thumbKey(x){const c=clipOf(x.file);return [x.file,c&&c.proxy,x.in,x.x,x.scale,x.y].join("|")}
 function thumb(img,x){const k=thumbKey(x);if(thumbs[k]){img.src=thumbs[k];return}tq.push([img,x,k]);if(!tbusy)nextThumb()}
 function nextThumb(){const j=tq.shift();if(!j){tbusy=false;return}tbusy=true;const[img,x,k]=j;if(thumbs[k]){img.src=thumbs[k];nextThumb();return}
  const c=clipOf(x.file);if(!c){nextThumb();return}const v=document.createElement("video");v.muted=true;v.preload="auto";v.src=c.proxy;
@@ -253,9 +254,9 @@ function fitShot(x){if(isPhoto(x)){x.in=0;x.speed=1;x.reverse=false;return false
  if(x.dur*(x.speed||1)>room){x.speed=Math.floor(room/x.dur*1000)/1000;slowed=true}
  if(x.in+span(x)>room)x.in=Math.max(0,Math.floor((room-span(x))*1000)/1000);return slowed}
 function useClip(i,it){const x=REEL.shots[i],c=clipOf(it.file);const sp=span(x),was=x.file;
- if(it.still){Object.assign(x,STUDIO.stillShot(STUDIO.asStill({file:it.file},it)))}
+ if(it.still){Object.assign(x,STUDIO.stillShot(STUDIO.asStill({file:it.file},it,CAT)))}
  else{let inn=Math.max(0,Math.min((c?c.dur:it.dur)-sp-0.05,it.start+Math.max(0,((it.end-it.start)-sp)/2)));
-  Object.assign(x,{file:it.file,in:+inn.toFixed(3),x:it.vertical?null:0.5,scale:null,y:null});delete x.kb}
+  Object.assign(x,{file:it.file,in:+inn.toFixed(3),x:STUDIO.isVertical(it,CAT)?null:0.5,scale:null,y:null});delete x.kb}
  if(was!=it.file){x.note=was?`replaced ${was} with ${it.file}`:"";delete x.fx;delete x.turn;delete x.flip}   // a new clip drops the old clip's note and look; another window of the same clip keeps them
  if(fitShot(x))toastLite(`${it.file} is too short for this shot at that speed: slowed to ${x.speed}x so it fits.`);storeReel()}
 // grow or shrink the reel at its end when the section length changes
@@ -267,8 +268,8 @@ function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.ma
   if(last&&last.dur+need<=Math.min(2*D.bar+0.01,need<1?2*fd:fd)){last.dur=+(last.dur+need).toFixed(4);if(fitShot(last))toastLite(`${last.file} is too short to fill the end: slowed to ${last.speed}x so it fits.`);tot=L}
   else{const ok=CAT.filter(i=>PICKED.some(c=>c.file==i.file)&&clipDur(i.file)>0.6),it=ok.find(i=>!used.has(i.file))||ok[0];
    if(!it)break;const room=clipDur(it.file)-0.05,add=Math.min(D.bar,need,room);if(!(add>0.05))break;
-   used.add(it.file);const nx={file:it.file,in:+Math.max(0,Math.min(it.start,room-add)).toFixed(3),dur:+add.toFixed(4),x:it.vertical?null:0.5,zoom:true,speed:1,trans:"cut",ramp:null,note:"added when the length grew"};
-   if(it.still)Object.assign(nx,STUDIO.stillShot(STUDIO.asStill({file:it.file},it)));sh.push(nx);tot+=add}}
+   used.add(it.file);const nx={file:it.file,in:+Math.max(0,Math.min(it.start,room-add)).toFixed(3),dur:+add.toFixed(4),x:STUDIO.isVertical(it,CAT)?null:0.5,zoom:true,speed:1,trans:"cut",ramp:null,note:"added when the length grew"};
+   if(it.still)Object.assign(nx,STUDIO.stillShot(STUDIO.asStill({file:it.file},it,CAT)));sh.push(nx);tot+=add}}
  while(tot>L+0.02&&sh.length>1){const last=sh[sh.length-1],ex=tot-L;if(last.dur-ex>=0.4){last.dur=+(last.dur-ex).toFixed(4);tot=L}else{sh.pop();tot-=last.dur}}
  storeReel()}
 // A cut "lands on a hit" when the music has a strong attack within 40 ms of it. This uses the song's
@@ -448,7 +449,7 @@ fetch("clips.json").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r
   sbNote("The clip catalogue (clips.json) is missing from the project, so your picks and their previews cannot be shown. The reel's shots are still listed.");return []})
  .then(c=>{CAT=c;PICKED=window.STUDIO.pickedClips(CAT);load();render()});
 // another tab changed the reel or the picks: refresh
-window.studioRefresh=k=>{if(k=="shots_state"){REEL=window.STUDIO.reel()||REEL;REEL.music=REEL.music||{start:S.start,fade_out:0.3};if(REEL.music.start!=null)S.start=+REEL.music.start;if(REEL.shots.length)S.len=+total().toFixed(3)}if(k=="picks"&&CAT.length)PICKED=window.STUDIO.pickedClips(CAT);load();render()};
+window.studioRefresh=k=>{if(k=="shots_state"){REEL=window.STUDIO.reel()||REEL;REEL.music=REEL.music||{start:S.start,fade_out:0.3};if(REEL.music.start!=null)S.start=+REEL.music.start;if(REEL.shots.length)S.len=+total().toFixed(3)}if((k=="picks"||k=="shots_state")&&CAT.length)PICKED=window.STUDIO.pickedClips(CAT);load();render()};
 </script><script id="studioExport">window.studioExport=()=>!D||typeof S==="undefined"?{}:({song:D.song,file:D.file,
  start:+S.start.toFixed(3),end:+selEnd().toFixed(3),length:+S.len.toFixed(3),snap:S.snap,
  moments:slots.map((x,i)=>({shot:i+1,type:x.t}))});PFX.loadAuto([]).then(a=>{window.__LOOKAUTO=a;if(typeof SBP!=="undefined"&&SBP)SBP.auto=a});
