@@ -73,6 +73,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .film .h{position:absolute;top:0;bottom:0;width:12px;cursor:ew-resize;background:var(--ac)}.film .h.l{left:-7px;border-radius:4px 0 0 4px}.film .h.r{right:-7px;border-radius:0 4px 4px 0}
 .film .h::after{content:"";position:absolute;top:50%;left:4px;width:3px;height:18px;margin-top:-9px;border-left:1px solid var(--on-ac);border-right:1px solid var(--on-ac)}
 /* the playhead: the page header's .ph class is shared, so undo its layout here */
+.film .win.ramp .h{display:none}.film .tailbox{position:absolute;top:0;bottom:0;border:1px dashed var(--ac);border-left:0;pointer-events:none;opacity:.8}
 .film .ph{display:block;margin:0;position:absolute;top:0;bottom:0;width:2px;background:var(--media-tx);pointer-events:none;box-shadow:0 0 3px #000}
 .film .win .clear{position:absolute;inset:0;backdrop-filter:brightness(1.8);pointer-events:none}
 .ruler{position:relative;height:16px;font-size:10px;color:var(--mu)}.ruler span{position:absolute;transform:translateX(-50%)}
@@ -191,7 +192,7 @@ const thumbQ=[];let thumbBusy=false;
 function thumb(img,s){thumbQ.push([img,s]);if(!thumbBusy)nextThumb()}
 function nextThumb(){const j=thumbQ.shift();if(!j){thumbBusy=false;return}thumbBusy=true;const[img,s]=j;
  const v=document.createElement("video");v.muted=true;v.preload="auto";v.src=clip(s.file).proxy;
- v.addEventListener("loadedmetadata",()=>{v.currentTime=Math.min(v.duration-0.05,s.in+s.dur*(s.speed||1)/2)},{once:true});
+ v.addEventListener("loadedmetadata",()=>{v.currentTime=Math.min(v.duration-0.05,s.in+span(s)/2)},{once:true});
  v.addEventListener("seeked",()=>{const cv=document.createElement("canvas");cv.width=135;cv.height=240;draw(cv,v,clip(s.file),s);img.src=cv.toDataURL("image/jpeg",0.8);
   v.removeAttribute("src");v.load();nextThumb()},{once:true});
  v.addEventListener("error",()=>nextThumb(),{once:true})}
@@ -222,7 +223,7 @@ function loadShot(){const s=SH.shots[sel],c=clip(s.file);paintFx();paintOrient()
  $("edtitle").textContent=`Shot ${sel+1} of ${SH.shots.length}: ${s.file}`+(ph?" (photo)":"");
  $("rangebox").style.display=ph?"none":"";$("nudgerow").style.display=ph?"none":"";$("photobox").hidden=!ph;["speedrow","dirrow","ramprow","hitrow"].forEach(id=>{if(ph)$(id).style.display="none";else if(id!=="hitrow")$(id).style.display=""});
  zoomOptions(ph);
- $("clip").value=s.file;syncSpeed();$("zoom").value=zoomValue(s);$("dir").value=s.reverse?"1":"0";$("dir").disabled=!!s.ramp;$("dirTxt").textContent=s.ramp?"(not with a speed ramp)":"";$("trans").value=s.trans||"cut";$("trans").disabled=sel==0;
+ $("clip").value=s.file;syncSpeed();$("zoom").value=zoomValue(s);$("dir").value=s.reverse?"1":"0";$("dir").disabled=!!s.ramp;$("dirTxt").textContent=s.ramp?"(not with a speed ramp)":"";$("speed").disabled=!!s.ramp;$("speed").title=s.ramp?"A speed ramp sets this shot's speed":"";$("trans").value=s.trans||"cut";$("trans").disabled=sel==0;
  {const nx=SH.shots[sel+1],nm=v=>(TRANS.find(t=>t[0]==v)||[v,v])[1];
   $("transout").innerHTML=`<b>In:</b> ${sel==0?"start of the reel":nm(s.trans||"cut")} &nbsp;&middot;&nbsp; <b>Out:</b> `+(nx?`${nm(nx.trans||"cut")} into shot ${sel+2} <a href="#" onclick="select(${sel+1});return false">(set on shot ${sel+2})</a>`:"end of the reel");}
  paintMore(s);$("ramp").value=s.ramp?s.ramp.preset:"";$("hitrow").style.display=s.ramp&&!ph?"":"none";$("note").value=s.note||"";
@@ -230,7 +231,11 @@ function loadShot(){const s=SH.shots[sel],c=clip(s.file);paintFx();paintOrient()
  if(sv.dataset.f!==c.proxy){sv.dataset.f=c.proxy;sv.src=c.proxy;paintSrc();sv.addEventListener("loadedmetadata",()=>{paintSrc();seek()},{once:true})}else{paintSrc();seek()}
  buildFilm()}
 function seek(){const s=SH.shots[sel];if(sv.readyState>=1){sv.currentTime=s.in+0.001;sv.playbackRate=Math.min(4,Math.max(0.25,s.speed||1));if(loopShot&&!rdrag&&hov())sv.play().catch(()=>{});else sv.pause()}}
-function span(s){return s.dur*(s.speed||1)}
+// what a shot plays of its clip: a ramp's own span (STUDIO.srcSpan, the build's maths), else length x speed
+function span(s){return STUDIO.srcSpan(s)}
+// the latest in-point that keeps shot i (default: the one being edited) inside its clip, with room after a
+// ramp for a blend into the next shot (STUDIO.maxIn; the build refuses a ramp that runs past the end)
+function maxIn(i){i=i==null?sel:i;const c=clip(SH.shots[i].file);return STUDIO.maxIn(SH.shots,i,c.dur)}
 function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||16,H=sv.videoHeight||9;
  const[sx,sy,sw,sh]=cropRect(c,sv,s);const box=$("srcbox").getBoundingClientRect();const k=box.width/W;
  const cr=$("crop"),fixed=c.vertical&&!manual(s);cr.style.left=(sx*k)+"px";cr.style.width=(sw*k)+"px";cr.style.top=(sy*k)+"px";cr.style.height=(sh*k)+"px";cr.style.bottom="auto";
@@ -239,13 +244,13 @@ function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||
  $("xr").disabled=fixed;$("xc").disabled=fixed;$("yr").disabled=!manual(s);$("yc").disabled=!manual(s);
  $("xr").value=s.x==null?0.5:s.x;$("xlbl").textContent=fixed?"zoom in first":(s.x==null?"auto":s.x.toFixed(3));
  $("yr").value=s.y==null?0.5:s.y;$("ylbl").textContent=manual(s)?(s.y==null?"0.500":s.y.toFixed(3)):(c.vertical?"zoom in first":"full height");
- $("inr").max=Math.max(0,c.dur-span(s)-0.02).toFixed(3);$("inr").value=s.in;$("inlbl").textContent=`${s.in.toFixed(3)} s`;
- $("durlbl").textContent=`${s.dur.toFixed(3)} s`+(s.speed!=1?` (uses ${span(s).toFixed(2)} s of the clip)`:"");
+ $("inr").max=Math.max(0,maxIn()).toFixed(3);$("inr").value=s.in;$("inlbl").textContent=`${s.in.toFixed(3)} s`;
+ $("durlbl").textContent=`${s.dur.toFixed(3)} s`+(s.ramp||s.speed!=1?` (uses ${span(s).toFixed(2)} s of the clip)`:"");
  if(s.ramp){$("hitr").max=s.dur.toFixed(2);$("hitr").value=s.ramp.hit==null?(s.dur*0.45):s.ramp.hit;$("hitlbl").textContent=(+$("hitr").value).toFixed(2)+" s into the shot"}
  const ph=isPhoto(s),kbt={in:"zooms in",out:"zooms out",left:"pans to the left",right:"pans to the right"};
  $("resinfo").textContent=ph?`photo, held ${s.dur.toFixed(2)} s`:`plays ${s.in.toFixed(2)} to ${(s.in+span(s)).toFixed(2)} s of the clip`;
  if(ph){$("durlbl").textContent=`${s.dur.toFixed(3)} s`;$("photobox").innerHTML=`<b>Photo</b> &middot; held for the shot's ${s.dur.toFixed(2)} s, `+(s.zoom===false?"no movement":s.kb?kbt[s.kb]:"zooms in with a slight drift (automatic)")+`. Drag the crop box to frame it; set the move under More (Ken Burns).`+(c&&c.hold&&Math.abs(c.hold-s.dur)>0.05?` <span class="mut">Its catalogue hold is ${c.hold.toFixed(1)} s; the music sets this shot's length.</span>`:"")}
- const w=[];if(fitNote)w.push(fitNote);if(!ph&&s.in+span(s)>c.dur+0.02)w.push("This runs past the end of the clip.");if(s.ramp&&s.ramp.preset)w.push("A ramp uses more or less of the clip than shown; the render checks it fits.");
+ const w=[];if(fitNote)w.push(fitNote);if(!ph&&s.in>maxIn()+0.001)w.push(s.ramp?`This ramp runs past the end of the clip: it needs ${STUDIO.srcNeed(SH.shots,sel).toFixed(2)} s from ${s.in.toFixed(2)} s, and the clip is ${c.dur.toFixed(2)} s. The render would stop here; move the shot earlier or change the ramp.`:"This runs past the end of the clip.");
  $("warn").textContent=w.join(" ");posWin()}
 function change(fn){fn(SH.shots[sel]);paintMore(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").textContent=sel+1}
 // filmstrip of the whole clip; the blue box is the part that plays and can be dragged
@@ -259,27 +264,29 @@ function buildFilm(){const s=SH.shots[sel],c=clip(s.file),f=$("film");f.innerHTM
  v.addEventListener("seeked",()=>{const g=cvs[k].getContext("2d");const W=v.videoWidth,H=v.videoHeight,sc=Math.max(96/W,64/H);g.drawImage(v,(96-W*sc)/2,(64-H*sc)/2,W*sc,H*sc);k++;if(k<n)v.currentTime=c.dur*((k+0.5)/n);else{v.removeAttribute("src");v.load()}});
  const step=c.dur>40?10:c.dur>16?5:c.dur>6?2:1;let r="";for(let t=0;t<=c.dur+0.001;t+=step)r+=`<span style="left:${t/c.dur*100}%">${t}s</span>`;$("ruler").innerHTML=r;
  f.onpointerdown=e=>{const R=f.getBoundingClientRect(),t=(e.clientX-R.left)/R.width*c.dur,cl=e.target.classList;const S=SH.shots[sel];
-  const wr=w.getBoundingClientRect(),hd=cl.contains("l")||cl.contains("r")?(e.clientX<wr.left+wr.width/2?"l":"r"):null;   // a narrow box's handles overlap: go by which side was pressed
+  const wr=w.getBoundingClientRect(),hd=!S.ramp&&(cl.contains("l")||cl.contains("r"))?(e.clientX<wr.left+wr.width/2?"l":"r"):null;   // a narrow box's handles overlap: go by which side was pressed; a ramp sets its own speed
   rdrag={mode:hd||((e.target===w||w.contains(e.target))?"move":"jump"),x0:e.clientX,in0:S.in,sp0:span(S),W:R.width};
-  if(rdrag.mode=="jump"){change(x=>x.in=clampIn(t-span(x)/2,span(x)));seek();rdrag.mode="move";rdrag.in0=SH.shots[sel].in;rdrag.x0=e.clientX}
+  if(rdrag.mode=="jump"){change(x=>x.in=clampIn(t-span(x)/2));seek();rdrag.mode="move";rdrag.in0=SH.shots[sel].in;rdrag.x0=e.clientX}
   f.setPointerCapture(e.pointerId);sv.pause()};
  f.onpointermove=e=>{if(!rdrag)return;const c2=clip(SH.shots[sel].file),dt=(e.clientX-rdrag.x0)/rdrag.W*c2.dur;
-  if(rdrag.mode=="move")change(x=>x.in=clampIn(rdrag.in0+dt,span(x)));
+  if(rdrag.mode=="move")change(x=>x.in=clampIn(rdrag.in0+dt));
   else if(rdrag.mode=="r"){const sp=Math.max(0.25*SH.shots[sel].dur,Math.min(4*SH.shots[sel].dur,rdrag.sp0+dt,c2.dur-rdrag.in0-0.02));change(x=>x.speed=+(sp/x.dur).toFixed(3))}
   else if(rdrag.mode=="l"){let ni=Math.max(0,Math.min(rdrag.in0+rdrag.sp0-0.25*SH.shots[sel].dur,rdrag.in0+dt));let sp=rdrag.in0+rdrag.sp0-ni;sp=Math.min(sp,4*SH.shots[sel].dur);ni=rdrag.in0+rdrag.sp0-sp;
    change(x=>{x.in=+ni.toFixed(3);x.speed=+(sp/x.dur).toFixed(3)})}
   sv.currentTime=SH.shots[sel].in+0.001};
  f.onpointerup=()=>{if(!rdrag)return;rdrag=null;syncSpeed();seek()};
  posWin()}
-function clampIn(t,sp){const c=clip(SH.shots[sel].file);return +Math.max(0,Math.min(c.dur-sp-0.02,t)).toFixed(3)}
+function clampIn(t){return +Math.max(0,Math.min(Math.floor(maxIn()*1000)/1000,t)).toFixed(3)}
 function syncSpeed(){const s=SH.shots[sel],el=$("speed"),v=String(s.speed||1);
  if(![...el.options].some(o=>o.value==v)){[...el.options].filter(o=>o.dataset.custom).forEach(o=>o.remove());const o=document.createElement("option");o.value=v;o.dataset.custom=1;o.textContent=`${(+v).toFixed(2)}× (dragged)`;el.appendChild(o)}
  el.value=v}
-function posWin(){const s=SH.shots[sel],c=clip(s.file),w=document.querySelector("#film .win");if(!w)return;const sp=span(s);
- w.style.left=(s.in/c.dur*100)+"%";w.style.width=(sp/c.dur*100)+"%";
- const sx=s.speed||1;w.querySelector(".lbl").textContent=sx==1?`${sp.toFixed(2)} s`:`${sp.toFixed(2)} s at ${sx.toFixed(2)}×`;
- $("rngtxt").textContent=`${s.in.toFixed(2)} s → ${(s.in+sp).toFixed(2)} s of ${c.dur.toFixed(1)} s`;
- $("spdtxt").textContent=sx==1?`plays ${s.dur.toFixed(2)} s at normal speed`:`plays ${sp.toFixed(2)} s of the clip in ${s.dur.toFixed(2)} s (${sx<1?"slow motion":"sped up"} ${sx.toFixed(2)}×)`}
+function posWin(){const s=SH.shots[sel],c=clip(s.file),w=document.querySelector("#film .win");if(!w)return;const sp=span(s),tl=STUDIO.rampTail(SH.shots,sel);
+ w.style.left=(s.in/c.dur*100)+"%";w.style.width=(sp/c.dur*100)+"%";w.classList.toggle("ramp",!!s.ramp);
+ let tb=document.querySelector("#film .tailbox");if(!tb){tb=document.createElement("div");tb.className="tailbox";w.after(tb)}
+ tb.style.display=tl>0.005?"":"none";tb.style.left=((s.in+sp)/c.dur*100)+"%";tb.style.width=(tl/c.dur*100)+"%";tb.title=tl>0.005?`${tl.toFixed(2)} s more for the blend into shot ${sel+2}`:"";
+ const sx=s.speed||1;w.querySelector(".lbl").textContent=s.ramp?`${sp.toFixed(2)} s, ${s.ramp.preset} ramp`:sx==1?`${sp.toFixed(2)} s`:`${sp.toFixed(2)} s at ${sx.toFixed(2)}×`;
+ $("rngtxt").textContent=`${s.in.toFixed(2)} s → ${(s.in+sp).toFixed(2)} s of ${c.dur.toFixed(1)} s`+(tl>0.005?` (+${tl.toFixed(2)} s for the blend out)`:"");
+ $("spdtxt").textContent=s.ramp?`plays ${sp.toFixed(2)} s of the clip in ${s.dur.toFixed(2)} s (${s.ramp.preset} ramp: its speed changes within the shot)`:sx==1?`plays ${s.dur.toFixed(2)} s at normal speed`:`plays ${sp.toFixed(2)} s of the clip in ${s.dur.toFixed(2)} s (${sx<1?"slow motion":"sped up"} ${sx.toFixed(2)}×)`}
 // crop drag
 let drag=null;
 $("crop").onpointerdown=e=>{const s=SH.shots[sel];if(clip(s.file).vertical&&!manual(s))return;drag={x0:e.clientX,y0:e.clientY,v0:s.x==null?0.5:s.x,w0:s.y==null?0.5:s.y};$("crop").setPointerCapture(e.pointerId)};
@@ -292,11 +299,13 @@ $("zr").oninput=()=>change(s=>{const z=+(+$("zr").value).toFixed(2);if(z>1.001){
 $("zc").onclick=()=>change(s=>{s.scale=null;s.y=null;if(clip(s.file).vertical)s.x=null});
 $("inr").oninput=()=>{change(s=>s.in=+(+$("inr").value).toFixed(3));seek()};
 document.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{nudge(+b.dataset.m)});
-function nudge(d){if(!SH||!SH.shots[sel]||isPhoto(SH.shots[sel]))return;const c=clip(SH.shots[sel].file);change(s=>s.in=+Math.max(0,Math.min(c.dur-span(s)-0.02,s.in+d)).toFixed(3));seek()}
+function nudge(d){if(!SH||!SH.shots[sel]||isPhoto(SH.shots[sel]))return;change(s=>s.in=clampIn(s.in+d));seek()}
 $("speed").onchange=()=>{change(s=>{s.speed=+$("speed").value;fit(s,clip(s.file))});syncSpeed();seek()};
 // A shot may not run past its clip's end (the render stops on it): slow it down to fit if it must.
 function fit(s,c){fitNote="";if(c&&c.still){s.in=0;s.speed=1;delete s.reverse;s.ramp=null;return}
- if(span(s)>c.dur-0.05){const sp=Math.max(0.01,Math.floor((c.dur-0.05)/s.dur*1000)/1000);fitNote=`Speed lowered to ${sp.toFixed(2)}× so the shot fits in this ${c.dur.toFixed(2)} s clip.`;s.speed=sp}
+ if(s.ramp){const f=STUDIO.fitRamp(SH.shots,SH.shots.indexOf(s),c.dur);
+  if(f.short){fitNote=`Speed ramp removed: ${f.note.replace(/^Shot \d+: /,"")}`;s.ramp=null}else{fitNote=f.note;return}}
+ if(span(s)>c.dur-0.05){const sp=Math.max(0.01,Math.floor((c.dur-0.05)/s.dur*1000)/1000);fitNote=(fitNote?fitNote+" ":"")+`Speed lowered to ${sp.toFixed(2)}× so the shot fits in this ${c.dur.toFixed(2)} s clip.`;s.speed=sp}
  s.in=+Math.max(0,Math.min(s.in,c.dur-span(s)-0.02)).toFixed(3)}
 $("zoom").onchange=()=>change(s=>{const v=$("zoom").value;
  if(!isPhoto(s)){s.zoom=v=="1";return}
@@ -304,9 +313,22 @@ $("zoom").onchange=()=>change(s=>{const v=$("zoom").value;
 $("dir").onchange=()=>change(s=>{if($("dir").value=="1")s.reverse=true;else delete s.reverse});
 $("lut").onchange=()=>{const v=$("lut").value;fxEdit(f=>{if(v==="reel")delete f.lut;else if(v==="off")f.lut=false;else{const d=FILMS.find(x=>x.id===v);f.lut={name:v,value:d?d.strength:1}}})};
 $("lutStr").oninput=()=>fxEdit(f=>{if(ownLut({fx:f}))f.lut=Object.assign({},f.lut,{value:+$("lutStr").value})});
-$("trans").onchange=()=>{change(s=>s.trans=$("trans").value);buildStrip();select(sel)};
-$("ramp").onchange=()=>{change(s=>s.ramp=$("ramp").value?{preset:$("ramp").value,hit:s.ramp&&s.ramp.hit!=null?s.ramp.hit:+(s.dur*0.45).toFixed(2)}:null);loadShot();buildStrip();select(sel)};
-$("hitr").oninput=()=>change(s=>{if(s.ramp)s.ramp.hit=+(+$("hitr").value).toFixed(2)});
+$("trans").onchange=()=>{const old=SH.shots[sel].trans;change(s=>s.trans=$("trans").value);
+ // a blend in here plays on past the previous shot's ramp: that shot must keep the footage for it
+ let n="";if(sel>0&&SH.shots[sel-1].ramp){const p=SH.shots[sel-1],f=STUDIO.fitRamp(SH.shots,sel-1,clip(p.file).dur);
+  if(f.short){SH.shots[sel].trans=old;store();n=`${f.note} So this transition was not changed.`}else if(f.moved){store();refreshThumb(sel-1);n=f.note}}
+ buildStrip();select(sel);if(n){fitNote=n;paintSrc()}};
+$("ramp").onchange=()=>{const s0=SH.shots[sel],old=s0.ramp?Object.assign({},s0.ramp):null,in0=s0.in;
+ change(s=>s.ramp=$("ramp").value?{preset:$("ramp").value,hit:s.ramp&&s.ramp.hit!=null?s.ramp.hit:+(s.dur*0.45).toFixed(2)}:null);rampFit(old,in0);loadShot();buildStrip();select(sel)};
+$("hitr").oninput=()=>{const s0=SH.shots[sel];if(!s0.ramp)return;const old=Object.assign({},s0.ramp),in0=s0.in;change(s=>{s.ramp.hit=+(+$("hitr").value).toFixed(2)});rampFit(old,in0)};
+// A ramp plays more or less of the clip than the shot did: keep the shot inside its clip by moving its
+// in-point back (with a note), or, when the clip is too short for it even from its start, keep the old ramp.
+function rampFit(old,in0){const s=SH.shots[sel],c=clip(s.file);fitNote="";
+ if(!s.ramp){fit(s,c);store();paintSrc();return}
+ const f=STUDIO.fitRamp(SH.shots,sel,c.dur);
+ if(f.short){s.ramp=old;s.in=in0;fitNote=f.note+(old?" The ramp was left as it was.":" No ramp was added.");$("ramp").value=old?old.preset:"";if(old){$("hitr").value=old.hit==null?s.dur*0.45:old.hit;$("hitlbl").textContent=(+$("hitr").value).toFixed(2)+" s into the shot"}}
+ else fitNote=f.note;
+ store();paintMore(s);paintSrc();seek()}
 $("note").oninput=()=>change(s=>s.note=$("note").value);
 $("clip").onchange=()=>{const f=$("clip").value,c=clip(f);change(s=>{if(s.file!==f){delete s.turn;delete s.flip}   // the old clip's orientation is not the new one's
   if(c.still){Object.assign(s,STUDIO.stillShot(c));if(s.kb==null)delete s.kb;return}
@@ -402,17 +424,25 @@ async function ensureClips(){
  for(const s of (SH?SH.shots:[])){if(!clip(s.file)){const it=CAT.find(i=>i.file==s.file),px=STUDIO.proxyOf(s.file,CAT);
   // not in the catalogue: its length is unknown, so allow at least what the reel uses of it
   CL.push(it?(c=>it.still?STUDIO.asStill(c,it,CAT):c)({file:it.file,proxy:px,dur:it.dur,vertical:STUDIO.isVertical(it,CAT),hdr:it.hdr,subject:it.subject,ids:[it.id],windows:[[it.start,it.end]],notPicked:true})
-   :{file:s.file,proxy:px,dur:Math.max(...SH.shots.filter(x=>x.file==s.file).map(x=>x.in+span(x)))+0.05,vertical:false,subject:"(not in the clip catalogue)",ids:["?"],windows:[[0,0]],notPicked:true})}}
+   :{file:s.file,proxy:px,dur:Math.max(...SH.shots.map((x,i)=>x.file==s.file?x.in+STUDIO.srcNeed(SH.shots,i):0))+0.05,vertical:false,subject:"(not in the clip catalogue)",ids:["?"],windows:[[0,0]],notPicked:true})}}
  // a photo shot from an older master or a hand edit may still carry an in-point, speed, ramp or
  // reverse: the build drops them, so drop them here too (the same rule as fit), or the page shows them
  for(const s of (SH?SH.shots:[]))if(isPhoto(s)){s.in=0;s.speed=1;s.ramp=null;delete s.reverse}
  $("clip").innerHTML=CL.map(c=>`<option value="${c.file}">#${c.ids.join("/")}${c.love?" \u00b7 Love":""}${c.still?" \u00b7 Photo":""} ${c.file} - ${String(c.subject||"").slice(0,55)}${c.notPicked?" (not in your picks)":""}</option>`).join("");}
-function note(t){document.querySelector(".ph").insertAdjacentHTML("afterend",`<div class='box err'>${t}</div>`)}
+function note(t,cls){document.querySelector(".ph").insertAdjacentHTML("afterend",`<div class='box ${cls==null?"err":cls}'>${t}</div>`)}
+// A ramped shot the build would refuse (it runs past its clip's end) is moved back as the page opens, and
+// said so: an older save, a hand edit, or an edit made before the pages knew a ramp's real span.
+function fitRampsOnLoad(){const esc=t=>String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;");
+ const done=STUDIO.fitRamps(SH.shots,f=>{const c=clip(f);return c&&c.ids[0]!=="?"?c.dur:Infinity});   // a clip not in the catalogue: its length is unknown
+ if(!done.length)return;const moved=done.filter(f=>f.moved).map(f=>esc(f.note)),short=done.filter(f=>f.short).map(f=>esc(f.note));
+ if(moved.length)store();
+ note((moved.length?`<b>Speed ramps kept inside their clips.</b> ${moved.join(" ")} Save to keep this.`:"")+
+  (short.length?`${moved.length?"<br>":""}<b>Too short for its ramp.</b> ${short.join(" ")} The render stops on this: remove the ramp or use a longer clip.`:""),short.length?"err":"")}
 function start(){
  if(!SH||!SH.shots||!SH.shots.length){SH=null;$("bplay").disabled=$("bplayfrom").disabled=true;note("No shot list in the master file yet.");return}
  $("bplay").disabled=$("bplayfrom").disabled=false;
  $("trans").innerHTML=TRANS.map(([v,l])=>`<option value="${v}">${l}</option>`).join("");
- buildStrip();select(0);requestAnimationFrame(tickEd)}
+ fitRampsOnLoad();buildStrip();select(0);requestAnimationFrame(tickEd)}
 ensureClips().then(()=>{
  window.STUDIO.warmProxies(CL,(c,i,n)=>{let w=document.getElementById("warmnote");if(!w){w=document.createElement("div");w.id="warmnote";w.className="warmnote";document.body.appendChild(w)}
   if(!c){w.remove();return}w.textContent=`Preparing a preview of ${c.file} (${i+1} of ${n})... new picks take about a minute each the first time.`});

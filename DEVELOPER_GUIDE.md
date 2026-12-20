@@ -231,7 +231,7 @@ Studio (python -m reelmaker.studio serve, 127.0.0.1:8765)
 | `meta.py` | Capture time, GPS, place grouping (`read_meta`, `group_places`) |
 | `decode.py` | HEIC/HEIF/AVIF and RAW to cached JPEG (`ensure_renderable`, `RawOptions`, `read_exif`) |
 | `stabilise.py` | Opt-in two-pass libvidstab with a cached result |
-| `motion.py` | Speed ramps (`Ramp`, `keyframes`, `setpts_expr`, `resolve_ramps`), drops, punch-ins (`plan_punches`, `pulse_sum`) |
+| `motion.py` | Speed ramps (`Ramp`, `keyframes`, `source_span`, `ramp_fit`, `setpts_expr`, `resolve_ramps`), drops, punch-ins (`plan_punches`, `pulse_sum`) |
 | `edit.py` | Editing decisions: `Segment`, `EditPlan`, `build_plan`, `build_shot_plan`, `parse_shots`, `_blend`, `_assign_transitions`, `add_loop_tail`, `resolve_lut` |
 | `styles.py` | Named presets (`Style`, `STYLES`, `get`) |
 | `vfx.py` | Filter-string builders: transitions (`HEAD_EFFECTS`, `XFADE`, `head_filters`), retime, tone mapping, gamut, LUTs, 16-bit block, generated LUTs, auto exposure, shoulder, halation/bloom, light leaks, sky, tracking |
@@ -357,6 +357,13 @@ Every section has `state` (the browser localStorage keys of that section, as str
 - `motion_blur`: `light`, `off`, or absent (auto).
 - finishing keys: `base`, `highlights`, `halation {on,value}`, `bloom {on,value}`.
   No page sets these yet; the build passes them through when present.
+
+**How much of its clip a shot plays** (its *source span*): a ramped video shot plays what its ramp's curve consumes,
+`motion.source_span(motion.keyframes(Ramp(preset, hit), dur), dur)`, whatever its `speed` (the engine ignores `speed=`
+with `ramp=`); any other shot plays `dur × speed`. A bounce at hit 0.26 in a 1 s shot plays 1.27 s; a smash at the
+same hit 0.73 s; a rush 1.44 s. `studio.src_span(shot)` and `STUDIO.srcSpan(shot)` compute it (6.6, 9.5). A ramped shot
+followed by a blend (`trans` of the next shot not a cut or head effect) also needs `studio.ramp_tail` /
+`STUDIO.rampTail` seconds after it (6.6). A hit of `null` is put on a beat by the engine; the pages take 45% of the shot.
 
 Server validation runs in `studio._check_payload`.
 
@@ -652,7 +659,29 @@ fading into the first frame. It does **not** update `plan.duration`.
 
 - Ramp presets `smash`, `bounce`, `rush`. `DEFAULT_FAST=2.2`, `DEFAULT_SLOW=0.4`, `EASE=0.28` (smoothstep).
   - `setpts_expr` builds a balanced expression tree (`_balanced_sum`), because a flat ~100-term sum fails in ffmpeg's parser.
-  - `resolve_ramps`: hand ramps are strict (`SystemExit` if they don't fit).
+  - `resolve_ramps`: hand ramps are strict (`SystemExit` if they don't fit). The message names the source needed, the
+    blend out of the shot and how much is missing: `shot 12: IMG_4490.MOV needs 1.27s of source from 33.94s for a bounce
+    ramp; the clip is 34.98s long, so 0.23s is missing`.
+  - **Does a ramp fit:** `ramp_fit(seg, ramp) -> (span, room)`, used by `resolve_ramps` and by the build pre-check.
+    `span = source_span(keyframes(ramp, dur), dur)`; `room = min(src_duration, shot_end) - src_in - tail_out × (last
+    keyframe speed)` (a still: `src_duration`). It fits when `span <= room + FIT_TOL` (1e-3). In a shot list
+    `shot_end` is the file's end (`build_shot_plan` gives every segment `shot_start` 0 and `shot_end` = clip
+    duration), so a detected camera cut never limits a Studio ramp; only the planner's segments end at cuts.
+  - **The blend quirk:** named blends are made in `build_shot_plan`, before ramps are resolved, so `_blend` measures a
+    ramped shot's spare footage from `src_in + dur × speed` (the shot's own `speed`, ignored by the ramp) and lends
+    `tail_out` from it; the ramp must then fit with that `tail_out` at its last speed. The pages therefore keep the
+    largest blend tail `_blend` could take free after a ramp (`ramp_tail`, below); the engine was left as it is.
+  - **`edit.ramp_shortfalls(specs, clips, style)`**: the hand ramps of a shot list that the engine would refuse,
+    without analysing anything. `clips`: lowercase name -> (probed duration, is photo). It builds stub segments with
+    `build_shot_plan`'s timing fields (`src_out = min(in + dur × speed, duration)`, `shot_end` = duration, reverse
+    dropped on ramps, shot 1 a cut), runs the same `_blend` for a blend into the next shot, and tests `ramp_fit`. For
+    each misfit it returns `need`, `blend`, `room`, `clip_dur`, `latest_in` (the latest in-point on the shot list's
+    1 ms grid that fits, by bisection: the room only grows as the in-point moves earlier) and `shift` (`in -
+    latest_in` rounded up to 0.01 s; `None` if not even an in-point of 0 fits). A ramp without a hit is reported
+    only if no hit at 25-75% of the shot (or 45%) fits. Measured against the engine (`build_shot_plan` +
+    `resolve_ramps` on cached ShalliTibba analyses, random shot lists of 4 videos and a photo, random presets, hits,
+    speeds, in-points near the clip end, blends/head effects/reverse after the ramp): 900 of 900 verdicts agree; for
+    all 534 refused ones the message's in-point builds, `latest_in` builds and `latest_in + 1 ms` does not.
   - Automatic ramps skip shot 0, stills, shots under 1.4 s, blended shots, and shots whose speed differs from 1 by more than 0.02. An automatic ramp that does not fit lowers `fast` in 0.2 steps (down to 1.3) before it is skipped. Score = beat strength + 1.0 on a drop + 0.8 × motion. The preset is `bounce` for shots ≥1.6 s, else `smash`.
 - `drops(grid)`: needs a loudness rise as well as a harder attack. Onset strength alone flagged every breakdown and was rejected.
 - Punches: `LEVELS` for `light`/`on`/`heavy`. `pulse_sum` builds the zoom and flash expressions.
@@ -944,7 +973,9 @@ Errors and extras:
 
 - **Server**: `save_section` runs under `_master_lock`. It validates, copies the current file to history, replaces the **whole section**, and stamps `saved` and `rev`. It writes a temp file and then `_replace` (40 retries for Windows locks). A failure deletes the new history copy.
 - **`reconcile_reel`** (`_reconcile_reel`): replaces shots whose clip is no longer picked with unused picked clips (love first, same category, same orientation). It rewrites both `shots.shots` and `shots_state` and keeps `look`.
-  - A candidate must be at least `dur·speed·(1.5 if ramp else 1) + 0.1` s long. Rank = `(not love, different cat, different vertical, −id)`.
+  - A candidate must be at least `span + 0.1` s long, `span = src_span(shot) + ramp_tail(shots, i, style)`: a ramped
+    shot's real source span plus room for a blend out of it (it was `dur·speed·1.5`, a guess that could be short). The
+    in-point is centred on the new clip's window and kept `span + 0.05` s from its end. Rank = `(not love, different cat, different vertical, −id)`.
   - The replaced shot gets `x=None` for vertical clips (else 0.5), `scale=None`, `y=None`, `note="auto: replaced <file> (no longer picked)"`, and `in` centred on the new clip's window. "Vertical" is as the reel sees it: the catalogue's `vertical` swapped for a quarter turn (`file_orients`), in the ranking too; the pages do the same (`STUDIO.isVertical`). A photo gets `still_shot(entry, orientation)`.
   - It saves through `save_section`, which makes a **second history copy** for the same press.
 - **Client** (`studio.js`):
@@ -1071,9 +1102,12 @@ Every page uses `<html data-theme="graphite">` and loads `theme.js` first in `<h
 | `projects.html` | (grid icon) | none | reel cards (hover thumbnails), New reel form (with **Include photos**, default on; with it a folder of photos alone is accepted), setup progress, open a folder |
 | `index.html` | Overview | none | step summaries from the master, song card, **Photos included / left out** card (switch + setup scan/analyse/loops), setup progress, master path |
 | `picks.html` | 1 Clips | `picks` | looping clip cards (lazy, hover-to-play); Love/Maybe/No; grouped by `cat` if any clip has one, else by `light`, else one group (`BY`); filter chips (stored in localStorage `hidden`) for categories, light, "Cropped from landscape", "Low-res", "Photos"/"Videos" and "Clips marked No". Photos carry a small `Photo` badge (`STUDIO.photoBadge`, `.photo-badge`) and "photo, held N s" in place of the window |
-| `storyboard.html` | 2 Music & storyboard | `music` (+writes `shots_state`) | song chooser (found songs, **Browse…**, paste a path; for "Choose a song" and "Change song" alike). Browse is a hidden `<input type=file accept="audio/*,.mp3,.m4a,.wav,.aac,.flac">`: the browser's own file dialog, so it works from any device that opens the Studio. `sbUpload` checks suffix and size (`SB_EXTS`, `SB_MAX`, mirroring `SONG_EXTS` / `SONG_UPLOAD_MAX`), then what the server would refuse, before sending any bytes: `/api/setup` running -> "The Studio is busy (...); try again when it finishes"; `/api/project` (`sbProject`) id not `STUDIO.project` -> "another reel open now ... Reload the page"; `legacy` -> "Songs cannot be added to this reel". It then POSTs the file by XHR (upload progress bar "Copying <name> into the project, x of y MB"; XHR sets `X-Studio-Project` itself, since studio.js patches only `fetch`), then follows the song step with `sbWatch` like a picked file; errors inline. `x.onerror` asks `/api/project`: if the Studio answers, "the upload was cut off ... Reload the page and try again", else "the Studio did not answer". `#bchange[hidden]` is hidden by its own rule (`.btn`'s `display` beat the attribute, so Change song showed with no song); waveform section picker with beat/bar snapping; reel strip (drag to reorder content; `dur`/`trans`/`ramp` stay with the slot, `kb` travels with the photo); picks tray (photos: "#id · Photo", their whole move loops); fill; canvas preview with music. A photo put into a slot takes `STUDIO.stillShot`; `fitShot` never slows or trims a photo. On load the section (`S`) follows the reel's music start and length **in memory only**, as `studioRefresh` does; it used to `save()` it, which marked `music` unsaved every time the page opened while the master's `music` section had no `state` (as after the song step), so the Studio always had an unsaved music section and Discard could never come clean. The next edit stores it. The same holds for the reel's song file: when the reel's `music.file` differs from `song.json`'s, the page sets it on `REEL` in memory and stores it only if the reel is already unsaved (`setReel` on load marked the reel unsaved every time the page opened on a master with no `shots` section, an older or hand-made master, and Discard could never come clean there); `storeReel` writes it with the next edit, and `STUDIO.reel()` fills a missing `music.file` from the saved reel's, else from the master's `music.file` (which `_set_master_song` keeps current), so a reel saved from another page still names the song |
-| `transitions.html` | 3 Transitions | `transitions` | pace/head/xfade/motion demo cards; "Apply to reel" places effects on cuts by hit strength and **saves immediately**; renderer mirrors (`XFD`, `blendLen`, `kfs`; a photo lends a blend unlimited overlap, as `edit._blend` gives stills) |
-| `shots.html` | 4 Shot console | `shots` | timeline, source crop box, filmstrip (drag window/edges for in/speed), controls (clip, zoom, x/y, transition, note, LUT, blur, speed, push-in, reverse, ramp); result loop and full-reel preview. On a photo the filmstrip, nudges, speed, direction and ramp are hidden, a line says how long it is held and how it moves, and Push-in becomes **Ken Burns** (zoom in, zoom out, pan left, pan right, automatic, off -> `kb`/`zoom`). **Orientation** row under Clip: Rotate 90° and Mirror (`reorient`) set `turn`/`flip` on every shot of the file, carry each shot's crop centre onto the new picture (`STUDIO.remapXY` from the old orientation to the new: on an unmirrored clip 90° clockwise is (x, y) -> (1 - y, x), mirror x -> 1 - x; a mirrored clip's picture turns the other way, which the old fixed (1 - y, x) got wrong; a video shot without `y` goes back to automatic x), and reload the clip list so previews use the turned proxy. Its players are keyed by proxy name, not file, so a reel changed in another tab also swaps the video; the Look and Storyboard pages rebuild their clip lists on `shots_state` for the same reason |
+| `storyboard.html` | 2 Music & storyboard | `music` (+writes `shots_state`) | song chooser (found songs, **Browse…**, paste a path; for "Choose a song" and "Change song" alike). Browse is a hidden `<input type=file accept="audio/*,.mp3,.m4a,.wav,.aac,.flac">`: the browser's own file dialog, so it works from any device that opens the Studio. `sbUpload` checks suffix and size (`SB_EXTS`, `SB_MAX`, mirroring `SONG_EXTS` / `SONG_UPLOAD_MAX`), then what the server would refuse, before sending any bytes: `/api/setup` running -> "The Studio is busy (...); try again when it finishes"; `/api/project` (`sbProject`) id not `STUDIO.project` -> "another reel open now ... Reload the page"; `legacy` -> "Songs cannot be added to this reel". It then POSTs the file by XHR (upload progress bar "Copying <name> into the project, x of y MB"; XHR sets `X-Studio-Project` itself, since studio.js patches only `fetch`), then follows the song step with `sbWatch` like a picked file; errors inline. `x.onerror` asks `/api/project`: if the Studio answers, "the upload was cut off ... Reload the page and try again", else "the Studio did not answer". `#bchange[hidden]` is hidden by its own rule (`.btn`'s `display` beat the attribute, so Change song showed with no song); waveform section picker with beat/bar snapping; reel strip (drag to reorder content; `dur`/`trans`/`ramp` stay with the slot, `kb` travels with the photo; after a move, a clip swap
+(`useClip`) or a length change (`fitReel`) every shot goes through `fitShot(x, i)`: a ramped one has its in-point moved back
+as far as its ramp needs (`STUDIO.fitRamp`), and loses the ramp, with a note, if the clip is too short for it even from 0;
+a ramped last shot grows with the section only while its ramp still fits (`rampFitsAt`); notes stay up 45 ms a character); picks tray (photos: "#id · Photo", their whole move loops); fill; canvas preview with music. A photo put into a slot takes `STUDIO.stillShot`; `fitShot` never slows or trims a photo. On load the section (`S`) follows the reel's music start and length **in memory only**, as `studioRefresh` does; it used to `save()` it, which marked `music` unsaved every time the page opened while the master's `music` section had no `state` (as after the song step), so the Studio always had an unsaved music section and Discard could never come clean. The next edit stores it. The same holds for the reel's song file: when the reel's `music.file` differs from `song.json`'s, the page sets it on `REEL` in memory and stores it only if the reel is already unsaved (`setReel` on load marked the reel unsaved every time the page opened on a master with no `shots` section, an older or hand-made master, and Discard could never come clean there); `storeReel` writes it with the next edit, and `STUDIO.reel()` fills a missing `music.file` from the saved reel's, else from the master's `music.file` (which `_set_master_song` keeps current), so a reel saved from another page still names the song |
+| `transitions.html` | 3 Transitions | `transitions` | pace/head/xfade/motion demo cards; "Apply to reel" places effects on cuts by hit strength and **saves immediately**; renderer mirrors (`XFD` = `STUDIO.xfadeDur()`, `blendLen`, `kfs`/`rampSpan` = `STUDIO.rampKeyframes`/`rampSpan`; a photo lends a blend unlimited overlap, as `edit._blend` gives stills). Apply puts a blend after a ramped shot only where the ramp still fits its clip with the blend's tail (`rampRoom`, `STUDIO.maxIn`) |
+| `shots.html` | 4 Shot console | `shots` | timeline, source crop box, filmstrip (drag window/edges for in/speed; the box is the shot's source span, `STUDIO.srcSpan`, so a ramped shot's box is what its ramp plays, labelled with the preset, with no speed handles, and a dashed box after it for the blend tail it keeps free). Every in-point clamp (drag, click, nudges, arrow keys, the `inr` slider) stops at `maxIn()` = `STUDIO.maxIn`. A ramp switched on, a new preset or hit, or a blend chosen into the next shot moves the in-point back if the ramp no longer fits (`rampFit` / `STUDIO.fitRamp`, with a note under the result); if it cannot fit even from 0 the old ramp (or transition) is kept and the note says why. A clip swap does the same and drops the ramp if the new clip is too short. Speed is disabled on a ramped shot (the ramp sets it). On load, `fitRampsOnLoad` moves any ramped shot the build would refuse (an older save) and says so in a box ("Save to keep this"); this writes the reel, unlike the views that only follow it, because the saved placement cannot be built. Controls (clip, zoom, x/y, transition, note, LUT, blur, speed, push-in, reverse, ramp); result loop and full-reel preview. On a photo the filmstrip, nudges, speed, direction and ramp are hidden, a line says how long it is held and how it moves, and Push-in becomes **Ken Burns** (zoom in, zoom out, pan left, pan right, automatic, off -> `kb`/`zoom`). **Orientation** row under Clip: Rotate 90° and Mirror (`reorient`) set `turn`/`flip` on every shot of the file, carry each shot's crop centre onto the new picture (`STUDIO.remapXY` from the old orientation to the new: on an unmirrored clip 90° clockwise is (x, y) -> (1 - y, x), mirror x -> 1 - x; a mirrored clip's picture turns the other way, which the old fixed (1 - y, x) got wrong; a video shot without `y` goes back to automatic x), and reload the clip list so previews use the turned proxy. Its players are keyed by proxy name, not file, so a reel changed in another tab also swaps the video; the Look and Storyboard pages rebuild their clip lists on `shots_state` for the same reason |
 | `look.html` | 5 Look | `shots` | film look grid with hover preview, strength, motion blur, per-clip LUT/blur table with up to 8 hover loops. Each hover loop is a one-shot reel (`oneShot(i)`) whose shot carries `_j: i`, its place in the reel, so `PFX` runs the automatic Ken Burns drift and the push-in the way the reel does (checked: shots 1 and 2 drift +0.275 -> -0.275 and back) |
 | `post.html` | 6 Post | `post` | hook text (burned in at build), caption versions, hashtags, extras, tips; canvas preview of the hook |
 
@@ -1140,8 +1174,23 @@ through the `storage` event. It fires `studio-theme` on `window` when the mode c
   tx-2 `#474747`, mu `#636363`, ac `#b47812`, ac-soft `rgba(180,120,18,.10)`, ac-tx `#875600`, on-ac `#1a1204`, bad `#bd3127`,
   step-hover `#efefef`. The dark `--mu` on the accent
   tint (4.10) predates this and was left as it was.
+- `studio.js` **ramp maths** (the one copy in the pages; `preview_fx.js` and `transitions.html` use it):
+  `STUDIO.rampKeyframes(r, d)`, `rampSpeedAt(kf, t)`, `rampSpan(r, d)` are `motion.keyframes`, `speed_at` and
+  `source_curve`/`source_span` ported line for line (1/1200 s trapezoid sum, same operation order, numpy's "later piece
+  wins at a shared knot"), with the build's default fast 2.2 / slow 0.4 (a shot's `ramp.fast`/`slow` are never written to
+  the shot list), the hit rounded to 3 decimals and the length to 4 as `shot_lines` writes them. `STUDIO.srcSpan(shot)`,
+  `rampTail(shots, i)` (half of `min(xfadeDur, 0.6 × dur, 0.6 × next dur)` at the ramp's last speed when the next shot's
+  `trans` is a blend, `STUDIO.isBlend` = not `cut` or a `vfx.HEAD_EFFECTS` name; `xfadeDur()` from the reel's style),
+  `srcNeed = srcSpan + rampTail`, `maxIn(shots, i, clipDur) = clipDur - srcNeed - SRC_MARGIN` (0.02), `fitRamp(shots, i,
+  clipDur)` (moves the in-point to `floor(maxIn, 1 ms)`; returns `{note, moved | short}`) and `fitRamps(shots, durOf)`.
+  Python twins: `studio.src_span`, `studio.ramp_tail`. **Measured agreement**: 3000 random shots (presets, hits -0.2 to
+  d+0.2 and null, lengths 0.3-8 s with 2-6 decimals, speeds 0.25-4, reverse, nine next-shot transitions; node running the
+  studio.js section against Python): the largest difference was 0 (bit-identical) for the span against both
+  `studio.src_span` and the engine's own parse (`shot_lines` -> `parse_shots` -> `keyframes` + `source_span`), and 0 for
+  the blend tail. 500 random ramped shots placed at the page's clamp (`floor(maxIn)` with clips.json's lengths, next
+  shot with a random blend/head effect/reverse) all built in `build_shot_plan` + `resolve_ramps`.
 - `preview_fx.js` (`window.PFX`):
-  - `Player` draws the reel on a canvas, mirroring renderer timing: head effects, centred blends of length `min(0.30, 0.6 × previous shot dur, 0.6 × this shot dur)` (`XFADE_DUR`, mirroring `edit._blend`), ramp keyframes, push-in 1.00 -> 1.04, motion blur, film LUT (trilinear), reverse.
+  - `Player` draws the reel on a canvas, mirroring renderer timing: head effects, centred blends of length `min(0.30, 0.6 × previous shot dur, 0.6 × this shot dur)` (`XFADE_DUR`, mirroring `edit._blend`), ramp keyframes (`STUDIO.rampKeyframes`), push-in 1.00 -> 1.04, motion blur, film LUT (trilinear), reverse.
   - Its per-shot video is cached by proxy name (not file), so a Rotate/Mirror on the Shots page swaps the picture at once.
   - Photos: `kbMotion(shot, j)` mirrors the engine's still Ken Burns (span `(1.04-1)*1.8+0.10`, `kb`, alternating drift when absent).
   - It does **not** preview base correction, the shoulder, halation/bloom, punch-ins, or style blend lengths.
@@ -1161,8 +1210,13 @@ through the `storage` event. It fires `studio-theme` on `window` when the mode c
   - Publishing: a render replaces its own output (falling back to a timestamped name if the file is locked). Exports never overwrite.
   - On startup the Renderer adopts the newest existing best/preview output as the "last render", and `_clean_stale` deletes
     `*.rendering*.mp4`, `_2pass_*`, `x265_2pass.log*`, `tmp*.txt` and `_ramp_audio_*` in `studio_out` and `exports`.
+  - A failure sets `state: "error"`, `message: "render failed: <reason>"` and `failed` (a new uuid per failure). The
+    reason is the `SystemExit` text when `prepare_build` refuses (the pre-check below; `render.log` is rewritten with it),
+    else the last line of `render.log`. The pages (`pollRender`) show it in a toast once per `failed` id
+    (localStorage `studio_failed_seen`, shared by every tab), and again on a click on the red chip, with "Watch the
+    previous reel" when there is one. Before, the chip said only "Render failed" and the reason sat in its tooltip.
 - **Status and ETA** (`Renderer.info()`): `status {state: idle|queued|rendering|done|exported|error, version, message, started,
-  finished, seconds, last_seconds, file, label, kind, export?}` plus `queued`, `watch_label` and, while rendering, `elapsed`,
+  finished, seconds, last_seconds, file, label, kind, export?, failed?}` plus `queued`, `watch_label` and, while rendering, `elapsed`,
   `stage` and `seconds_left`. `eta()` reads `render_progress.json` (stages `shots` and `join`, written by the CLI through
   `REELMAKER_PROGRESS`); `smoothed()` limits jumps in the estimate.
 - `prepare_build(master_path, out, source, dry, extra, m, shots_txt, prune)` returns `(command, cwd, out)`; **cwd is the repo root**
@@ -1170,12 +1224,22 @@ through the `storage` event. It fires `studio-theme` on `window` when the mode c
   1. Validates: the master has shots; a footage folder exists (`--source`, `shots.source` or `source`); each shot file is
      relative, has no `\`, `:`, empty, `.` or `..` parts, at most 2 parts, exists in the footage folder, and lowercase
      basenames are unique.
-  2. Writes the shot list from `shot_lines`:
+  2. **Ramp pre-check** (`ramp_problems(text, files, style, where)`): parses the shot list text it is about to write
+     (`edit.parse_shots(where, text=...)`, warnings swallowed), probes the clips of ramped shots and of the shots after
+     them (`ffutil.probe`, the duration the engine reads; a probe failure leaves that shot to the engine) and runs
+     `edit.ramp_shortfalls`. Any misfit raises `SystemExit` with one line per shot, before anything is linked, analysed
+     or rendered (1.7 s instead of the engine's error after the analysis), and the edit is never changed:
+     `Shot 12 (IMG_4490.MOV): its bounce speed ramp (hit at 0.26 s) needs 1.27 s of the clip from 33.935 s, but
+     IMG_4490.MOV ends at 34.98 s: 0.23 s of footage is missing. Move the shot at least 0.23 s earlier (start it at
+     33.705 s or before) in the Shot console, or remove the ramp.` (with `, plus X s for the blend into shot N` when a
+     blend takes footage; "The clip is too short for this ramp even from its start: ..." when no in-point fits).
+     Dry runs (`studio build --dry-run`) run it too.
+  3. Writes the shot list from `shot_lines`:
      - normal: to `shots_txt` or `<data>/<name>_shots.txt`; then, if `prune`, unlinks files in `inputs/studio_<name>/`
        the reel no longer uses (`look_auto` passes `prune=False` and its own temp shots file); then hard-links the clips;
      - **dry run**: to a temp file `<name>_shots_*.txt` (deleted by `build()`), with no links; inputs are existing links or
        footage paths.
-  3. Builds the command `python -m reelmaker <inputs> --shots <txt> -s <style|vlog> --no-transitions --no-place-cards --comp-zoom <..> --punch <..> -o <out>`
+  4. Builds the command `python -m reelmaker <inputs> --shots <txt> -s <style|vlog> --no-transitions --no-place-cards --comp-zoom <..> --punch <..> -o <out>`
      (`--punch on` when `shots.punch` is off but `transitions.motion` contains `"punch"`), then adds:
      - `-m song --music-start --music-fade-out` (unless `--no-music`, which is stripped from `extra`),
      - `--keep-audio|--no-keep-audio`,
@@ -1427,6 +1491,10 @@ Environment variables: `REELMAKER_REGISTRY`, `REELMAKER_REELS` (not read by `stu
 - `/api/song/upload` refuses before reading the body, and every early answer drains it (`_skip_body`); the footage folder is never written to.
 - Renders snapshot the master at press time. Exports never overwrite.
 - Preview mirrors (`preview_fx.js`, transitions.html `kfs`/`blendLen`/`XFD`) change together with `edit._blend`, `vfx.head_filters`, motion keyframes and `vfx.retime`.
+- The ramp maths has one page copy, `studio.js` (`STUDIO.rampKeyframes`/`rampSpan`/`srcSpan`/`rampTail`), equal to
+  `motion.keyframes`/`source_span` and `studio.src_span`/`ramp_tail`; a change to either side re-runs the agreement
+  check (9.5). `edit.ramp_shortfalls` must keep `build_shot_plan`'s segment timing and `motion.ramp_fit`: change them together.
+- A build never changes the edit: a ramp that does not fit fails the build with the fix in words; only the pages move shots.
 
 ### 11.3 ffmpeg gotchas (all paid for)
 
@@ -1489,6 +1557,13 @@ record the numbers in the commit body.
 
 1. **`--dry-run`** prints the full EDL without rendering. For the Studio: `python -m reelmaker.studio build <master.json> --dry-run`.
    Standard regression check: the user's real 28-shot reel gives an **identical dry-run plan** old against new, for any change that should not alter edits.
+   A Studio dry run first runs the ramp pre-check (9.6); a ramp that does not fit stops it with the fix in words.
+   **Ramp maths in the pages** (after touching `motion.keyframes`/`source_span`, `edit._blend` or the studio.js ramp
+   section): in node, evaluate the studio.js text between `// ---- speed ramps: how much of its clip` and
+   `function state(s) {` with a stub `window.STUDIO` (`isStill`, `master.shots.style`), and compare `STUDIO.srcSpan` /
+   `rampTail` / `maxIn` on random shots with `studio.src_span` / `ramp_tail` and with the engine
+   (`shot_lines` -> `edit.parse_shots(text=)` -> `build_shot_plan` + `resolve_ramps` on cached analyses); and compare
+   `studio.ramp_problems` with the engine's verdict on random shot lists (9.5 and 6.6 give the last numbers).
 2. **Synthetic controls with known properties**: a known tempo, a horizon or tilt, EXIF, flash+beep clips for sync, a clip whose luma encodes its frame index (ramps and reverse), a grid (punch-ins), flat colour (dissolve), a locked-off clip with synthetic shake (stabilisation), BT.2020-tagged clips, colour charts. Keep a synthetic control alongside real footage; they fail differently.
 3. **Matched-timestamp statistics, not eyeballing**: mean RGB, luma p1/p50/p99, clipped share, SSIM, VMAF, distinct levels, at the same timestamp in source and output. The overbright grade looked plausible and was clipping 39% of a frame.
 4. **Short scratch renders**: 2–4 shot `--shots` files at 360x640 or 540x960, with an isolated `--shot-cache` folder. Never use the user's live project or footage for experiments; use a sandbox copy.
@@ -1613,6 +1688,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-20 | `2660120` | **Discard button** (branch `studio-discard`, worktree `reelmaker-discard`). Top bar: **Discard** directly left of Save, shown only while something is unsaved (live, also from other tabs); a small Graphite confirmation lists each unsaved section and the save it goes back to, says it cannot be undone, and defaults to Keep editing. Confirming puts each dirty section back with `putBack` (now shared by page load, `pullFromMaster` and Discard), empties a section the master has never saved, writes nothing to the server, and reloads this and every other Studio tab (`studio_discard` key). Also fixes a pre-existing bug: the Music page stored its automatic section on load, so `music` showed unsaved every time it was opened while the master's music section had no `state` (measured on a fresh copy of ShalliTibba: opening storyboard.html made `STUDIO.dirty()` `["music"]`; now `[]` on every console page), which would also have re-dirtied Music right after every Discard. Tested in headless Edge (CDP) against a copy of ShalliTibba on port 8900: edits on Clips (a mark), Shots (+0.1 s nudge), Music (+1 beat), Look (Astia), Post (hook text) -> button shown, tooltip and dialog name the four sections; Keep editing, Escape, a click outside and Enter each left localStorage identical; Discard changes -> every section's keys equal the master's `state` (none for music and post), no section dirty on any page or after a master poll, and `master.json` byte-identical (SHA-256) before and after. Also: Discard after a Save goes back to that save; a Music section saved once stays clean on reopening; edits brought back from this reel's stash are discarded while another reel's `studio_stash_*` is kept; two tabs: an edit in one shows the button in the other, Discard reloads both; with a user gesture a plain reload asks "leave the page?" (control) and Discard does not. Both modes screenshotted; dark `--bad` on the dialog 5.17:1 (hover on panel-2 4.72; the red tint would be 4.45), light 5.78. No console errors from the change. |
 | 12-20 | `b6cbaf7` | **Discard review fixes** (branch `studio-discard`). (1) A save during the Discard dialog or the discard itself saved the edits being discarded into `master.json` (review t2/t11/t9: Ctrl+S behind the dialog, Ctrl+S right after confirming, `STUDIO.save()` in a second tab). Now: `saving` counts saves running or queued; `save()` refuses while the dialog is open or Discard runs; per-tab `studio_saving_*` and a `studio_discarding` mark keep saves and Discard apart across tabs; `discard()` waits for running saves, then re-checks. (2) The Music page's `setReel` on load (song file differs from `song.json`) marked the reel unsaved on a master with no `shots` section; now in memory unless the reel is already unsaved, and `STUDIO.reel()` fills a missing song file from the master. (3) `discard()` now goes ahead only if the unsaved sections and their save stamps are still what the dialog listed; otherwise it asks again with the current list. (4) Dialogs (`#studioPop.dialog`, Discard and Export) keep Tab inside and stop page keys and Ctrl+S. Tested in headless Edge (CDP) on copies of ShalliTibba with the synthetic song (8904; 8905 with `shots` removed from the master, registry in scratch): Ctrl+S by real key events with the dialog open -> dialog stays, Save never says Saving..., then Discard changes -> `post_state` in the master unchanged and the page clean (before: the edit saved); Discard changes then Ctrl+S and `STUDIO.save()` at once -> master unchanged; tab A's save with its POST held 3 s while tab B confirms -> B waits, then "A save ran ... nothing was discarded", A's save kept, dialog closed; B confirming with its master read held 3 s, then A saves -> A toasts "another Studio tab is discarding", master unchanged; another tab making Transitions unsaved while the dialog lists only Post, and another browser saving a listed section (new rev) -> dialog shown again with the current list and dates, nothing discarded until confirmed again; no `studio_saving_*`/`studio_discarding` keys left behind. Focus: Tab x4 / Shift+Tab x3 cycle Keep editing <-> Discard changes; letter and arrow keys reach no page listener while open, and do after Escape; Export: typing in the bitrate field works, 12 Tabs stay inside. No-`shots` master: every page clean on fresh storage, the Music page twice included (before: `["shots"]`); a reel stored without a song file saves `shots.music.file` = the master's song. Regular master: every page clean, a Music edit discards clean. Re-asked dialog screenshotted in dark and light. No console errors. |
 | 12-20 | (data, guide) | **Turned clips lost their crop box**: ShalliTibba's `clips.json` had `vertical: false` on the 9 entries of the four `turn: 270` clips (set by hand to the turned shape), so `STUDIO.isVertical` swapped it again and the Shots page treated landscape pictures as 9:16 and hid the crop. Fixed in the data by copying `vertical` back from scan.json; section 9.4 now states that `vertical` is always the unturned picture's. |
+| 12-20 | (this commit) | **Ramped shots past their clip's end** (branch `studio-ramp-span`, worktree `reelmaker-ramp`). A Studio render of ShalliTibba failed after the analysis with `shot 12: IMG_4490.MOV needs 1.27s of source from 33.94s for a bounce ramp; the clip is 34.98s long`, and the page said only "Render failed". Cause: the Shots and Storyboard pages took a shot's source as `dur × speed` (1.00 s) whatever its ramp (1.27 s for bounce@0.26), so the filmstrip, drags, nudges, clip swaps and ramp toggles let a ramp run 0.23 s past the end; `reconcile_reel` guessed `× 1.5`. Fix, one ramp maths: `studio.js` `STUDIO.rampKeyframes/rampSpan/srcSpan/rampTail/maxIn/fitRamp` (bit-identical to `motion.keyframes`/`source_span` and `studio.src_span`/`ramp_tail` on 3000 random shots; `preview_fx.js` and `transitions.html` use it instead of their own copies), used by every span and clamp on both pages, ramp/hit/transition changes, clip swaps, `fitReel`, Apply and `reconcile_reel`; a placement the build would refuse is moved on load with a note. Engine: `motion.ramp_fit` (shared fit test), clearer error, `edit.ramp_shortfalls` + `studio.ramp_problems`: a build pre-check that stops before linking or analysing with the shot, the footage missing and the fix (agrees with `resolve_ramps` on 900 of 900 random shot lists; its suggested in-point builds and is tight to 1 ms). Camera cuts: a shot list's segments end at the file's end (`shot_end` = duration), so no Studio ramp is limited by a detected cut and the pages need no cut data. Render failures now carry an id and the pages show the reason in a toast once (and on a click on the chip). Tested on a scratch copy of ShalliTibba: before, the dry run failed in the engine; after, the pre-check failed in 1.7 s with the message above, the Shots page moved shot 12 to 33.69 s with a note, the render error toast showed the message, and the saved copy (with a crossfade into shot 13, in-point then 33.36 s) dry-ran clean. Not done: a real render (one ffmpeg at `-threads 4` is not reachable through the CLI's worker split). |
 
 ### Approaches tried and rejected (summary)
 
@@ -1670,7 +1746,16 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
       A file named like an orientation tag (`selfie@h.jpg`) is served as itself (`_names_a_file`), but if `selfie.jpg`
       is also mirrored both want `proxy/selfie@h.mp4`; the first one asked for wins. A turned clip is decoded, autorotated by ffmpeg and turned back
       (two full-frame transposes on 4K); `-noautorotate` with one combined transpose would be cheaper, not measured.
-11. **Check where the few >235 luma pixels come from** (halation/bloom or vignette after `EXIT_16`?) with a like-for-like shot list (see the `c576e26` row in section 14).
+11. **Ramps and blends, open points**:
+    - The engine sizes a named blend before it resolves ramps (`_blend` measures a ramped shot's spare footage from
+      `in + dur × speed`), so a blend out of a ramped shot near its clip's end makes the build fail rather than
+      shrink. The pages and the pre-check work around it (they keep the largest tail free); sizing the blend from the
+      ramp's real span in `build_shot_plan` would fix it in the engine, but changes existing renders' blend lengths.
+    - The Shots page's on-load note box (`fitRampsOnLoad`) is not updated by later edits; the pages measure against
+      clips.json's `dur` (3 decimals), the pre-check against `ffutil.probe` (the margin `SRC_MARGIN` 0.02 covers it).
+    - Transitions page: the blend effects offered (`D.xf`) do not include `fade`, so "Apply" can never place a crossfade
+      (only the Shots page can); not checked whether that is intended.
+12. **Check where the few >235 luma pixels come from** (halation/bloom or vignette after `EXIT_16`?) with a like-for-like shot list (see the `c576e26` row in section 14).
 
 ---
 

@@ -97,6 +97,27 @@ def source_span(kf: list[tuple[float, float]], duration: float) -> float:
     return float(source_curve(kf, duration)[1][-1])
 
 
+FIT_TOL = 1e-3         # a ramp may ask this much more source than there is (float noise)
+
+
+def ramp_fit(seg, ramp: Ramp) -> tuple[float, float]:
+    """(source seconds the ramp plays, source seconds there are for it) on a segment.
+
+    There is room up to the end of the detected shot, not just the file: a ramp
+    that ran on past a camera cut played the next scene at the fast speed. (A shot
+    list's segments end at the file's end: edit.build_shot_plan.) An outgoing blend
+    (seg.tail_out, timeline seconds) plays on past the ramp at its last speed, so
+    that much source is taken off the room. The ramp fits when span <= room + FIT_TOL.
+    The Studio pages mirror this (studio.js STUDIO.srcSpan, STUDIO.rampTail).
+    """
+    kf = keyframes(ramp, seg.duration)
+    span = source_span(kf, seg.duration)
+    end = min(seg.src_duration or 1e9, seg.shot_end or 1e9)
+    if seg.is_still:
+        end = seg.src_duration or 1e9
+    return span, end - seg.src_in - seg.tail_out * kf[-1][1]
+
+
 def setpts_expr(kf: list[tuple[float, float]], duration: float, *, fps: int,
                 lead_in: float = 0.0, tail_out: float = 0.0) -> str:
     """setpts expression mapping source time to output time.
@@ -224,15 +245,8 @@ def resolve_ramps(plan, grid, music_start: float, *, auto: int = 0,
     drop_t = set(np.round(drops(grid) - music_start, 3).tolist()) if grid is not None else set()
 
     def fit(seg, ramp: Ramp) -> float | None:
-        kf = keyframes(ramp, seg.duration)
-        span = source_span(kf, seg.duration)
-        # Up to the end of the detected shot, not just the file: a ramp that
-        # ran on past a camera cut played the next scene at the fast speed.
-        end = min(seg.src_duration or 1e9, seg.shot_end or 1e9)
-        if seg.is_still:
-            end = seg.src_duration or 1e9
-        avail = end - seg.src_in - seg.tail_out * kf[-1][1]
-        return span if span <= avail + 1e-3 else None
+        span, avail = ramp_fit(seg, ramp)
+        return span if span <= avail + FIT_TOL else None
 
     def pick_hit(seg) -> float:
         a, b = seg.timeline_start + seg.duration * 0.25, seg.timeline_start + seg.duration * 0.75
@@ -255,10 +269,12 @@ def resolve_ramps(plan, grid, music_start: float, *, auto: int = 0,
             ramp.fast = round(ramp.fast - 0.2, 2)       # ask for less source
             span = fit(seg, ramp)
         if span is None:
-            need = source_span(keyframes(ramp, seg.duration), seg.duration)
+            need, avail = ramp_fit(seg, ramp)
+            blend = seg.tail_out * keyframes(ramp, seg.duration)[-1][1]
             msg = (f"{where}: {seg.src.name} needs {need:.2f}s of source from "
-                   f"{seg.src_in:.2f}s for a {ramp.preset} ramp; the clip is "
-                   f"{seg.src_duration:.2f}s long")
+                   f"{seg.src_in:.2f}s for a {ramp.preset} ramp"
+                   + (f" plus {blend:.2f}s for the blend out of it" if blend > 0.005 else "")
+                   + f"; the clip is {seg.src_duration:.2f}s long, so {need - avail:.2f}s is missing")
             if strict:
                 raise SystemExit(msg)
             warnings.append(msg)
