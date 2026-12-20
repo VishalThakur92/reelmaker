@@ -321,6 +321,126 @@
   // A small "Photo" badge for a preview (Graphite: one quiet label, no colour).
   window.STUDIO.photoBadge = () => '<span class="photo-badge" title="A photo: held on screen with a slow Ken Burns move">Photo</span>';
 
+  // ---- speed ramps: how much of its clip a shot plays (the one copy for every page and the preview).
+  // motion.keyframes / speed_at / source_curve / source_span, ported line for line: the same 1/1200 s
+  // trapezoid sum in the same order, so the pages agree with the build (measured: guide 9.5). A build
+  // plays only preset@hit (studio.shot_lines writes the hit with 3 decimals and the length with 4), so
+  // the default fast and slow speeds apply; a ramp sets the shot's speed, so the shot's own speed is
+  // ignored, as the engine ignores it. No hit: the build puts it on a beat; 45% of the shot here, and
+  // fitRamp writes that hit into the shot, so the build plays what the page checked (the pre-check,
+  // studio.ramp_problems, checks a hit-less ramp at the hit the engine could pick that needs the most).
+  const RAMP = { EASE: 0.28, FAST: 2.2, SLOW: 0.4, STEP: 1 / 1200, PRESETS: ["smash", "bounce", "rush"] };
+  function rampKeyframes(r, d) {
+    const h = Math.min(Math.max(r.hit != null ? +r.hit : d * 0.45, 0), d), e = Math.min(RAMP.EASE, Math.max(0.05, h * 0.6));
+    const f = RAMP.FAST, s = RAMP.SLOW;
+    let kf;
+    if (r.preset === "smash") kf = [[0, f], [h - e, f], [h, s], [d, s]];
+    else if (r.preset === "bounce") {
+      const hold = Math.min(0.45, (d - h) * 0.4), back = Math.min(RAMP.EASE, Math.max(0.05, (d - h - hold) * 0.8));
+      kf = [[0, f], [h - e, f], [h, s], [h + hold, s], [h + hold + back, f], [d, f]];
+    } else kf = [[0, 1], [h, 1], [d, f]];
+    const out = [];
+    for (let [t, v] of kf) {
+      t = Math.min(Math.max(t, 0), d);
+      if (out.length && t <= out[out.length - 1][0] + 1e-6) out[out.length - 1] = [out[out.length - 1][0], v];
+      else out.push([t, v]);
+    }
+    return out;
+  }
+  function rampSpeedAt(kf, t) {                     // numpy's masks: a later piece wins at a shared knot
+    let v = t <= kf[0][0] ? kf[0][1] : kf[kf.length - 1][1];
+    for (let k = 0; k + 1 < kf.length; k++) {
+      const [t0, v0] = kf[k], [t1, v1] = kf[k + 1];
+      if (t >= t0 && t <= t1) { const u = (t - t0) / Math.max(t1 - t0, 1e-9); v = v0 + (v1 - v0) * (u * u * (3 - 2 * u)); }
+    }
+    return v;
+  }
+  const spanCache = new Map();
+  function rampSpan(r, d) {                         // source seconds a ramp plays in d seconds
+    const key = r.preset + "|" + r.hit + "|" + d;
+    if (spanCache.has(key)) return spanCache.get(key);
+    const kf = rampKeyframes(r, d), n = Math.max(2, Math.ceil(d / RAMP.STEP) + 1), dt = d / (n - 1);
+    let x = 0, tp = 0, vp = rampSpeedAt(kf, 0);
+    for (let i = 1; i < n; i++) { const t = i === n - 1 ? d : i * dt, v = rampSpeedAt(kf, t); x += (v + vp) / 2 * (t - tp); tp = t; vp = v; }
+    if (spanCache.size > 500) spanCache.clear();
+    spanCache.set(key, x);
+    return x;
+  }
+  // the ramp as the build reads it: 3-decimal hit, 4-decimal length (shot_lines); null on a photo
+  const rampOf = s => s && s.ramp && RAMP.PRESETS.includes(s.ramp.preset) && !window.STUDIO.isStill(s.file)
+    ? { preset: s.ramp.preset, hit: s.ramp.hit == null ? null : +(+s.ramp.hit).toFixed(3) } : null;
+  const lenOf = s => +(+s.dur || 0).toFixed(4);
+  window.STUDIO.rampKeyframes = (r, d) => rampKeyframes({ preset: r.preset, hit: r.hit }, d);
+  window.STUDIO.rampSpeedAt = rampSpeedAt;
+  window.STUDIO.rampSpan = (r, d) => rampSpan({ preset: r.preset, hit: r.hit == null ? null : +(+r.hit).toFixed(3) }, +(+d).toFixed(4));
+  // Source seconds a shot plays: a ramped shot's ramp decides (= studio.src_span), else length x speed.
+  window.STUDIO.srcSpan = function (s) {
+    const r = rampOf(s);
+    return r ? rampSpan(r, lenOf(s)) : (+s.dur || 0) * (+s.speed || 1);
+  };
+  // Blends: any transition but a cut and the head effects (vfx.HEAD_EFFECTS); their length is the
+  // reel style's (styles.py xfade_dur; Studio builds pass -s <style>, default vlog).
+  const HEADS = new Set(["cut", "flash", "dip", "whip", "glitch", "shutter"]);
+  const XFADE = { punchy: 0.18, hype: 0.12, cinematic: 0.55, vlog: 0.30, story: 0.60 };
+  window.STUDIO.isBlend = t => !!t && !HEADS.has(String(t).toLowerCase());
+  window.STUDIO.xfadeDur = () => { const st = ((window.STUDIO.master || {}).shots || {}).style || "vlog"; return XFADE[st] || XFADE.vlog; };
+  // A blend out of a ramped shot plays on past the ramp at its last speed, and the engine sizes that
+  // blend before the ramp (edit._blend, from in + length x speed), so a ramped shot keeps the most it
+  // could take free after its ramp (= studio.ramp_tail): half the blend, at the ramp's last speed.
+  window.STUDIO.rampTail = function (shots, i) {
+    const s = shots[i], r = rampOf(s), nx = shots[i + 1];
+    if (!r || !nx || !window.STUDIO.isBlend(nx.trans)) return 0;
+    const d = lenOf(s), half = Math.max(0, Math.min(window.STUDIO.xfadeDur(), 0.6 * d, 0.6 * (+nx.dur || 0)) / 2), kf = rampKeyframes(r, d);
+    return half * kf[kf.length - 1][1];
+  };
+  window.STUDIO.SRC_MARGIN = 0.02;                  // the pages keep a shot this far inside its clip's end
+  // what shot i needs of its clip from its in-point, and the latest in-point that leaves it (may be < 0)
+  window.STUDIO.srcNeed = (shots, i) => window.STUDIO.srcSpan(shots[i]) + window.STUDIO.rampTail(shots, i);
+  window.STUDIO.maxIn = (shots, i, clipDur) => clipDur - window.STUDIO.srcNeed(shots, i) - window.STUDIO.SRC_MARGIN;
+  // Keep a ramped shot inside its clip: move its in-point back just enough (its end lands on the clip's
+  // end, as near its old place as it can be). Returns {note} with note "" when nothing needs saying;
+  // when even an in-point of 0 is too late it does not move the shot and says so (short: true), and the
+  // page decides (put the old ramp back, or drop the ramp). The build itself never changes an edit.
+  // A ramp without a hit gets one first, at 45% of the shot (what the Shots page writes for a new
+  // ramp; pinned: true): the engine would put it on a beat, which can need far more footage (a 2 s
+  // smash: 1.45 s of source with the hit at 25%, 3.25 s at 75%), so the pages fit the hit the build plays.
+  window.STUDIO.fitRamp = function (shots, i, clipDur) {
+    const s = shots[i];
+    if (!rampOf(s)) return { note: "" };
+    let pinned = false;
+    if (s.ramp.hit == null) { s.ramp.hit = +((+s.dur || 0) * 0.45).toFixed(2); pinned = true; }
+    const r = rampOf(s), pin = pinned ? `Shot ${i + 1}: its ${r.preset} ramp had no hit, so it now hits at ${r.hit.toFixed(2)} s (45% of the shot).` : "";
+    if (!(clipDur > 0) || !isFinite(clipDur)) return { note: pin, pinned };
+    const need = window.STUDIO.srcNeed(shots, i), tail = window.STUDIO.rampTail(shots, i), m = window.STUDIO.maxIn(shots, i, clipDur);
+    const what = `its ${r.preset} ramp needs ${need.toFixed(2)} s of ${s.file}` + (tail > 0.005 ? ` (with ${tail.toFixed(2)} s for the blend into shot ${i + 2})` : "");
+    if (m < 0) return { short: true, pinned, need, note: (pin ? pin + " " : "") + `Shot ${i + 1}: ${what}, which is only ${clipDur.toFixed(2)} s long.` };
+    if ((+s.in || 0) <= m + 1e-9) return { note: pin, pinned };
+    const was = +s.in || 0;
+    s.in = Math.floor(m * 1000) / 1000;
+    let note = (pin ? pin + " " : "") + `Shot ${i + 1} now starts at ${s.in.toFixed(2)} s instead of ${was.toFixed(2)} s: ${what}, and the clip ends at ${clipDur.toFixed(2)} s.`;
+    // A blend into this shot overlaps it with footage from before its in-point, which a ramp's lead-in
+    // plays at its first speed (2.2x for smash and bounce): edit._blend shortens the blend to what is
+    // there, or plays a cut when under min(0.08, half the style's blend) of a side would be left.
+    const pv = shots[i - 1];
+    if (pv && window.STUDIO.isBlend(s.trans)) {
+      const kf = rampKeyframes(r, lenOf(s)), xf = window.STUDIO.xfadeDur();
+      const half = Math.min(xf, 0.6 * (+pv.dur || 0), 0.6 * lenOf(s)) / 2, lead = s.in / kf[0][1];
+      if (lead < half - 1e-6) note += lead < Math.min(0.08, xf / 2) - 1e-9
+        ? ` That leaves ${lead < 0.005 ? "no" : "too little"} footage before it for the blend into it (${s.trans}), so the render plays a cut there.`
+        : ` That leaves ${lead.toFixed(2)} s of footage before it for the blend into it (${s.trans}), so the render shortens that blend.`;
+    }
+    return { moved: true, pinned, note };
+  };
+  // Every ramped shot of a reel, as the pages load it: a placement the build would refuse is moved
+  // (or, when the clip is too short for the ramp at all, left for the build's pre-check to explain),
+  // and a ramp without a hit gets one. Returns one {i, note, moved | short | pinned} per shot it changed
+  // or could not fit.
+  window.STUDIO.fitRamps = function (shots, durOf) {
+    const out = [];
+    (shots || []).forEach((s, i) => { if (!rampOf(s)) return; const f = window.STUDIO.fitRamp(shots, i, durOf(s.file)); if (f.moved || f.short || f.pinned) out.push(Object.assign({ i }, f)); });
+    return out;
+  };
+
   function state(s) {
     const o = {};
     Object.keys(localStorage).filter(KEYS[s]).forEach(k => o[k] = localStorage.getItem(k));
@@ -628,9 +748,13 @@
         el.className = "ready"; el.title = "";
         if (lastVersion !== null && st.version !== lastVersion) toast("Your reel has been re-rendered with the latest save. <a href='#' onclick='STUDIO.watch();return false' style='color:#45b3e0'>Watch it</a>");
       } else if (st.state === "error") {
-        // the failed job's video was not made, but the previous reel is still there to watch
+        // the failed job's video was not made, but the previous reel is still there to watch. The reason
+        // is shown once per failure ("failed", its id) wherever the Studio is open, and again on a click
+        // on the chip: a bare "Render failed" with the reason only in a tooltip told the user nothing.
         el.innerHTML = `${GRAPHITE ? ico("alert") : "\u26A0"} ${st.kind === "export" ? "Export" : "Render"} failed` + (st.file ? ` <span style="opacity:.8">\u00B7 ${GRAPHITE ? "" : "\u25B6 "}watch the previous reel</span>` : "");
-        el.className = "err" + (st.file ? " watch" : ""); el.title = st.message || "";
+        el.className = "err" + (st.file ? " watch" : ""); el.title = (st.message || "") + " (click for details)";
+        lastError = st;
+        if (st.failed && localStorage.getItem("studio_failed_seen") !== st.failed) { orig.call(localStorage, "studio_failed_seen", st.failed); failToast(st); }
       } else { el.innerHTML = "No render yet"; el.className = ""; el.title = ""; }
       lastVersion = st.version;
     }
@@ -641,6 +765,14 @@
     else if (rb) { rb.dataset.busy = busy ? "1" : ""; rb.dataset.kind = bk; rb.innerHTML = busy ? `\u2716 Cancel ${bk}` : "\uD83C\uDFAC Render \u25BE"; rb.style.background = busy ? "#555" : "#e0457b"; }
     if (el && st && st.state === "done" && st.message === "render cancelled") el.title = "The last render was cancelled; this is the previous video.";
     pollTimer = setTimeout(pollRender, busy || soon ? 2500 : 10000);
+  }
+  // Why the last render or export failed: the engine's (or the build pre-check's) own words.
+  let lastError = null;
+  function failToast(st) {
+    const esc = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const why = String(st.message || "").replace(/^(render|export) failed:\s*/i, "") || "no reason was given (see studio/render.log)";
+    toast(`<b>${st.kind === "export" ? "Export" : "Render"} failed.</b><div style="margin-top:6px;white-space:pre-line">${esc(why)}</div>` +
+      (st.file ? `<div style="margin-top:6px"><a href="#" onclick="document.getElementById('studioToast').remove();STUDIO.watch();return false" style="color:#45b3e0">Watch the previous reel</a></div>` : ""));
   }
   window.STUDIO.watch = function () {
     let w = document.getElementById("studioWatch");
@@ -863,7 +995,7 @@
     document.getElementById("studioRenderBtn").onclick = e => { e.stopPropagation(); render(); };
     document.getElementById("studioExportBtn").onclick = e => { e.stopPropagation(); exportDialog(); };
     const chip = document.getElementById("studioRender");
-    chip.onclick = () => { if (/\b(ready|watch)\b/.test(chip.className)) window.STUDIO.watch(); };
+    chip.onclick = () => { if (/\berr\b/.test(chip.className) && lastError) failToast(lastError); else if (/\b(ready|watch)\b/.test(chip.className)) window.STUDIO.watch(); };
     chip.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chip.click(); } };
     pollRender();
     setTimeout(watchMaster, 1500);

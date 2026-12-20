@@ -500,6 +500,55 @@ def _still_proxy(src: Path, out: Path, stem: str, sig: tuple, orient=(0, False))
     return out
 
 
+def _ramp_of(x: dict, dur: float):
+    """A shot's ramp as the build plays it (motion.Ramp), or None. shot_lines writes only
+    preset@hit (with 3 decimals), so the default fast/slow speeds apply; a missing hit is
+    put on a beat by the engine, and taken as 45% of the shot here (as STUDIO.srcSpan does)."""
+    from .motion import RAMP_PRESETS, Ramp
+    r = x.get("ramp")
+    if not isinstance(r, dict) or r.get("preset") not in RAMP_PRESETS or is_still(x.get("file")):
+        return None
+    try:
+        h = float(f"{float(r['hit']):.3f}") if r.get("hit") is not None else dur * 0.45
+    except (TypeError, ValueError):
+        h = dur * 0.45
+    return Ramp(r["preset"], min(max(h, 0.0), dur))
+
+
+def src_span(x: dict) -> float:
+    """Source seconds a shot plays (= STUDIO.srcSpan): a ramped shot's ramp decides it
+    (motion.keyframes + source_span; its speed is ignored), else duration x speed."""
+    dur = float(f"{float(x.get('dur') or 0):.4f}")         # as shot_lines writes it
+    ramp = _ramp_of(x, dur) if dur > 0 else None
+    if ramp is None:
+        return float(x.get("dur") or 0) * float(x.get("speed") or 1)
+    from .motion import keyframes, source_span
+    return source_span(keyframes(ramp, dur), dur)
+
+
+def ramp_tail(shots: list[dict], i: int, style: str | None = None) -> float:
+    """Source seconds a ramped shot must keep after its ramp for a blend into the next
+    shot (= STUDIO.rampTail): half the longest blend edit._blend could make, at the ramp's
+    last speed. The engine sizes that blend before the ramp, so it must be left free."""
+    x = shots[i]
+    dur = float(f"{float(x.get('dur') or 0):.4f}")
+    ramp = _ramp_of(x, dur) if dur > 0 else None
+    nxt = shots[i + 1] if i + 1 < len(shots) else None
+    if ramp is None or not nxt or not _is_blend(nxt.get("trans")):
+        return 0.0
+    from .motion import keyframes
+    from .styles import STYLES
+    st = STYLES.get(style or "vlog") or STYLES["vlog"]
+    half = min(st.xfade_dur or 0.25, 0.6 * dur, 0.6 * float(nxt.get("dur") or 0)) / 2
+    return max(0.0, half) * keyframes(ramp, dur)[-1][1]
+
+
+def _is_blend(t) -> bool:
+    """A transition the engine plays as an overlap (vfx.XFADE), not a head effect on a cut."""
+    from .vfx import HEAD_EFFECTS
+    return isinstance(t, str) and bool(t) and t.lower() not in HEAD_EFFECTS
+
+
 def reconcile_reel(root: Path) -> list[str]:
     """Keep the reel to clips that are still picked.
 
@@ -535,9 +584,9 @@ def _reconcile_reel(root: Path) -> list[str]:
         if x["file"] in pfiles:
             continue
         old = by_file.get(x["file"], {})
-        span = float(x["dur"]) * float(x.get("speed") or 1)
-        # a ramp's source span moves with its hit, so leave it some room
-        need = span * (1.5 if x.get("ramp") else 1.0) + 0.1
+        # what the shot plays of its clip: a ramp's real span, and room for a blend out of it
+        span = src_span(x) + ramp_tail(shots, n - 1, sh.get("style"))
+        need = span + 0.1
         free = [i for i in picked if i["file"] not in used]
         if not free:
             changes.append(f"shot {n}: {x['file']} is no longer picked, but every picked clip is already in the reel")
@@ -952,7 +1001,7 @@ class Renderer:
         try:
             self._loop()
         except Exception as e:                        # never leave the status stuck on "rendering"
-            self.status.update(state="error", message=f"render failed: {e}")
+            self.status.update(state="error", message=f"render failed: {e}", failed=uuid.uuid4().hex)
             with self.lock:
                 self.current = None
 
@@ -1018,7 +1067,8 @@ class Renderer:
             except (Exception, SystemExit) as e:
                 with self.lock:
                     if not self.cancelled:
-                        self.status.update(state="error", kind=job["kind"],
+                        # "failed" names this failure: the pages show its reason once (studio.js pollRender)
+                        self.status.update(state="error", kind=job["kind"], failed=uuid.uuid4().hex,
                                            message=("render" if job["kind"] == "render" else "export") + f" failed: {e}")
 
     def _job(self, job: dict) -> None:
@@ -1027,9 +1077,16 @@ class Renderer:
         tmp = out.with_name(out.stem + ".rendering.mp4")
         # --preview names its file *_preview itself
         made = tmp.with_name(tmp.stem + "_preview" + tmp.suffix) if "--preview" in job["args"] else tmp
-        cmd, cwd, _ = prepare_build(self.root / MASTER, tmp, None, False, ["-q"] + job["args"], m=job["master"])
-        t0 = time.time()
         log = self.root / "render.log"
+        try:
+            cmd, cwd, _ = prepare_build(self.root / MASTER, tmp, None, False, ["-q"] + job["args"], m=job["master"])
+        except SystemExit as e:                       # refused before the engine started (ramp_problems, ...):
+            try:                                      # the log says so, not the previous job's story
+                log.write_text(f"{e}\n", encoding="utf-8")
+            except OSError:
+                pass
+            raise
+        t0 = time.time()
         env = dict(os.environ, REELMAKER_PROGRESS=str(self.progress_file))
         with open(log, "w", encoding="utf-8") as lf:
             with self.lock:                           # a cancel before this point means it never starts
@@ -1068,7 +1125,7 @@ class Renderer:
         else:
             self._clean_after(made, t0)
             tail = log.read_text(encoding="utf-8", errors="replace")[-600:] if log.exists() else ""
-            self.status.update(state="error", kind=job["kind"],
+            self.status.update(state="error", kind=job["kind"], failed=uuid.uuid4().hex,
                                message=("render" if job["kind"] == "render" else "export") + " failed: "
                                + (tail.strip().splitlines()[-1] if tail.strip() else f"exit code {rc}"))
 
@@ -2649,6 +2706,74 @@ def shot_lines(shots: list[dict], catalogue=None) -> list[str]:
     return out
 
 
+def ramp_problems(text: str, files: dict[str, Path], style: str, where: Path) -> list[str]:
+    """Why the reel's speed ramps cannot be built, one line per ramped shot that does not fit
+    its clip (empty when they all fit). text: the shot list (shot_lines); files: lowercase
+    file name -> clip. It is the engine's own test (edit.ramp_shortfalls), run before the
+    analysis, so a Studio build stops at once with the shot, the footage missing and the fix,
+    instead of after a minute with a bare engine error. Clips that cannot be probed are left
+    for the engine to check."""
+    import contextlib
+    import io
+    from . import edit, ffutil, styles
+    with contextlib.redirect_stderr(io.StringIO()):          # the engine prints its own warnings
+        try:
+            specs = edit.parse_shots(where, text=text)
+        except SystemExit:
+            return []                                        # a bad line: the engine says which
+    want = set()
+    for k, sp in enumerate(specs):
+        if sp.ramp is not None:
+            want.add(Path(sp.name).name.lower())
+            if k + 1 < len(specs):                           # the blend into the next shot needs it too
+                want.add(Path(specs[k + 1].name).name.lower())
+    clips = {}
+    for nm in want:
+        p = files.get(nm)
+        if p is None:
+            continue
+        if is_still(nm):
+            clips[nm] = (10.0, True)
+            continue
+        try:
+            d = ffutil.probe(p).duration
+        except Exception:                                   # ffprobe missing or the file unreadable
+            continue
+        if d > 0:
+            clips[nm] = (d, False)
+    try:
+        st = styles.get(style)
+    except SystemExit:
+        st = styles.get("vlog")
+    out = []
+    for r in edit.ramp_shortfalls(specs, clips, st):
+        sp, n = r.spec, r.index + 1
+        name = Path(sp.name).name
+        d = sp.duration
+        if sp.ramp.hit is not None:
+            what = f"its {sp.ramp.preset} speed ramp (hit at {sp.ramp.hit:.2f} s) needs"
+        else:     # the engine puts the hit on a beat, so the ramp must fit at the hit that needs the most
+            what = (f"its {sp.ramp.preset} speed ramp has no hit set, so the build puts the hit on a beat "
+                    f"{d * 0.25:.2f}-{d * 0.75:.2f} s into the shot; with the hit at {r.hit:.2f} s it needs")
+        # rounded as the engine's own message rounds it (motion.resolve_ramps)
+        gap = r.need + r.blend - r.room
+        missing = f"{gap:.2f} s" if gap >= 0.005 else "less than 0.01 s"
+        msg = (f"Shot {n} ({name}): {what} {r.need:.2f} s of the clip "
+               f"from {sp.src_in:.3f} s" + (f", plus {r.blend:.2f} s for the blend into shot {n + 1}" if r.blend > 0.005 else "")
+               + f", but {name} ends at {r.clip_dur:.2f} s: {missing} of footage is missing. ")
+        set_hit = " or set its hit" if sp.ramp.hit is None else ""
+        if r.shift is not None:
+            # the shift is rounded up to 0.01 s, so its in-point is a little before the latest that fits
+            msg += (f"Move the shot at least {r.shift:.2f} s earlier (start it at {round(sp.src_in - r.shift, 3):.3f} s "
+                    f"or before){set_hit} in the Shot console, or remove the ramp.")
+        else:
+            msg += ("The clip is too short for this ramp even from its start: "
+                    + ("set its hit in the Shot console, " if sp.ramp.hit is None else "")
+                    + "remove the ramp, or put a longer clip in this shot.")
+        out.append(msg)
+    return out
+
+
 def build(master_path: Path, out: Path | None, source: Path | None, dry: bool, extra: list[str]) -> int:
     cmd, cwd, _ = prepare_build(master_path, out, source, dry, extra)
     print("run:", " ".join(f'"{c}"' if " " in c else c for c in cmd))
@@ -2789,6 +2914,12 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
     if not isinstance(catalogue, list):
         catalogue = []
     text = "# built from master.json by reelmaker.studio\n" + "\n".join(shot_lines(sh["shots"], catalogue)) + "\n"
+    # before anything is linked, analysed or rendered: a ramp that does not fit its clip
+    # would stop the engine only after the analysis (the edit itself is never changed here)
+    problems = ramp_problems(text, {names[f].lower(): src / f for f in wanted}, sh.get("style") or "vlog",
+                             root / f"{name}_shots.txt")
+    if problems:
+        raise SystemExit("\n".join(problems))
     inputs = proj / "inputs" / f"studio_{name}"
     out = out or (proj / "studio_out" / f"{name}.mp4")
     if dry:

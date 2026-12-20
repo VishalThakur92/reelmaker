@@ -148,28 +148,10 @@
     "revealdown", "diagtl", "diagtr", "diagbl", "diagbr", "vertopen", "vertclose", "horzopen", "horzclose", "hlwind", "hrwind", "vuwind", "vdwind"]);
 
   // ---- speed ramps (motion.py) -------------------------------------------------
-  const EASE = 0.28, FAST = 2.2, SLOW = 0.4;
-  function keyframes(r, d) {
-    const h = Math.min(Math.max(r.hit != null ? +r.hit : d * 0.45, 0), d), e = Math.min(EASE, Math.max(0.05, h * 0.6));
-    const f = r.fast || FAST, s = r.slow || SLOW;
-    let kf;
-    if (r.preset === "smash") kf = [[0, f], [h - e, f], [h, s], [d, s]];
-    else if (r.preset === "bounce") {
-      const hold = Math.min(0.45, (d - h) * 0.4), back = Math.min(EASE, Math.max(0.05, (d - h - hold) * 0.8));
-      kf = [[0, f], [h - e, f], [h, s], [h + hold, s], [h + hold + back, f], [d, f]];
-    } else kf = [[0, 1], [h, 1], [d, f]];
-    const out = [];
-    for (let [t, v] of kf) { t = Math.min(Math.max(t, 0), d); if (out.length && t <= out[out.length - 1][0] + 1e-6) out[out.length - 1] = [out[out.length - 1][0], v]; else out.push([t, v]); }
-    return out;
-  }
-  function speedAt(kf, t) {
-    if (t <= kf[0][0]) return kf[0][1];
-    for (let k = 0; k + 1 < kf.length; k++) {
-      const [t0, v0] = kf[k], [t1, v1] = kf[k + 1];
-      if (t >= t0 && t <= t1) { const u = (t - t0) / Math.max(t1 - t0, 1e-9); return v0 + (v1 - v0) * (u * u * (3 - 2 * u)); }
-    }
-    return kf[kf.length - 1][1];
-  }
+  // The keyframes and their easing are studio.js's (STUDIO.rampKeyframes / rampSpeedAt, the one port of
+  // motion.py, checked against it), with the build's default fast and slow speeds.
+  const keyframes = (r, d) => window.STUDIO.rampKeyframes(r, d);
+  const speedAt = (kf, t) => window.STUDIO.rampSpeedAt(kf, t);
   const curveCache = new Map();
   function rampCurve(r, d) {                                  // output time -> source seconds, 1/600 s steps
     const key = [r.preset, r.hit, d].join("|");

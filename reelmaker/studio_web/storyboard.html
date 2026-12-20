@@ -273,7 +273,7 @@ function picked(id){return CAT.find(i=>i.id==id)}
 function clipOf(file){return PICKED.find(c=>c.file==file)||(()=>{const it=CAT.find(i=>i.file==file);if(!it)return null;const c={file,proxy:STUDIO.proxyOf(file,CAT),dur:it.dur,vertical:STUDIO.isVertical(it,CAT),subject:it.subject,windows:[[it.start,it.end]],ids:[it.id]};return it.still?STUDIO.asStill(c,it,CAT):c})()}
 // a photo is one frame: no in-point, speed, ramp or direction; it is framed by its crop and moves by its Ken Burns setting
 function isPhoto(x){const c=x&&clipOf(x.file);return !!(c?c.still:x&&STUDIO.isStill(x.file))}
-function span(x){return x.dur*(x.speed||1)}
+function span(x){return STUDIO.srcSpan(x)}   // what a shot plays of its clip: a ramp's own span (the build's maths), else length x speed
 function manual(x){return x&&((x.scale&&x.scale>1.001)||x.y!=null)}
 function cropRect(c,v,x){const W=v.videoWidth||16,H=v.videoHeight||9;
  if(manual(x)){let cw,ch;if(W/H>9/16){cw=H*9/16;ch=H}else{cw=W;ch=W*16/9}const z=Math.max(1,x.scale||1);cw/=z;ch/=z;
@@ -294,30 +294,47 @@ function nextThumb(){const j=tq.shift();if(!j){tbusy=false;return}tbusy=true;con
  v.addEventListener("error",()=>nextThumb(),{once:true})}
 // put a picked clip (one preview window) into a shot, keeping the shot's timing and transition
 function clipDur(file){const c=clipOf(file);return c&&c.dur?c.dur:Infinity}
-// keep a shot inside its clip (the CLI refuses in+dur*speed past the clip's end): move 'in' back, and if the
-// clip is still too short at this speed, slow the shot down until it fits. Returns true when the speed changed.
-function fitShot(x){if(isPhoto(x)){x.in=0;x.speed=1;x.reverse=false;return false}   // a photo has no length to run past
- const room=clipDur(x.file)-0.05;if(!isFinite(room)||x.ramp)return false;let slowed=false;
+// keep shot i inside its clip (the CLI refuses in+dur*speed past the clip's end): move 'in' back, and if the
+// clip is still too short at this speed, slow the shot down until it fits. A ramped shot (its ramp stays
+// with the music) moves its in-point back as far as its ramp needs (STUDIO.fitRamp); a clip too short for
+// the ramp even from its start loses the ramp. Returns {slowed, note}: note is "" when nothing needs saying.
+function fitShot(x,i){if(isPhoto(x)){x.in=0;x.speed=1;x.reverse=false;return{slowed:false,note:""}}   // a photo has no length to run past
+ const cd=clipDur(x.file),room=cd-0.05;if(!isFinite(room))return{slowed:false,note:""};let note="";
+ if(x.ramp){const f=STUDIO.fitRamp(REEL.shots,i,cd);if(!f.short)return{slowed:false,note:f.note};
+  note=`Speed ramp removed from shot ${i+1}: ${f.note.replace(/^Shot \d+: /,"")}`;x.ramp=null}
+ let slowed=false;
  if(x.dur*(x.speed||1)>room){x.speed=Math.floor(room/x.dur*1000)/1000;slowed=true}
- if(x.in+span(x)>room)x.in=Math.max(0,Math.floor((room-span(x))*1000)/1000);return slowed}
+ if(x.in+span(x)>room)x.in=Math.max(0,Math.floor((room-span(x))*1000)/1000);return{slowed,note}}
+// shot i at another length: do the ramps it touches still fit their clips (from in-point 0, if need be)?
+// Its own ramp's span changes with its length, and so does the blend tail the shot before it keeps free
+// after a ramp (STUDIO.rampTail: 0.6 x this shot's length caps the blend).
+function rampFitsAt(i,d){const sh=REEL.shots,x=sh[i],was=x.dur;x.dur=+d.toFixed(4);
+ const ok=[i-1,i].every(k=>k<0||!sh[k].ramp||isPhoto(sh[k])||STUDIO.maxIn(sh,k,clipDur(sh[k].file))>=0);x.dur=was;return ok}
+// after shot i's length changed: re-fit the ramps it touches (its own unless self is false, and the one
+// before it, whose blend tail grows with this shot's length) and collect what to say
+function refitAround(i,notes,self=true){const sh=REEL.shots;for(const k of self?[i,i-1]:[i-1]){if(k<0||!sh[k].ramp)continue;const f=fitShot(sh[k],k);if(f.note)notes.push(f.note)}}
 function useClip(i,it){const x=REEL.shots[i],c=clipOf(it.file);const sp=span(x),was=x.file;
  if(it.still){Object.assign(x,STUDIO.stillShot(STUDIO.asStill({file:it.file},it,CAT)))}
  else{let inn=Math.max(0,Math.min((c?c.dur:it.dur)-sp-0.05,it.start+Math.max(0,((it.end-it.start)-sp)/2)));
   Object.assign(x,{file:it.file,in:+inn.toFixed(3),x:STUDIO.isVertical(it,CAT)?null:0.5,scale:null,y:null});delete x.kb}
  if(was!=it.file){x.note=was?`replaced ${was} with ${it.file}`:"";delete x.fx;delete x.turn;delete x.flip}   // a new clip drops the old clip's note and look; another window of the same clip keeps them
- if(fitShot(x))toastLite(`${it.file} is too short for this shot at that speed: slowed to ${x.speed}x so it fits.`);storeReel()}
+ const f=fitShot(x,i);if(f.slowed||f.note)toastLite([f.slowed?`${it.file} is too short for this shot at that speed: slowed to ${x.speed}x so it fits.`:"",f.note].filter(Boolean).join(" "));storeReel()}
 // grow or shrink the reel at its end when the section length changes
-function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.map(x=>x.file));
+function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.map(x=>x.file)),notes=[];
  while(tot<L-0.02){const last=sh[sh.length-1],need=L-tot;
   // the last shot grows only as far as its clip allows ('in' may move earlier); a leftover under 1 s may also slow it
   // (to no less than half its speed) rather than become a tiny shot; otherwise a shot is added
-  const fd=last&&!last.ramp?(clipDur(last.file)-0.05)/(last.speed||1):Infinity;
-  if(last&&last.dur+need<=Math.min(2*D.bar+0.01,need<1?2*fd:fd)){last.dur=+(last.dur+need).toFixed(4);if(fitShot(last))toastLite(`${last.file} is too short to fill the end: slowed to ${last.speed}x so it fits.`);tot=L}
+  // the last shot grows only while its own ramp, and a ramp on the shot before it, still fit their clips
+  const li=sh.length-1,fd=last&&!last.ramp?(clipDur(last.file)-0.05)/(last.speed||1):Infinity;
+  if(last&&last.dur+need<=Math.min(2*D.bar+0.01,need<1?2*fd:fd)&&rampFitsAt(li,last.dur+need)){last.dur=+(last.dur+need).toFixed(4);const f=fitShot(last,li);
+   if(f.slowed)notes.push(`${last.file} is too short to fill the end: slowed to ${last.speed}x so it fits.`);if(f.note)notes.push(f.note);refitAround(li,notes,false);tot=L}
   else{const ok=CAT.filter(i=>PICKED.some(c=>c.file==i.file)&&clipDur(i.file)>0.6),it=ok.find(i=>!used.has(i.file))||ok[0];
    if(!it)break;const room=clipDur(it.file)-0.05,add=Math.min(D.bar,need,room);if(!(add>0.05))break;
    used.add(it.file);const nx={file:it.file,in:+Math.max(0,Math.min(it.start,room-add)).toFixed(3),dur:+add.toFixed(4),x:STUDIO.isVertical(it,CAT)?null:0.5,zoom:true,speed:1,trans:"cut",ramp:null,note:"added when the length grew"};
    if(it.still)Object.assign(nx,STUDIO.stillShot(STUDIO.asStill({file:it.file},it,CAT)));sh.push(nx);tot+=add}}
- while(tot>L+0.02&&sh.length>1){const last=sh[sh.length-1],ex=tot-L;if(last.dur-ex>=0.4){last.dur=+(last.dur-ex).toFixed(4);tot=L}else{sh.pop();tot-=last.dur}}
+ while(tot>L+0.02&&sh.length>1){const last=sh[sh.length-1],ex=tot-L;if(last.dur-ex>=0.4){last.dur=+(last.dur-ex).toFixed(4);tot=L;
+   refitAround(sh.length-1,notes)}else{sh.pop();tot-=last.dur}}   // a ramp's span changes with its length; a shot without one is left alone
+ if(notes.length)toastLite([...new Set(notes)].join(" "));
  storeReel()}
 // A cut "lands on a hit" when the music has a strong attack within 40 ms of it. This uses the song's
 // measured attacks, not the beat grid, which drifts from the real hits in parts of some songs.
@@ -327,12 +344,13 @@ let trayFilter="all";var dnd=null;
 const CONTENT=["file","in","x","y","scale","speed","zoom","note","fx","kb","turn","flip"];   // what travels with a clip; cut times, transitions and ramps stay with the music
 function moveShot(from,to){const sh=REEL.shots,cont=sh.map(x=>{const o={};CONTENT.forEach(k=>o[k]=x[k]);o._mid=x.in+span(x)/2;return o});
  const [m]=cont.splice(from,1);cont.splice(to,0,m);
- const slowed=[];cont.forEach((o,i)=>{const x=sh[i],c=clipOf(o.file);CONTENT.forEach(k=>x[k]=o[k]);const sp=x.dur*(x.speed||1),cd=c?c.dur:o._mid*2;
-  x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;for(const k of ["kb","turn","flip"])if(o[k]===undefined)delete x[k];if(fitShot(x))slowed.push(i+1)});
- if(slowed.length)toastLite(`Shot ${slowed.join(", ")} slowed down so ${slowed.length>1?"they fit their clips":"it fits its clip"} in the new slot.`);
+ const slowed=[],notes=[];cont.forEach((o,i)=>{const x=sh[i],c=clipOf(o.file);CONTENT.forEach(k=>x[k]=o[k]);const sp=span(x),cd=c?c.dur:o._mid*2;   // the slot's ramp, on this clip
+  x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;for(const k of ["kb","turn","flip"])if(o[k]===undefined)delete x[k]});
+ cont.forEach((o,i)=>{const f=fitShot(sh[i],i);if(f.slowed)slowed.push(i+1);if(f.note)notes.push(f.note)});   // after every move: a ramp's room depends on the next shot's blend
+ if(slowed.length||notes.length)toastLite([slowed.length?`Shot ${slowed.join(", ")} slowed down so ${slowed.length>1?"they fit their clips":"it fits its clip"} in the new slot.`:"",...notes].join(" "));
  sel=to;storeReel();load();render()}
 function toastLite(t){let el=document.getElementById("sbToast");if(!el){el=document.createElement("div");el.id="sbToast";document.body.appendChild(el)}
- el.textContent=t;clearTimeout(el.h);el.h=setTimeout(()=>el.remove(),2500)}
+ el.textContent=t;clearTimeout(el.h);el.h=setTimeout(()=>el.remove(),Math.max(2500,t.length*45))}   // long enough to read
 function cutsOnBeat(){const st=starts().slice(1);return [st.filter(t=>onHit(S.start+t)).length,st.length]}
 function win(c){const L=c.end-c.start;if(c.still)return[0,L];const a=Math.min(0.5,Math.max(0,L-D.bar));return[a,a+Math.min(D.bar,L)]}   // a photo's loop is its whole move
 // clip previews load their frame when in view and play only while the mouse is over them

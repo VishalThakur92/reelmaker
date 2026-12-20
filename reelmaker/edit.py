@@ -940,7 +940,7 @@ def still_kb_span(z1: float) -> float:
     return (z1 - 1.0) * 1.8 + 0.10
 
 
-def parse_shots(path: Path) -> list[ShotSpec]:
+def parse_shots(path: Path, text: str | None = None) -> list[ShotSpec]:
     """Read a shot list: one shot per line, `file  in  duration  [key=value ...]`.
 
     Keys: speed, x (crop centre 0..1), zoom (on/off), ramp (smash|bounce|rush,
@@ -949,9 +949,14 @@ def parse_shots(path: Path) -> list[ShotSpec]:
     and warmth (log2 red/blue) nudges, kb (a photo's Ken Burns move: in, out,
     left, right), turn (90|180|270 clockwise) and flip (h). Blank lines and anything after # are ignored. A file name with
     spaces or # in it goes in double quotes: "My Clip (1).MOV"  0.5  2.0
+
+    text: the list itself, when it is not in a file yet (the Studio's build
+    pre-check); path then only names it in messages and places relative LUTs.
     """
     specs: list[ShotSpec] = []
-    for n, raw in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
+    if text is None:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    for n, raw in enumerate(text.lstrip("\ufeff").splitlines(), 1):
         line = raw.strip()
         if line.startswith('"'):
             end = line.find('"', 1)
@@ -1225,4 +1230,111 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
         if seg.place and (not places or places[-1] != seg.place):
             places.append(seg.place)
     return EditPlan(segments=segments, duration=t, grid=grid, style=style, places=places)
+
+
+@dataclass
+class RampShortfall:
+    """A hand ramp in a shot list that motion.resolve_ramps would refuse (see ramp_shortfalls)."""
+    index: int                   # 0-based shot number
+    spec: ShotSpec
+    need: float                  # source seconds the ramp plays
+    blend: float                 # source seconds the blend out of the shot plays on after it
+    room: float                  # source seconds from the in-point to the clip's end
+    clip_dur: float
+    shift: float | None          # how much earlier the shot must start to fit (rounded up to 0.01 s);
+                                 # None: not even from 0
+    latest_in: float | None = None   # the latest in-point (shot lists have 3 decimals) at which it fits
+    hit: float | None = None     # the hit it was checked at: the shot list's, or for a ramp without one,
+                                 # the hit the engine could pick that needs the most (see ramp_shortfalls)
+
+
+def ramp_shortfalls(specs: list[ShotSpec], clips: dict[str, tuple[float, bool]],
+                    style: Style) -> list[RampShortfall]:
+    """The ramped shots of a shot list that do not fit their clips, without analysing anything.
+
+    clips: lowercase file name -> (duration, is a photo), as probed (`ffutil.probe`). A shot
+    whose clip is not in it is skipped. This is the engine's own test, run early: the segments
+    get the timing fields build_shot_plan gives them (a shot list's segment ends at the file's
+    end, not at a detected camera cut), the named blends go through the same _blend, and the
+    fit is motion.ramp_fit. A blend out of a ramped shot is sized before the ramp is (its
+    room is measured from in + duration * speed), and the ramp must then leave room for it.
+
+    A ramp with no hit (`ramp=bounce`) has it put on a beat by the engine (motion.resolve_ramps
+    pick_hit: the strongest beat in 25-75% of the shot, else 45%), which is chosen for the music,
+    not for the fit, and a smash's span moves a lot with its hit (2 s shot: 1.45 s of source at
+    25%, 3.25 s at 75%). The beat is not known without the music analysis, so such a ramp must fit
+    at every hit the engine could pick: it is checked at the one that needs the most (`hit`).
+    """
+    from copy import copy
+    from . import motion, vfx
+
+    def stub(k: int, spec: ShotSpec, src_in: float | None = None) -> Segment | None:
+        c = clips.get(Path(spec.name).name.lower())
+        if c is None:
+            return None
+        dur, still = c
+        a = 0.0 if still else (spec.src_in if src_in is None else src_in)
+        speed = 1.0 if still else spec.speed
+        end = a + spec.duration * speed
+        if not still:
+            end = min(end, dur)
+        seg = Segment(src=Path(spec.name), src_in=a, src_out=end, timeline_start=0.0,
+                      duration=spec.duration, speed=speed, zoom_from=1.0, zoom_to=1.0,
+                      subject_x=0.5, subject_y=0.5, transition="cut" if k == 0 else spec.transition,
+                      shot_start=0.0, shot_end=dur, src_duration=dur, is_still=still)
+        seg.reverse = spec.reverse and spec.ramp is None and not still
+        seg.ramp = copy(spec.ramp) if spec.ramp is not None else None
+        return seg
+
+    def room_at(k: int, src_in: float, ramp) -> tuple[float, float, float]:
+        """(need, room after the blend, blend) for shot k starting at src_in."""
+        seg = stub(k, specs[k], src_in)
+        seg.ramp = ramp
+        nxt = stub(k + 1, specs[k + 1]) if k + 1 < len(specs) else None
+        if nxt is not None and vfx.is_xfade(nxt.transition):
+            _blend(seg, nxt, nxt.transition, style.xfade_dur or 0.25)
+        need, avail = motion.ramp_fit(seg, ramp)
+        return need, avail, seg.tail_out * motion.keyframes(ramp, seg.duration)[-1][1]
+
+    def worst_hit(k: int, spec: ShotSpec) -> float:
+        """The hit pick_hit could choose (25-75% of the shot, or 45%) at which the ramp lacks the most."""
+        d = spec.duration
+        cands = [d * 0.45] + [d * (0.25 + 0.01 * j) for j in range(51)]
+
+        def short(h: float) -> float:
+            ramp = copy(spec.ramp)
+            ramp.hit = h
+            need, avail, _ = room_at(k, spec.src_in, ramp)
+            return need - avail
+        return max(cands, key=short)
+
+    out: list[RampShortfall] = []
+    for k, spec in enumerate(specs):
+        c = clips.get(Path(spec.name).name.lower())
+        if spec.ramp is None or c is None or c[1]:
+            continue
+        ramp = copy(spec.ramp)
+        if ramp.hit is None:
+            ramp.hit = worst_hit(k, spec)
+        need, avail, blend = room_at(k, spec.src_in, ramp)
+        if need <= avail + motion.FIT_TOL:
+            continue
+
+        def fits(a: float) -> bool:
+            n, v, _b = room_at(k, a, ramp)
+            return n <= v + motion.FIT_TOL
+        shift = latest = None
+        if fits(0.0):
+            # the room only grows as the in-point moves earlier: the latest in-point that fits, on
+            # the shot list's 1 ms grid (what the engine will read), by bisection
+            lo, hi = 0, int(math.floor(spec.src_in * 1000 + 1e-6))      # fits at lo / not at hi
+            if fits(hi / 1000):
+                lo = hi
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                lo, hi = (mid, hi) if fits(mid / 1000) else (lo, mid)
+            latest = lo / 1000
+            shift = min(spec.src_in, math.ceil(round((spec.src_in - latest) * 1000) / 10) / 100)
+        out.append(RampShortfall(k, spec, need, blend, avail + blend, c[0], shift, latest, ramp.hit))
+    return out
 
