@@ -310,8 +310,9 @@
         // vlog push-in: 1.00 -> 1.04, alternating per shot; off when zoom is false
         let z = 1, pan = 0;
         const p = Math.min(1, Math.max(0, u / Math.max(shot.dur, 1e-3)));
-        if (c.still) { const [zf, zt, pf, pt] = kbMotion(shot, j); z = zf + (zt - zf) * p; pan = pf + (pt - pf) * p; }
-        else if (shot.zoom !== false) { const [a, b] = j % 2 === 0 ? ZOOM : [ZOOM[1], ZOOM[0]]; z = a + (b - a) * p; }
+        const jr = shot._j != null ? shot._j : j;      // a one-shot preview carries the shot's place in the reel
+        if (c.still) { const [zf, zt, pf, pt] = kbMotion(shot, jr); z = zf + (zt - zf) * p; pan = pf + (pt - pf) * p; }
+        else if (shot.zoom !== false) { const [a, b] = jr % 2 === 0 ? ZOOM : [ZOOM[1], ZOOM[0]]; z = a + (b - a) * p; }
         const cw = sw / z, ch = sh_ / z; sx += (sw - cw) / 2 * (1 + pan); sy += (sh_ - ch) / 2;
         const L = effectiveLook(this.getReel(), j, this.auto);
         let f = L && L.on ? L.filter : "";

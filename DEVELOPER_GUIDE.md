@@ -152,9 +152,12 @@ If a Studio already holds the port, `serve` and `new` POST to it (`/api/projects
    (required), a name (auto-filled from the folder name; it must match `\w[\w .\-]*`), an
    optional song and an optional parent folder. Or run
    `python -m reelmaker.studio new "D:\Trips\X" --name X --music song.mp3` (`--no-photos`: videos only).
-   - **Include photos** (default on; New reel form checkbox, `photos` in the `/api/projects/new` body,
-     `--no-photos`) is stored as `project.json` `"photos"`. It can be switched later on the Overview
-     (`POST /api/project/photos`), which then runs setup steps scan, analyse and loops (section 9.4).
+   - **Include photos** (default on for a new reel; New reel form checkbox, `photos` in the `/api/projects/new` body,
+     `--no-photos`) is stored as `project.json` `"photos"`, which `create_project` always writes. A project.json
+     **without** the key (made before photos existed, such as ShalliTibba and Chandertal) and a legacy folder are
+     **videos only** (`studio_setup.photos_on`: only `"photos": true` turns them on). It can be switched later on the
+     Overview (`POST /api/project/photos`), which then runs setup steps scan, analyse and loops (section 9.4);
+     a legacy folder (no project.json) cannot be switched and stays videos only.
    - `studio new` creates the project, starts setup inside the server it starts, and then keeps
      serving until the window is closed or Ctrl+C (`cmd_new` -> `_run_server`, blocking). Use
      `--no-browser` for scripts. If a Studio already holds the port, `new` hands the request to it
@@ -162,11 +165,12 @@ If a Studio already holds the port, `serve` and `new` POST to it (`/api/projects
    - There is no create-only command. For a headless create, call
      `studio.create_project(name, footage, parent, music, photos=True)` from Python, then
      `python -m reelmaker.studio setup <project>`.
-   - Creation fails if the footage folder has no videos at the top level or one level down
-     (`ValueError("no videos in ... (or its subfolders)")`), or if the target folder exists and is not empty.
+   - Creation fails if the footage folder has no videos at the top level or one level down — with photos on,
+     no videos **and** no photos (`ValueError("no videos or photos in ... (or its subfolders)")`; a folder of photos
+     alone makes a photo-only reel) — or if the target folder exists and is not empty.
    - Through the Studio and `studio new`, the default parent honours `REELMAKER_REELS`
      (`studio.default_parent`). Only a direct `studio_setup.create_project(parent=None)` call ignores it.
-2. `studio.create_project` runs `check_new` (name, footage folder has videos, target folder empty,
+2. `studio.create_project` runs `check_new` (name, footage folder has videos, or photos when photos are on, target folder empty,
    not inside the footage, song suffix in `SONG_EXTS`), then `studio_setup.create_project` writes
    `<parent>/<Name>/project.json`, `studio/master.json`, `studio/clips.json` (`[]`) and
    `studio/setup.json` (`{state: "idle", ...}`). The server registers the project in
@@ -249,14 +253,14 @@ Studio (python -m reelmaker.studio serve, 127.0.0.1:8765)
 ```
 <parent>/<Name>/                     default parent ~/Documents/Reels (env REELMAKER_REELS)
   project.json                       {"version":1,"id":<uuid hex>,"name":..,"footage":<posix abs>,"data":"studio","created":"YYYY-MM-DD HH:MM:SS","photos":true}
-                                     ("photos" absent = true; false = videos only, see 9.4)
+                                     ("photos" absent = videos only, as false; true = photos too, see 9.4)
   studio/                            data folder (legacy projects: "picker")
     master.json                      the master file (4.3)
     history/master_YYYYmmdd_HHMMSS[_NNN].json   copy of each replaced master; newest 500 kept (HISTORY_KEEP)
     clips.json                       catalogue of preview windows (9.4)
     setup.json                       setup progress/state
-    scan.json                        probe results + window scores ("photos": the setting it was made with; "retired_ids")
-    loops.json                       {clip: loop_sig}: what each preview loop shows, so stale loops are remade
+    scan.json                        probe results + window scores ("photos": the setting it was made with; "retired_ids": {loop name: retired photo entry})
+    loops.json                       {clip: loop_sig}: what each preview loop shows, so stale loops are remade (a missing one is rebuilt by the loops step, see 9.4)
     setup.log                        stderr of the analysis worker
     clips/<key>_<k>.mp4              270x480 30 fps preview loops (a photo's: its Ken Burns move over the hold)
     proxy/<stem>.mp4                 540-short-side browser copies, made on demand (a photo's: a 10 s still video)
@@ -310,7 +314,10 @@ Every section has `state` (the browser localStorage keys of that section, as str
 - `fx.lut`: missing means follow the reel, `false` means none, `{name, value}` means the shot's own look.
 - `base`, `exposure` and `warmth` are read by the server.
 - **Photo shots** (file extension in `studio.STILL_EXTS`): the pages set `in` 0, `speed` 1, no `ramp`/`reverse`,
-  `x`/`y` from the catalogue entry's `crop` and `kb` from its `kenburns` (`studio.still_shot` = `STUDIO.stillShot`).
+  `x`/`y` from the catalogue entry's `crop`, `scale` from its optional `crop.scale` (null at 1), and `kb` from its
+  `kenburns`, a missing `kenburns` being `in` as everywhere else (`studio.still_shot` = `STUDIO.stillShot`).
+  The Shots page also normalises a photo shot it loads (an old master or a hand edit with `in`, `speed`, `ramp` or
+  `reverse`) the way `fit` does, so it never shows a slow-motion or ramp label for a photo.
   `shot_lines` writes `in` 0 and drops `speed`, `ramp` and `reverse` for them whatever the master holds.
   `_check_payload` rejects a `kb` outside `in|out|left|right`.
 
@@ -854,7 +861,7 @@ GET:
 | `/luts/<id>.cube` | bundled LUT (ids in `FILM_IDS` only) |
 | `/` | `index.html`, or `projects.html` with no project |
 | `/<page>` | page from `WEB_DIR` (only names in `WEB_FILES`) |
-| `/api/project` | `{id, name, path, footage, data, data_path, photos, legacy}` (`photos`: project.json `"photos"`, default true) |
+| `/api/project` | `{id, name, path, footage, data, data_path, photos, legacy}` (`photos`: project.json `"photos"` is true; absent = false) |
 | `/api/setup` | `setup_status(data)` |
 | `/api/songs` | `{current, found:[{path,name,size_mb}]}` |
 | `/api/files?dir=clips\|fx\|proxy\|audio` | `{files:[...]}` |
@@ -874,7 +881,7 @@ POST:
 |---|---|---|
 | `/api/projects/new` | `{name, footage, parent?, music?, photos?}` (`photos` default true) | create, activate, start setup. Returns `{id, path[, warning]}`; 400 on validation, 409 if the current project is busy, 503 if `studio_setup` is unavailable (`SetupUnavailable`) |
 | `/api/projects/open` | `{id}` or `{path}` | activate; returns `project_public` + `ok`. 404 unknown id, 400 bad path, 409 only if the current project is rendering/exporting **and** the target is another project |
-| `/api/project/photos` | `{on: bool}` | include or leave out photos: `studio_setup.set_photos` writes project.json `"photos"` (400 for a legacy project without project.json). Runs nothing: the Overview then posts `/api/setup/run {steps:["scan","analyse","loops"]}` |
+| `/api/project/photos` | `{on: bool}` | include or leave out photos: `studio_setup.set_photos` writes project.json `"photos"` (400 for a legacy project without project.json, either direction: it stays videos only). Runs nothing: the Overview then posts `/api/setup/run {steps:["scan","analyse","loops"]}` |
 | `/api/setup/run` | `{steps?}` | start setup; returns `{ok, setup}`. 409 if a job runs, 503 if `studio_setup` is unavailable, 400 for unknown steps |
 | `/api/song` | `{path}` | run song analysis (`run_song`, steps `["song"]`; path not inside the data folder). Returns `{ok, setup}` |
 | `/api/render` | `{profile?: "best"\|"preview"}` | `Renderer.schedule` |
@@ -918,9 +925,9 @@ Progress goes to `setup.json`. Subprocesses run at below-normal priority. Output
 
 | Step | Output | Notes |
 |---|---|---|
-| `scan` | `scan.json` | videos at the top level and one subfolder down; skips files under `MIN_CLIP=1.0` s. Per file: dur, size, vertical, hdr, wide_sdr, lowres, capture time `t`, `trip` (gap > 36 h between **videos**; a photo joins the trip of the video nearest in time), loop `key`, `is_still`. **Photos** (`PHOTO_EXTS` jpg/jpeg/png/heic/heif, same two levels) unless project.json `"photos"` is false: size and camera make from the header (`photo_size`, EXIF orientation applied), `dur` = `HOLD` 2.5, `lowres` when the widest 9:16 window is under 720 px wide, `camera`. Skipped: names like `Screenshot`/`ScreenRecording`, short side under `MIN_PHOTO` 1000 px, no camera make **and** an aspect over 1.9 (a phone screenshot; ShalliTibba's 1170x2532 `IMG_9789.HEIC`), HEIC without pillow-heif (install hint). A photo whose stem a video uses gets the loop key `<stem>_photo`; video keys are computed from the videos alone, so they never change |
-| `analyse` | `clips.json` | worker subprocess (`_worker`, stdout `@@ {json}` lines). `cache.load(p,"")` and `pick_windows` (up to two 3 s windows); a photo gets one entry: `analyze_still`'s light label and its subject as `crop` (about 0.2 s a photo on ShalliTibba). Rescans first when `scan.json` was made with the other photos setting. Photo entries whose file the scan no longer lists (photos turned off, file gone) are removed; their ids go to `scan.json` `retired_ids` (by loop name) and come back to the same photo when it returns, and no id is ever reused for another clip. `--quick` (`python -m reelmaker.studio_setup` CLI only; not reachable from `reelmaker.studio setup` or the API) runs in-process with no worker and uses `quick_windows` at 1/3 and 2/3. `step_analyse` runs `step_scan` itself when `scan.json` is missing. **Ids are stable** (picks reference them). Republished after every clip. Entry: `{id,file,clip,start,end,dur,hdr,vertical,lowres,light,when,trip,cat,appeal,subject,issues}`; a photo adds `still: true, crop: {x, y}, kenburns` (see "Catalogue entries" below) |
-| `loops` | `clips/<key>_<k>.mp4` | 270x480, 30 fps, crf 26. HDR via `tonemap_filters("hable")`; wide-gamut SDR (`scan.json` `wide_sdr`) via `gamut_filters(info)`. A loop is (re)made when it is missing **or** its `loop_sig` (file, start, end; a photo's crop and kenburns) differs from `loops.json`, so editing `start`/`end`/`crop`/`kenburns` in `clips.json` and running `loops` is enough. Loops from before `loops.json` are adopted when their frame count equals `round((end-start)*30)`. Entries whose window is not inside the clip are skipped with a reason. **Photo loops** (`make_still_loop`): Pillow opens the photo upright (`open_upright`: `exif_transpose`, mirrors too; HEIC via pillow-heif), crops the build's own window (`still_window` = `compose.manual_window` at scale 1 on `crop`), resizes it to 1080x1920, and `zoompan` plays `kb_motion` (the engine's `kb=` rule, vlog span) over `end-start` s; RGB->YUV with the bt709 matrix to match the tags. Measured on 5 ShalliTibba photos (EXIF 6, mirrored EXIF 2, two HEIC, a Lightroom crop): frame 0 against the upright window MAE 4.1-7.7 levels (stored orientation 37-62), mean RGB within 1.5 levels, about 0.5 s a photo |
+| `scan` | `scan.json` | videos at the top level and one subfolder down; skips files under `MIN_CLIP=1.0` s. Per file: dur, size, vertical, hdr, wide_sdr, lowres, capture time `t`, `trip` (gap > 36 h between **videos**; a photo joins the trip of the video nearest in time; with no videos the dated photos make the trips), loop `key`, `is_still`. Names like `ScreenRecording` are skipped for videos too (reason "screen recording"; a catalogue entry made before this stays, since video entries are never dropped). **Photos** (`PHOTO_EXTS` jpg/jpeg/png/heic/heif, same two levels) unless project.json `"photos"` is false: size and camera make from the header (`photo_size`, EXIF orientation applied), `dur` = `HOLD` 2.5, `lowres` when the widest 9:16 window is under 720 px wide, `camera`, `undated` (no capture time in EXIF or the name, so `t` is the file time: a PNG, an edited export; it never splits a trip, joins T1 and gets an empty `when`; an older scan entry without the key is re-read). Skipped: names like `Screenshot`/`ScreenRecording`, short side under `MIN_PHOTO` 1000 px, no camera make **and** an aspect over 1.9 (a phone screenshot; ShalliTibba's 1170x2532 `IMG_9789.HEIC`), HEIC without pillow-heif (install hint; reason starts with `NO_DECODER` "no decoder: "). A photo whose stem a video uses gets the loop key `<stem>_photo`; video keys are computed from the videos alone, so they never change |
+| `analyse` | `clips.json` | worker subprocess (`_worker`, stdout `@@ {json}` lines). `cache.load(p,"")` and `pick_windows` (up to two 3 s windows); a photo gets one entry: `analyze_still`'s light label and its subject as `crop` (about 0.2 s a photo on ShalliTibba). Rescans first when `scan.json` was made with the other photos setting. Photo entries whose file the scan no longer lists (photos turned off, file gone) are removed; the **whole entry** goes to `scan.json` `retired_ids` (by loop name) and when the photo returns it gets back its id and `RESTORE` = start, end, dur, crop, kenburns, cat, appeal, subject, issues (older scans stored the id alone: `_retired_id` reads both); no id is ever reused for another clip. A photo skipped only for a missing decoder (`NO_DECODER`, e.g. setup run by a Python without pillow-heif) is **not** retired: its entry stays, with a warning naming the Python. Checked on a Mixed test project: hold 6.0 s, `kenburns` left, `crop.scale` 1.4 and a subject survived photos off and on; a HEIC entry survived a scan with the decoder patched out. `--quick` (`python -m reelmaker.studio_setup` CLI only; not reachable from `reelmaker.studio setup` or the API) runs in-process with no worker and uses `quick_windows` at 1/3 and 2/3. `step_analyse` runs `step_scan` itself when `scan.json` is missing. **Ids are stable** (picks reference them). Republished after every clip. Entry: `{id,file,clip,start,end,dur,hdr,vertical,lowres,light,when,trip,cat,appeal,subject,issues}`; a photo adds `still: true, crop: {x, y}, kenburns` (see "Catalogue entries" below) |
+| `loops` | `clips/<key>_<k>.mp4` | 270x480, 30 fps, crf 26. HDR via `tonemap_filters("hable")`; wide-gamut SDR (`scan.json` `wide_sdr`) via `gamut_filters(info)`. A loop is (re)made when it is missing **or** its `loop_sig` (file, start, end; a photo's crop and kenburns) differs from `loops.json`, so editing `start`/`end`/`crop`/`kenburns` in `clips.json` and running `loops` is enough. A **video** loop from before `loops.json` is adopted only when its frame count equals `round((end-start)*30)` **and** `loop_matches` (first and last frame against the source decoded at the same moments through the loop's filters, 54x96 grey, mean abs diff) is at most `ADOPT_MAE` 4.5 levels; photo loops are never adopted (remade, about 0.5 s each). Measured on the 55 ShalliTibba loops: right window 1.0-3.1, window moved 0.5 s 5.0-96 (median 32) except two near-static shots (screen recording, locked-off view) at 1.5-4.4, which look the same anyway. Repeating the review's case on a copy (IMG_9793_0 9.5-12.5 -> 2.0-5.0, same length; IMG_9794_0 -> 2.0-8.0) remade both and adopted the other 53 in 53 s, against about 2 min to remake all. So an agent can edit `clips.json` and run `--steps loops` even on a project with no `loops.json` yet. Entries whose window is not inside the clip are skipped with a reason. **Photo loops** (`make_still_loop`): Pillow opens the photo upright (`open_upright`: `exif_transpose`, mirrors too; HEIC via pillow-heif), crops the build's own window (`still_window` = `compose.manual_window` on `crop` at `crop.scale`, default 1), resizes it to 1080x1920, and `zoompan` plays `kb_motion` (the engine's `kb=` rule, vlog span) over `end-start` s; RGB->YUV with the bt709 matrix to match the tags. Measured on 5 ShalliTibba photos (EXIF 6, mirrored EXIF 2, two HEIC, a Lightroom crop): frame 0 against the upright window MAE 4.1-7.7 levels (stored orientation 37-62), mean RGB within 1.5 levels, about 0.5 s a photo |
 | `demos` | `fx/head_*.mp4`, `fx/xf_*.mp4`, `fx/mo_punch.mp4`, `fx/mo_ramp.mp4`, `fx/demos.json` | two good loops from different files (videos only: `_ranked_loops` leaves photos out, as do the pacing demos) |
 | `song` | `audio/full.mp3`, `audio/song.json`, `audio/hits.json`, `fx/pace_*.mp4` | `song_analysis`: beat grid, per-bar band dB, `bar_kinds` (drop/build/quiet/groove), drops, presets. `_set_master_song` saves `shots` (`music.file`, also inside `shots_state`) and `music` `{file, song}`: up to two history copies. Skipped when the master names no song (`_song_file` reads `shots.music.file` or `music.file`; log "no song chosen yet: song step skipped"). `POST /api/song` runs `run_song` (steps `["song"]`). `pace_*.mp4` are rebuilt when the `fx/pace.json` key `{file,start,bpm}` changes |
 
@@ -931,8 +938,17 @@ Progress goes to `setup.json`. Subprocesses run at below-normal priority. Output
   handle 1.0-6.0 s windows (checked with 1 s and 6 s windows on the ShalliTibba copy) and any number of windows per file.
   `clip` must be unique (`clips/<key>_<k>.mp4`); `id` must be unique and is what picks refer to.
 - Photo: the same keys plus `"still": true`, `"start": 0`, `"end"` = the hold (default `HOLD` 2.5 s), `"dur"` = the
-  hold too, `"crop": {"x": 0..1, "y": 0..1}` (centre of the 9:16 window; default the analysis subject),
-  `"kenburns": "in"|"out"|"left"|"right"|"off"` (default `"in"`). `hdr` false.
+  hold too, `"crop": {"x": 0..1, "y": 0..1[, "scale": 1..4]}` (centre of the 9:16 window; default the analysis subject).
+  **Every phone photo (3:4 portrait, 4:3 landscape, 16:9) is wider than 9:16, so at scale 1 the window is the photo's
+  full height and only `x` places it: `y` does nothing** (`compose.manual_window(3024,4032,cx=.5,cy=.1)` and `cy=.9`
+  give the same window; the analysis still writes a `y`). To choose vertical framing set `scale` > 1 (the window is
+  `scale` times smaller, as the build's `scale=`; then `y` moves it: on a 3024x4032 photo at scale 1.5, y 0.1 and 0.9
+  give window tops 0 and 1344). A reviewing agent should set `x` (and `scale` with `y` only when the subject needs
+  a tighter, vertically placed frame). Ken Burns moves are horizontal pans or zooms to the window's centre.
+  `loop_sig` adds the scale only when it is over 1, so older loops keep their signature. Checked: a scale-2 loop's
+  frame 0 is 6.9-7.8 levels MAE from the Pillow window at y 0.2 and 0.8, and the two differ by 61.6.
+  `"kenburns": "in"|"out"|"left"|"right"|"off"` (default `"in"`, in `still_shot`, `STUDIO.asStill`/`stillShot` and
+  the loop alike; the automatic alternating drift is only a Shots page choice). `hdr` false.
 - The pages turn a photo entry into a clip object with `STUDIO.asStill`: `still`, `hold`, `crop`, `kenburns`, and
   `dur` = `PROXY_STILL` (10 s, the proxy's length), so no page slows, trims or shortens a photo to fit. A photo shot
   can be any length: the music decides it, not the hold. `picked_clips` adds `still`, `hold`, `crop`, `kenburns`.
@@ -951,13 +967,13 @@ Every page uses `<html data-theme="graphite">` and loads `studio.js` first in `<
 
 | Page | Step tab | Master section | What it does |
 |---|---|---|---|
-| `projects.html` | (grid icon) | none | reel cards (hover thumbnails), New reel form (with **Include photos**, default on), setup progress, open a folder |
+| `projects.html` | (grid icon) | none | reel cards (hover thumbnails), New reel form (with **Include photos**, default on; with it a folder of photos alone is accepted), setup progress, open a folder |
 | `index.html` | Overview | none | step summaries from the master, song card, **Photos included / left out** card (switch + setup scan/analyse/loops), setup progress, master path |
 | `picks.html` | 1 Clips | `picks` | looping clip cards (lazy, hover-to-play); Love/Maybe/No; grouped by `cat` if any clip has one, else by `light`, else one group (`BY`); filter chips (stored in localStorage `hidden`) for categories, light, "Cropped from landscape", "Low-res", "Photos"/"Videos" and "Clips marked No". Photos carry a small `Photo` badge (`STUDIO.photoBadge`, `.photo-badge`) and "photo, held N s" in place of the window |
 | `storyboard.html` | 2 Music & storyboard | `music` (+writes `shots_state`) | song chooser; waveform section picker with beat/bar snapping; reel strip (drag to reorder content; `dur`/`trans`/`ramp` stay with the slot, `kb` travels with the photo); picks tray (photos: "#id · Photo", their whole move loops); fill; canvas preview with music. A photo put into a slot takes `STUDIO.stillShot`; `fitShot` never slows or trims a photo |
 | `transitions.html` | 3 Transitions | `transitions` | pace/head/xfade/motion demo cards; "Apply to reel" places effects on cuts by hit strength and **saves immediately**; renderer mirrors (`XFD`, `blendLen`, `kfs`; a photo lends a blend unlimited overlap, as `edit._blend` gives stills) |
 | `shots.html` | 4 Shot console | `shots` | timeline, source crop box, filmstrip (drag window/edges for in/speed), controls (clip, zoom, x/y, transition, note, LUT, blur, speed, push-in, reverse, ramp); result loop and full-reel preview. On a photo the filmstrip, nudges, speed, direction and ramp are hidden, a line says how long it is held and how it moves, and Push-in becomes **Ken Burns** (zoom in, zoom out, pan left, pan right, automatic, off -> `kb`/`zoom`) |
-| `look.html` | 5 Look | `shots` | film look grid with hover preview, strength, motion blur, per-clip LUT/blur table with up to 8 hover loops |
+| `look.html` | 5 Look | `shots` | film look grid with hover preview, strength, motion blur, per-clip LUT/blur table with up to 8 hover loops. Each hover loop is a one-shot reel (`oneShot(i)`) whose shot carries `_j: i`, its place in the reel, so `PFX` runs the automatic Ken Burns drift and the push-in the way the reel does (checked: shots 1 and 2 drift +0.275 -> -0.275 and back) |
 | `post.html` | 6 Post | `post` | hook text (burned in at build), caption versions, hashtags, extras, tips; canvas preview of the hook |
 
 Shared files:
@@ -1422,6 +1438,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-20 | `878c2df` / `03923fa` | This guide (DEVELOPER_GUIDE.md) written from the code and fact-checked; CLAUDE.md points to it |
 | 12-20 | `c2ed740` / `2344daa` | `.githooks/pre-push`: a push that changes the tool without changing this guide is refused |
 | 12-20 | `1234c40` | **Photos in the Studio** (branch `studio-photos`, worktree `reelmaker-photos`). Setup catalogues photos (JPG/PNG/HEIC) with `still: true` entries (hold, crop, kenburns), photo preview loops (Ken Burns, EXIF orientation via Pillow), photo proxies (10 s still videos), per-project switch (`project.json` `"photos"`, New reel checkbox, Overview card, `POST /api/project/photos`, `studio new --no-photos`), every page handles photo shots, new shot-list key `kb=`. Loops are remade when their window changes (`loops.json`), so windows of any length (1.0-6.0 s checked) work. Measured on a copy of ShalliTibba (31 videos, 106 photos): 105 photos catalogued, 2 files skipped (a 0.9 s video and a 1170x2532 HEIC screenshot); analysis 19.5 s for 105 photos, loops 55 s; loop frame 0 within 4-8 levels MAE of the upright window (37-62 for the stored orientation); dry-run build of 2 videos + 2 photos plans `z1.00>1.17` for `kb=in` and `z1.17>1.17` for `kb=right`. **Rejected**: ffmpeg `-loop 1` on the full-size JPEG for loops (decodes the 12 MP picture every frame); trips over photos too (a crop saved six days later started a second trip and renumbered the videos'). |
+| 12-20 | (this commit) | **Photos: review fixes** (branch `studio-photos`). Stale loop adoption checks the picture (`loop_matches`, `ADOPT_MAE` 4.5; photo loops never adopted); photo `crop.scale` (1-4) so vertical framing can be chosen, and the docs now say `y` does nothing at scale 1; retired photos keep their whole entry (hold, crop, move, notes) and a HEIC skipped for a missing decoder is not retired; `"photos"` absent = videos only (existing projects, Chandertal); photo-only reels can be created; Shots page normalises stale photo shots; one Ken Burns default (`in`) and the Look page passes the reel index; undated photos join T1; screen recordings skipped in the video scan. Numbers in 9.4. |
 | 12-20 | `c576e26` | Merged looks-pro into main. Smoke test on merged main: 8 s reel from the 7 test segments rendered OK (1080x1920, h264 yuv420p, bt709; HDR segment tone-mapped, exposure +0.07). Luma outside 16-235: 0.0155% of pixels above 235 (worst frame 0.165%), ~0 above 245, 0.103% below 16; pre-merge code on the same inputs 0.0012% / 0.059%, but the edit picked different shots (exposure analysis changed scores), so not a like-for-like comparison. |
 
 ### Approaches tried and rejected (summary)

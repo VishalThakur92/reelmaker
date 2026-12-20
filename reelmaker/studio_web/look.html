@@ -101,7 +101,8 @@ function watchLoop(cv,i){if(!loopObs)loopObs=new IntersectionObserver(es=>es.for
    else stopLoop(e.target)}),{rootMargin:"40px"});
  cv.dataset.i=i;loopObs.observe(cv)}
 function stopLoop(cv){const p=LOOPS.get(cv);if(p){p.release();LOOPS.delete(cv)}delete cv._ls}
-function oneShot(i){const s=REEL.shots[i];return s?{shots:[Object.assign({},s,{trans:"cut"})],look:REEL.look,music:REEL.music}:null}
+// _j: the shot's place in the reel, so an automatic Ken Burns drift and the push-in run the way the reel plays them
+function oneShot(i){const s=REEL.shots[i];return s?{shots:[Object.assign({},s,{trans:"cut",_j:i})],look:REEL.look,music:REEL.music}:null}
 let loopLast=0;
 function loopTick(){const now=performance.now();
  if(now-loopLast>=1000/15){loopLast=now;                       // 15 frames a second is plenty for these small loops

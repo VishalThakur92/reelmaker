@@ -65,7 +65,7 @@ fetch("/api/project",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if
 // photos: included in the clips or left out (project.json "photos"); a change runs the catalogue steps again
 async function photos(){const el=document.getElementById("photos");if(!P.id||P.legacy){el.style.display="none";return}
  let n=0;try{const c=await (await fetch("clips.json",{cache:"no-store"})).json();n=c.filter(i=>i.still).length}catch(e){}
- const on=P.photos!==false;el.style.display="";
+ const on=P.photos===true;el.style.display="";
  el.innerHTML=`<div><b>Photos ${on?"included":"left out"}</b><div class="t">${on?(n?`${n} photo${n>1?"s are":" is"} among your clips, each held with a slow Ken Burns move.`:"Photos in the footage folder join your clips the next time setup runs."):"Only videos are in your clips. Include photos to add the footage folder's JPG, PNG and HEIC photos."}</div></div><button class="btn" id="phbtn">${on?"Leave photos out":"Include photos"}</button>`;
  document.getElementById("phbtn").onclick=async()=>{
   if(on&&n&&!confirm(`Leave the ${n} photo${n>1?"s":""} out of your clips? Their picks stop counting and any shot that uses one is swapped for a picked clip when you next save. You can include them again later.`))return;

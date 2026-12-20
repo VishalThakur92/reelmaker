@@ -475,12 +475,24 @@ def _reconcile_reel(root: Path) -> list[str]:
     return changes
 
 
+def still_scale(c: dict | None) -> float | None:
+    """A photo crop's optional scale (1-4, the build's scale=): None at 1 or absent."""
+    try:
+        z = float((c or {}).get("scale") or 1.0)
+    except (TypeError, ValueError):
+        return None
+    z = min(4.0, max(1.0, z))
+    return round(z, 3) if z > 1.0005 else None
+
+
 def still_shot(it: dict) -> dict:
     """The shot keys a photo's catalogue entry sets: in 0, normal speed, no ramp or
-    reverse, the crop as x/y (a placed 9:16 window), and its Ken Burns move."""
+    reverse, the crop as x/y (a placed 9:16 window) with its optional scale, and its
+    Ken Burns move. A missing kenburns is "in", as in the catalogue default, the pages
+    (STUDIO.asStill) and the preview loop; the automatic move is a Shots page choice."""
     c = it.get("crop") or {}
-    kb = it.get("kenburns")
-    d = {"file": it["file"], "in": 0.0, "speed": 1, "ramp": None, "reverse": False, "scale": None,
+    kb = it.get("kenburns") or "in"
+    d = {"file": it["file"], "in": 0.0, "speed": 1, "ramp": None, "reverse": False, "scale": still_scale(c),
          "x": round(float(c.get("x", 0.5)), 3), "y": round(float(c.get("y", 0.5)), 3)}
     if kb in KB_MOVES:
         d.update(kb=kb, zoom=True)
@@ -1130,7 +1142,7 @@ def locate(path, lenient: bool = False) -> dict:
     name = pj.get("name") or (Path(footage).name if footage else "") or proj.name
     return {"id": str(pid), "name": str(name), "dir": proj, "data": data, "open_path": open_path,
             "footage": footage, "created": pj.get("created"), "legacy": not (proj / PROJECT).is_file() or pj == {},
-            "photos": pj.get("photos", True) is not False}
+            "photos": pj.get("photos") is True}       # no key (older project.json, legacy folder): videos only
 
 
 _id_lock = threading.RLock()
@@ -1181,7 +1193,7 @@ def _same_id_elsewhere(info: dict) -> bool:
 def project_public(info: dict) -> dict:
     """GET /api/project: the active project as the pages see it."""
     return {"id": info["id"], "name": info["name"], "path": str(info["dir"]), "footage": info["footage"],
-            "data": info["data"].name, "data_path": str(info["data"]), "photos": info.get("photos", True),
+            "data": info["data"].name, "data_path": str(info["data"]), "photos": info.get("photos") is True,
             "legacy": bool(info.get("legacy"))}
 
 
@@ -1418,16 +1430,23 @@ def _thumb(info: dict) -> str | None:
     return f"/api/projects/thumb/{info['id']}.mp4" if clip and (info["data"] / clip).is_file() else None
 
 
-def _has_videos(folder: Path) -> bool:
-    """Any video at the top level or one subfolder down (where setup looks)."""
+def _has_videos(folder: Path, photos: bool = False) -> bool:
+    """Any video (or, with photos, any photo) at the top level or one subfolder down
+    (where setup looks)."""
     from .ffutil import VIDEO_EXTS
+    exts = set(VIDEO_EXTS)
+    if photos:
+        try:
+            exts |= set(_setup_module().PHOTO_EXTS)
+        except SetupUnavailable:
+            pass                                    # create_project reports it
     try:
         for c in folder.iterdir():
-            if c.is_file() and c.suffix.lower() in VIDEO_EXTS:
+            if c.is_file() and c.suffix.lower() in exts:
                 return True
         for d in folder.iterdir():
             if d.is_dir() and not d.name.startswith("."):
-                if any(c.is_file() and c.suffix.lower() in VIDEO_EXTS for c in d.iterdir()):
+                if any(c.is_file() and c.suffix.lower() in exts for c in d.iterdir()):
                     return True
     except OSError:
         pass
@@ -1441,7 +1460,7 @@ def _inside(a: Path, b: Path) -> bool:
         return False
 
 
-def check_new(name, footage, parent=None, music=None) -> tuple[str, Path, Path, Path | None]:
+def check_new(name, footage, parent=None, music=None, photos=False) -> tuple[str, Path, Path, Path | None]:
     """Validate a new reel: (name, footage, project folder, music). ValueError says what is wrong."""
     why = name_problem(name)
     if why:
@@ -1451,8 +1470,8 @@ def check_new(name, footage, parent=None, music=None) -> tuple[str, Path, Path, 
     src = Path(footage.strip().strip('"')).expanduser()
     if not src.is_dir():
         raise ValueError(f"footage folder not found: {src}")
-    if not _has_videos(src):
-        raise ValueError(f"no videos in {src} (or in its subfolders)")
+    if not _has_videos(src, photos):
+        raise ValueError(f"no videos {'or photos ' if photos else ''}in {src} (or in its subfolders)")
     if parent is not None and not isinstance(parent, str):
         raise ValueError("parent must be a folder path")
     par = Path(parent.strip().strip('"')).expanduser() if parent and parent.strip() else default_parent()
@@ -1474,7 +1493,7 @@ def check_new(name, footage, parent=None, music=None) -> tuple[str, Path, Path, 
 def create_project(name, footage, parent=None, music=None, photos=True) -> dict:
     """Validate, then studio_setup.create_project; returns the new project's info.
     photos: catalogue the footage folder's photos too (project.json "photos")."""
-    name, src, folder, mus = check_new(name, footage, parent, music)
+    name, src, folder, mus = check_new(name, footage, parent, music, photos is not False)
     mod = _setup_module()
     try:
         made = mod.create_project(name, str(src), parent=str(folder.parent), music=str(mus) if mus else None,
@@ -1844,7 +1863,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not isinstance(on, bool):
                 return self._json(400, {"error": "on must be true or false"})
             if not (self.project["dir"] / PROJECT).is_file():
-                return self._json(400, {"error": "this reel has no project.json (an older project): photos cannot be turned on here"})
+                return self._json(400, {"error": "this reel has no project.json (an older project): photos cannot be switched here (it stays videos only); make a new reel from its footage folder to include photos"})
             try:
                 _setup_module().set_photos(self.project["dir"], on)
             except (ValueError, OSError) as e:

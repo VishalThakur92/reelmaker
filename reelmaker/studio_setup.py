@@ -43,6 +43,7 @@ NAME_RE = re.compile(r"\w[\w .\-]*")
 WIN = 3.0                     # catalogue window length (s)
 PAIR_LOSS = 0.1             # see pick_windows
 MIN_CLIP = 1.0                # shorter clips are not catalogued
+NO_DECODER = "no decoder: "  # a skipped photo's reason when only the decoder is missing (the photo is fine)
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".heif"}
 MIN_PHOTO = 1000              # px, short side: smaller images (thumbnails, crops) are not catalogued
 HOLD = 2.5                    # a photo's default time on screen (its catalogue "window")
@@ -167,8 +168,10 @@ def _photos(folder: Path) -> list[Path]:
 
 
 def photos_on(pj: dict | None) -> bool:
-    """Does this project catalogue photos? project.json "photos" (default true)."""
-    return (pj or {}).get("photos", True) is not False
+    """Does this project catalogue photos? project.json "photos" is true. A project.json
+    without the key (made before photos existed) and a legacy data folder are videos only:
+    create_project always writes the key, so new reels follow the New reel checkbox."""
+    return (pj or {}).get("photos") is True
 
 
 def is_still_file(f: str) -> bool:
@@ -221,8 +224,8 @@ def create_project(name: str, footage, parent=None, music=None, photos: bool = T
     if not footage or not Path(footage).expanduser().is_dir():
         raise ValueError(f"footage folder not found: {footage}")
     footage = Path(footage).expanduser().resolve()
-    if not _videos(footage):
-        raise ValueError(f"no videos in {footage} (or its subfolders)")
+    if not _videos(footage) and not (photos and _photos(footage)):
+        raise ValueError(f"no videos {'or photos ' if photos else ''}in {footage} (or its subfolders)")
     parent = Path(parent).expanduser() if parent else default_parent()
     proj = (parent / name).resolve()
     if _inside(proj, footage):
@@ -373,14 +376,16 @@ def _keys(files: list[str]) -> dict[str, str]:
 
 
 def _scan_photo(p: Path, rel: str, st) -> tuple[dict | None, str | None]:
-    """(scan entry, None) for a photo the catalogue takes, or (None, why not)."""
+    """(scan entry, None) for a photo the catalogue takes, or (None, why not). A photo
+    this Python cannot decode (HEIC without pillow-heif) gives a reason starting with
+    NO_DECODER: step_analyse keeps such a photo's catalogue entry instead of retiring it."""
     from . import decode, meta
     if _SCREEN_RE.search(Path(rel).name):
         return None, "screenshot"
     try:
         w, h, make = photo_size(p)
-    except decode.DecodeError as e:
-        return None, str(e).splitlines()[0][:160]
+    except decode.DecodeError as e:         # photo_size raises it only for a missing decoder
+        return None, NO_DECODER + str(e).splitlines()[0][:160]
     except Exception as e:
         return None, f"unreadable: {str(e).splitlines()[-1][:160] if str(e) else type(e).__name__}"
     if min(w, h) < MIN_PHOTO:
@@ -391,12 +396,15 @@ def _scan_photo(p: Path, rel: str, st) -> tuple[dict | None, str | None]:
         return None, f"screenshot ({w}x{h}, no camera in its EXIF)"
     win_w = min(w, h * 9 / 16)                # the widest 9:16 window's width
     try:
-        t = float(meta.read_meta(p).capture_time or 0.0)
+        m = meta.read_meta(p)
+        t, undated = float(m.capture_time or 0.0), m.source == "mtime"
     except Exception:
-        t = float(st.st_mtime)
+        t, undated = float(st.st_mtime), True
+    # undated: no capture time in the file or its name (a PNG, an edited export), so t is the
+    # file time; step_scan keeps such a photo out of the trips and puts it in the first one
     return {"file": rel, "size": st.st_size, "mtime": int(st.st_mtime), "is_still": True,
             "dur": HOLD, "width": w, "height": h, "vertical": h > w, "hdr": False, "wide_sdr": False,
-            "lowres": win_w < 720, "camera": make, "t": t}, None
+            "lowres": win_w < 720, "camera": make, "t": t, "undated": undated}, None
 
 
 def step_scan(data: Path, footage: Path, pr: _Progress, photos: bool = True) -> dict:
@@ -413,7 +421,7 @@ def step_scan(data: Path, footage: Path, pr: _Progress, photos: bool = True) -> 
         still = i > len(vids)
         prev = old.get(rel)
         if prev and prev.get("size") == st.st_size and prev.get("mtime") == int(st.st_mtime) \
-                and bool(prev.get("is_still")) == still:
+                and bool(prev.get("is_still")) == still and (not still or "undated" in prev):
             files.append(prev)
             pr.tick(i)
             continue
@@ -425,6 +433,10 @@ def step_scan(data: Path, footage: Path, pr: _Progress, photos: bool = True) -> 
                 continue
             files.append(f)
             pr.tick(i, f"scanned {i}/{n_all}: {rel}")
+            continue
+        if _SCREEN_RE.search(Path(rel).name):       # a screen recording, like a screenshot
+            skipped.append({"file": rel, "reason": "screen recording"})
+            pr.tick(i)
             continue
         try:
             info = ffutil.probe(p)
@@ -450,7 +462,10 @@ def step_scan(data: Path, footage: Path, pr: _Progress, photos: bool = True) -> 
     # trips: split where the gap between video captures passes TRIP_GAP. Photos join
     # the trip of the video nearest in time: an edit saved days later (a crop, a
     # Lightroom export) must not start a trip of its own or renumber the videos'.
-    vfiles = [f for f in files if not f.get("is_still")] or files
+    # With no videos the dated photos make the trips; an undated photo (its time is
+    # only the file's) never splits one and joins the first.
+    vfiles = [f for f in files if not f.get("is_still")] \
+        or [f for f in files if not f.get("undated")] or files
     trip, n, last = [], 1, None
     for f in vfiles:
         if last is not None and f["t"] - last > TRIP_GAP:
@@ -459,9 +474,9 @@ def step_scan(data: Path, footage: Path, pr: _Progress, photos: bool = True) -> 
         last = f["t"]
     vt = [(f["t"], k) for f, k in zip(vfiles, trip)]
     for f in files:
-        k = min(vt, key=lambda x: abs(x[0] - f["t"]))[1] if vt else 1
+        k = 1 if f.get("undated") or not vt else min(vt, key=lambda x: abs(x[0] - f["t"]))[1]
         f["trip"] = f"T{k}" if n > 1 else ""
-        f["when"] = time.strftime("%d%b %H:%M", time.localtime(f["t"])) if f["t"] > 0 else ""
+        f["when"] = time.strftime("%d%b %H:%M", time.localtime(f["t"])) if f["t"] > 0 and not f.get("undated") else ""
     # loop names: videos keep the names they always had; a photo whose stem a video
     # already uses (a Live Photo's HEIC and MOV) gets "_photo" added
     vkeys = _keys([f["file"] for f in files if not f.get("is_still")])
@@ -613,6 +628,15 @@ def _entry(f: dict, k: int, w: list[float], light: str, crop: dict | None = None
     return e
 
 
+# what a returning photo gets back from its retired entry: the choices made for it
+RESTORE = ("start", "end", "dur", "crop", "kenburns", "cat", "appeal", "subject", "issues")
+
+
+def _retired_id(v) -> int:
+    """retired_ids value: the whole retired entry, or (older scans) its id alone."""
+    return int(v["id"]) if isinstance(v, dict) else int(v)
+
+
 def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False, photos: bool = True) -> list[dict]:
     scan = _read_json(data / SCAN)
     if not scan or bool(scan.get("photos", False)) != bool(photos):
@@ -623,13 +647,21 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False, photos: 
     # photos the scan no longer lists (turned off for this project, removed, too small)
     # leave the catalogue; a video entry is never dropped here (picks refer to it)
     listed = {f["file"] for f in files}
-    gone = [e for e in have if e.get("still") and e.get("file") not in listed]
-    # a removed photo's id is kept for it (by loop name): included again, it gets its old
-    # id back, so its picks count again; no id is ever handed to another clip
+    # a photo skipped only because this Python lacks its decoder (pillow-heif) is still
+    # there: its entry stays, with a warning, so the choices written into it are kept
+    undecodable = {k["file"] for k in scan.get("skipped", []) if str(k.get("reason", "")).startswith(NO_DECODER)}
+    kept = [e for e in have if e.get("still") and e.get("file") in undecodable]
+    if kept:
+        pr.say(f"warning: {len(kept)} photo(s) in the catalogue cannot be decoded by this Python "
+               f"({sys.executable}); they stay in the catalogue: install pillow-heif here")
+    gone = [e for e in have if e.get("still") and e.get("file") not in listed and e.get("file") not in undecodable]
+    # a removed photo's whole entry is kept for it (by loop name): included again, it gets
+    # its old id back (so its picks count again) and its hold, crop, move and notes; no id
+    # is ever handed to another clip. Older scans stored the id alone.
     retired = scan.setdefault("retired_ids", {})
     if gone:
         for e in gone:
-            retired[e["clip"]] = e["id"]
+            retired[e["clip"]] = e
         have = [e for e in have if e not in gone]
         _write_json(data / SCAN, scan)                  # the retired ids first
         _write_json(data / "clips.json", have)
@@ -640,7 +672,7 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False, photos: 
             + (" (quick: no analysis)" if quick else ""))
     order = {f["file"]: i for i, f in enumerate(files)}
     new: dict[str, list[dict]] = {}
-    next_id = max([e.get("id", 0) for e in have] + [int(v) for v in retired.values()] + [0]) + 1
+    next_id = max([e.get("id", 0) for e in have] + [_retired_id(v) for v in retired.values()] + [0]) + 1
 
     def publish():
         # existing entries keep their ids (picks refer to them); new ones are
@@ -649,9 +681,13 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False, photos: 
         for fname in sorted(new, key=order.get):
             for e in new[fname]:
                 if not e["id"]:
-                    old_id = retired.pop(e["clip"], None)
-                    if old_id is not None:
-                        e["id"] = int(old_id)
+                    old = retired.pop(e["clip"], None)
+                    if old is not None:
+                        e["id"] = _retired_id(old)
+                        if isinstance(old, dict) and e.get("still") and old.get("still"):
+                            for k in RESTORE:
+                                if k in old:
+                                    e[k] = old[k]
                     else:
                         e["id"] = next_id
                         next_id += 1
@@ -733,12 +769,22 @@ def kb_motion(move: str | None, span: float) -> tuple[float, float, float, float
     return 1.0, z1, 0.0, 0.0
 
 
+def crop_scale(crop: dict | None) -> float:
+    """A photo crop's scale, 1-4 (absent: 1). studio.still_scale is the same rule."""
+    try:
+        return min(4.0, max(1.0, float((crop or {}).get("scale") or 1.0)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
 def still_window(w: int, h: int, crop: dict | None) -> tuple[int, int, int, int]:
     """The 9:16 window (x, y, w, h) the build crops a photo to: compose.manual_window
-    at scale 1, centred on crop {x, y} (the build writes x= and y= for photos)."""
+    centred on crop {x, y} at crop scale (default 1; the build writes x=, y= and scale=).
+    Every phone photo (4:3, 3:4, 16:9) is wider than 9:16, so at scale 1 the window is
+    the photo's full height and only x moves it: y matters only at scale > 1."""
     from . import compose
     c = crop or {}
-    win = compose.manual_window(w, h, cx=float(c.get("x", 0.5)), cy=float(c.get("y", 0.5)), zoom=1.0)
+    win = compose.manual_window(w, h, cx=float(c.get("x", 0.5)), cy=float(c.get("y", 0.5)), zoom=crop_scale(c))
     return win.cx, win.cy, win.cw, win.ch       # cx/cy: the window's top-left corner
 
 
@@ -781,6 +827,8 @@ def loop_sig(e: dict) -> str:
     if e.get("still"):
         c = e.get("crop") or {}
         k += [round(float(c.get("x", 0.5)), 3), round(float(c.get("y", 0.5)), 3), e.get("kenburns") or "in"]
+        if crop_scale(c) > 1.0005:      # only when set, so loops made before scale keep their signature
+            k.append(round(crop_scale(c), 3))
     return json.dumps(k)
 
 
@@ -794,17 +842,65 @@ def _frames(p: Path) -> int:
         return -1
 
 
+ADOPT_W, ADOPT_H = 54, 96      # frame size of the adoption check
+ADOPT_MAE = 4.5                # levels (0-255 luma); see loop_matches
+
+
+def _gray(args: list[str]) -> np.ndarray | None:
+    """One ADOPT_W x ADOPT_H grey frame from an ffmpeg input (args end with -vf ...)."""
+    cmd = [ffutil.FFMPEG, "-hide_banner", "-nostdin", "-v", "error", "-threads", "4", *args,
+           "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, **_low())
+    except OSError:
+        return None
+    n = ADOPT_W * ADOPT_H
+    if r.returncode != 0 or len(r.stdout) < n:
+        return None
+    return np.frombuffer(r.stdout[:n], np.uint8).astype(np.float32).reshape(ADOPT_H, ADOPT_W)
+
+
+def loop_matches(loop: Path, src: Path, e: dict, wide: bool = False) -> float | None:
+    """How far a video loop is from the entry's window: the larger mean absolute luma
+    difference of its first and last frames against the source decoded at the same
+    moments through the loop's own filters (None: not measurable). A loop whose window
+    moved but kept its length has the right frame count and the wrong picture.
+    Measured on the 55 ShalliTibba loops (54x96 grey, worse of the two frames): the
+    right window 1.0-3.1 levels; the window moved by 0.5 s 5.0-96 (median 32), by 3 s
+    median 42, except two near-static shots (a screen recording, a locked-off view at
+    1.5-4.4), whose moved loops look the same anyway."""
+    small = f"scale={ADOPT_W}:{ADOPT_H}:flags=area"
+    try:
+        vf = _loop_filters(bool(e.get("hdr")), wide, ffutil.probe(src) if wide else None)
+    except Exception:
+        return None
+    n = max(1, round((float(e["end"]) - float(e["start"])) * FPS))
+    worst = 0.0
+    for k in sorted({0, n - 1}):
+        a = _gray(["-i", str(loop), "-vf", f"select=eq(n\\,{k}),{small}"])
+        b = _gray(["-ss", f"{float(e['start']) + k / FPS:.3f}", "-i", str(src), "-an", "-vf", f"{vf},{small}"])
+        if a is None or b is None:
+            return None
+        worst = max(worst, float(np.mean(np.abs(a - b))))
+    return worst
+
+
 def step_loops(data: Path, footage: Path, pr: _Progress) -> int:
     clips = _read_json(data / "clips.json", []) or []
     wide = {f["file"]: f.get("wide_sdr", False) for f in (_read_json(data / SCAN, {}) or {}).get("files", [])}
     sigs = _read_json(data / LOOPSIG, {}) or {}
     adopted = False
     for e in clips:
-        # a loop made before loops.json existed: kept if its length still matches the window
-        if e["clip"] not in sigs and (data / e["clip"]).exists():
+        # a video loop made before loops.json existed: kept if its length still matches
+        # the window and its first frame is the window's first frame (an edited window
+        # can keep its length). Photo loops are never adopted: they are cheap to remake.
+        if e["clip"] not in sigs and not e.get("still") and (data / e["clip"]).exists() \
+                and (footage / e["file"]).exists():
             if _frames(data / e["clip"]) == max(1, round((e["end"] - e["start"]) * FPS)):
-                sigs[e["clip"]] = loop_sig(e)
-                adopted = True
+                d = loop_matches(data / e["clip"], footage / e["file"], e, wide.get(e["file"], False))
+                if d is not None and d <= ADOPT_MAE:
+                    sigs[e["clip"]] = loop_sig(e)
+                    adopted = True
     if adopted:
         _write_json(data / LOOPSIG, sigs)
     todo = [e for e in clips if not (data / e["clip"]).exists() or sigs.get(e["clip"]) != loop_sig(e)]

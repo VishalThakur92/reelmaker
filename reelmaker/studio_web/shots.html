@@ -386,6 +386,9 @@ async function ensureClips(){
   // not in the catalogue: its length is unknown, so allow at least what the reel uses of it
   CL.push(it?(c=>it.still?STUDIO.asStill(c,it):c)({file:it.file,proxy:px,dur:it.dur,vertical:it.vertical,hdr:it.hdr,subject:it.subject,ids:[it.id],windows:[[it.start,it.end]],notPicked:true})
    :{file:s.file,proxy:px,dur:Math.max(...SH.shots.filter(x=>x.file==s.file).map(x=>x.in+span(x)))+0.05,vertical:false,subject:"(not in the clip catalogue)",ids:["?"],windows:[[0,0]],notPicked:true})}}
+ // a photo shot from an older master or a hand edit may still carry an in-point, speed, ramp or
+ // reverse: the build drops them, so drop them here too (the same rule as fit), or the page shows them
+ for(const s of (SH?SH.shots:[]))if(isPhoto(s)){s.in=0;s.speed=1;s.ramp=null;delete s.reverse}
  $("clip").innerHTML=CL.map(c=>`<option value="${c.file}">#${c.ids.join("/")}${c.love?" \u00b7 Love":""}${c.still?" \u00b7 Photo":""} ${c.file} - ${String(c.subject||"").slice(0,55)}${c.notPicked?" (not in your picks)":""}</option>`).join("");}
 function note(t){document.querySelector(".ph").insertAdjacentHTML("afterend",`<div class='box err'>${t}</div>`)}
 function start(){

@@ -237,7 +237,8 @@
     return Object.values(by).sort((a, b) => (b.love - a.love) || (a.ids[0] - b.ids[0]));
   };
   // Photos. A catalogue entry with still:true is a photo: its window is the hold (0..end),
-  // crop {x,y} the centre of its 9:16 window, kenburns its move (in, out, left, right, off).
+  // crop {x,y} the centre of its 9:16 window (optional scale 1-4 tightens it; at scale 1 the
+  // window is the photo's full height, so only x moves it), kenburns its move (in, out, left, right, off).
   // Its browser copy is a still video PROXY_STILL s long, so every page seeks and crops it
   // like a clip; dur is set to that length so no page slows or trims a photo to fit.
   const STILL_RE = /\.(jpe?g|png|webp|tiff?|bmp|heic|heif|hif|avif|dng|cr2|cr3|nef|arw|raf|orf|rw2|pef|srw)$/i;
@@ -251,8 +252,8 @@
   };
   // The shot keys a photo sets when it goes into a shot (studio.py still_shot is the same rule).
   window.STUDIO.stillShot = function (c) {
-    const cr = c.crop || {}, kb = c.kenburns;
-    const o = { file: c.file, in: 0, speed: 1, ramp: null, reverse: false, scale: null,
+    const cr = c.crop || {}, kb = c.kenburns || "in", z = Math.min(4, Math.max(1, +cr.scale || 1));
+    const o = { file: c.file, in: 0, speed: 1, ramp: null, reverse: false, scale: z > 1.0005 ? +z.toFixed(3) : null,
                 x: +(cr.x == null ? 0.5 : cr.x).toFixed(3), y: +(cr.y == null ? 0.5 : cr.y).toFixed(3) };
     if (window.STUDIO.KB.includes(kb)) Object.assign(o, { kb, zoom: true });
     else if (kb === "off") Object.assign(o, { kb: null, zoom: false });
