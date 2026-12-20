@@ -56,6 +56,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .pc .cap{font-size:11px;line-height:1.35;color:var(--mu);padding:6px 1px 0;overflow-wrap:anywhere}.pc .cap b{color:var(--tx);font-weight:500}
 /* song chooser */
 #chooser{max-width:760px;margin:0 0 20px}
+#bchange[hidden]{display:none}   /* .btn sets display, which beat the hidden attribute: the button showed with no song and did nothing */
 #chooser h2{margin:0 0 4px;color:var(--tx);font-size:15px}
 #chooser .sl{display:flex;flex-direction:column;gap:6px;margin:12px 0;max-height:320px;overflow:auto}
 #chooser .so{display:flex;gap:10px;align-items:center;background:transparent;border:1px solid var(--line);border-radius:var(--r);padding:8px 10px;cursor:pointer;text-align:left;color:var(--tx);font:inherit}
@@ -118,24 +119,53 @@ const sbJSON=(u,o)=>fetch(u,Object.assign({cache:"no-store"},o||{})).then(async 
 function sbMain(){const go=()=>{const m=document.getElementById("sbmain"),x=document.createElement("script");x.textContent=m.textContent;document.body.appendChild(x)};
  document.readyState==="loading"?document.addEventListener("DOMContentLoaded",go):go()}
 function sbReload(){if(window.STUDIO)window.STUDIO.navigating=true;location.reload()}   // unsaved edits stay in browser storage
-// the chooser: songs the Studio found (footage and project folders), or any file by its path
+// the chooser: songs the Studio found (footage and project folders), a file from this computer
+// (Browse: the browser's own file dialog, then uploaded into the project's songs/ folder), or any file by its path
+const SB_EXTS=[".mp3",".m4a",".wav",".aac",".flac"],SB_MAX=300*1024*1024;   // studio.SONG_EXTS, SONG_UPLOAD_MAX
 async function sbChooser(cur,note){const el=document.getElementById("chooser");el.style.display="";
- el.innerHTML=`<h2>${cur?"Change the song":"Choose a song"}</h2><div class="sec-tx">Pick one from the footage or project folder, or paste the path of any audio file.</div>
-  <div class="help"${sbHelpOn()?"":" hidden"}>The reel is cut to the song: its beats, bars and drops come from this file (mp3, m4a, wav, aac or flac). The Studio analyses it and keeps a copy to play here; the file itself is not changed.${cur?` Your shots stay; check where the section starts in the new song.`:""}</div>
+ el.innerHTML=`<h2>${cur?"Change the song":"Choose a song"}</h2><div class="sec-tx">Pick one from the footage or project folder, browse for a file on this computer, or paste the path of any audio file.</div>
+  <div class="help"${sbHelpOn()?"":" hidden"}>The reel is cut to the song: its beats, bars and drops come from this file (mp3, m4a, wav, aac or flac). The Studio analyses it and keeps a copy to play here; the file itself is not changed. A file chosen with Browse is copied into the project's songs folder first.${cur?` Your shots stay; check where the section starts in the new song.`:""}</div>
   ${note?`<div class="note">${note}</div>`:""}<div class="sl" id="slist"><span class="mut">Looking for songs&hellip;</span></div>
-  <div class="use"><input id="spath" placeholder="Paste a path, like C:\\Users\\me\\Music\\song.mp3" spellcheck="false"><button class="btn primary" id="suse">Use this file</button>${cur?'<button class="btn" id="scancel">Cancel</button>':""}</div><div id="sprog"></div>`;
+  <div class="use"><button class="btn" id="sbrowse" title="Choose an audio file on this computer">${sbIco("music")}Browse&hellip;</button><input type="file" id="sfile" accept="audio/*,${SB_EXTS.join(",")}" hidden><input id="spath" placeholder="or paste a path, like C:\\Users\\me\\Music\\song.mp3" spellcheck="false"><button class="btn primary" id="suse">Use this file</button>${cur?'<button class="btn" id="scancel">Cancel</button>':""}</div><div id="sprog"></div>`;
  const use=()=>{const p=el.querySelector("#spath").value.trim().replace(/^"(.*)"$/,"$1");if(p)sbPick(p)};
  el.querySelector("#suse").onclick=use;el.querySelector("#spath").onkeydown=e=>{if(e.key==="Enter")use()};
+ const fi=el.querySelector("#sfile");el.querySelector("#sbrowse").onclick=()=>{fi.value="";fi.click()};
+ fi.onchange=()=>{if(fi.files&&fi.files[0])sbUpload(fi.files[0])};
  if(cur)el.querySelector("#scancel").onclick=()=>{el.style.display="none";el.innerHTML=""};
- try{const j=await sbJSON("/api/songs"),L=el.querySelector("#slist"),cf=j.current&&j.current.file?String(j.current.file).replace(/\\/g,"/").toLowerCase():"";
-  L.innerHTML=(j.found||[]).length?"":`<span class="mut">No audio files in the footage or project folder. Paste a path below.</span>`;
+ await sbList()}
+async function sbList(){const el=document.getElementById("chooser"),L=el.querySelector("#slist");if(!L)return;
+ try{const j=await sbJSON("/api/songs"),cf=j.current&&j.current.file?String(j.current.file).replace(/\\/g,"/").toLowerCase():"";
+  L.innerHTML=(j.found||[]).length?"":`<span class="mut">No audio files in the footage or project folder. Browse for one or paste a path below.</span>`;
   (j.found||[]).forEach(f=>{const b=document.createElement("button");b.className="so";const on=cf&&String(f.path).replace(/\\/g,"/").toLowerCase()===cf;if(on)b.classList.add("cur");
    b.innerHTML=`<b>${on?sbIco("check"):""}${SBQ(f.name)}</b><span title="${SBQ(f.path)}">${SBQ(f.path)}</span><span>${f.size_mb!=null?f.size_mb+" MB":""}</span>`;b.onclick=()=>sbPick(f.path);L.appendChild(b)})}
- catch(e){el.querySelector("#slist").innerHTML=`<span class="mut">Could not list songs (${SBQ(e.message)}). Paste a path below.</span>`}}
+ catch(e){L.innerHTML=`<span class="mut">Could not list songs (${SBQ(e.message)}). Browse for one or paste a path below.</span>`}}
+const sbLock=on=>document.querySelectorAll("#chooser button").forEach(b=>b.disabled=on);
+const sbMB=n=>(n/1048576).toFixed(n<10485760?1:0);
+// Browse: send the chosen file's bytes to /api/song/upload (XHR, for upload progress), which keeps it in
+// <project>/songs/ and starts the song step; then follow that step like a picked file
+async function sbUpload(file){const pr=document.getElementById("sprog"),ext=((file.name.match(/\.[^.\\/]+$/)||[""])[0]).toLowerCase();
+ if(!SB_EXTS.includes(ext)){pr.innerHTML=`<div class="bad">${SBQ(file.name)} is not a song file (mp3, m4a, wav, aac or flac).</div>`;return}
+ if(!file.size){pr.innerHTML=`<div class="bad">${SBQ(file.name)} is empty.</div>`;return}
+ if(file.size>SB_MAX){pr.innerHTML=`<div class="bad">${SBQ(file.name)} is ${sbMB(file.size)} MB; the limit is ${SB_MAX/1048576} MB.</div>`;return}
+ let j0=null;try{j0=await sbJSON("/api/setup")}catch(e){}
+ sbLock(true);const show=d=>{const pct=Math.round(100*d/file.size);
+  pr.innerHTML=`<div class="note"><b>Copying ${SBQ(file.name)} into the project</b> <span class="mut">${sbMB(d)} of ${sbMB(file.size)} MB</span></div><div class="pbar"><i style="width:${pct}%"></i></div>`};
+ show(0);const x=new XMLHttpRequest();x.open("POST","/api/song/upload?name="+encodeURIComponent(file.name));
+ if(window.STUDIO&&STUDIO.project)x.setRequestHeader("X-Studio-Project",STUDIO.project);   // as studio.js's fetch does
+ x.setRequestHeader("Content-Type","application/octet-stream");
+ x.upload.onprogress=e=>show(e.loaded);
+ x.onload=()=>{let j=null;try{j=JSON.parse(x.responseText)}catch(e){}
+  if(x.status===200&&j&&j.ok){pr.innerHTML=`<div class="note">${j.reused?"Already in the project as":"Copied as"} songs/${SBQ(j.name)}. Starting the analysis&hellip;</div>`;sbWatch(j0&&j0.finished,false);return}
+  const why=(j&&j.error)||("HTTP "+x.status);
+  pr.innerHTML=j&&j.path?`<div class="bad">Kept as songs/${SBQ(j.name)}, but it could not be analysed now: ${SBQ(why)}. It is in the list above; choose it again when the Studio is free.</div>`
+   :`<div class="bad">Could not use ${SBQ(file.name)}: ${SBQ(why)}</div>`;
+  sbLock(false);if(j&&j.path)sbList()};
+ x.onerror=()=>{pr.innerHTML=`<div class="bad">The upload of ${SBQ(file.name)} failed: the Studio did not answer. Is it still running?</div>`;sbLock(false)};
+ x.send(file)}
 async function sbPick(path){const pr=document.getElementById("sprog");let j0=null;try{j0=await sbJSON("/api/setup")}catch(e){}
- pr.innerHTML=`<div class="note">Starting&hellip;</div>`;document.querySelectorAll("#chooser button").forEach(b=>b.disabled=true);
+ pr.innerHTML=`<div class="note">Starting&hellip;</div>`;sbLock(true);
  try{await sbJSON("/api/song",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path})})}
- catch(e){pr.innerHTML=`<div class="bad">Could not use that file: ${SBQ(e.message)}</div>`;document.querySelectorAll("#chooser button").forEach(b=>b.disabled=false);return}
+ catch(e){pr.innerHTML=`<div class="bad">Could not use that file: ${SBQ(e.message)}</div>`;sbLock(false);return}
  sbWatch(j0&&j0.finished,false)}
 // follow the song step until it finishes, then reload the page with the new song
 async function sbWatch(prevFinished,seen){let j=null;try{j=await sbJSON("/api/setup")}catch(e){}
@@ -145,7 +175,7 @@ async function sbWatch(prevFinished,seen){let j=null;try{j=await sbJSON("/api/se
  if(run){const pct=j.total?Math.round(100*j.done/j.total):0;
   pr.innerHTML=`<div class="note"><b>${j.step==="song"?"Analysing the song":"Setting up: "+SBQ(j.step||"")}</b>${j.total?` <span class="mut">${j.done} of ${j.total}</span>`:""} <span class="mut">${SBQ(j.message||"")}</span></div><div class="pbar"><i style="width:${pct}%"></i></div>`;
   setTimeout(()=>sbWatch(prevFinished,true),1500);return}
- if(j&&j.state==="error"){pr.innerHTML=`<div class="bad">The song could not be analysed: ${SBQ(j.error||j.message||"")}</div>`;document.querySelectorAll("#chooser button").forEach(b=>b.disabled=false);return}
+ if(j&&j.state==="error"){pr.innerHTML=`<div class="bad">The song could not be analysed: ${SBQ(j.error||j.message||"")}</div>`;sbLock(false);return}
  if(!seen&&j&&j.finished===prevFinished){setTimeout(()=>sbWatch(prevFinished,false),1000);return}   // not started yet
  pr.innerHTML=`<div class="note">Done. Loading the song&hellip;</div>`;setTimeout(sbReload,400)}
 (async()=>{let setup=null;try{setup=await sbJSON("/api/setup")}catch(e){}

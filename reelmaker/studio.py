@@ -1674,8 +1674,99 @@ def create_project(name, footage, parent=None, music=None, photos=True) -> dict:
     return locate(made or folder)
 
 
+# A song picked with the Music page's Browse button is uploaded into <project>/songs/ (never the data
+# folder: /api/song refuses the Studio's own copies there) and analysed from there, so the master can
+# name a file that stays put. Streamed to disk in 1 MB pieces; at most SONG_UPLOAD_MAX bytes.
+SONGS_DIR = "songs"
+SONG_UPLOAD_MAX = 300 * 1024 * 1024
+_UPLOAD_CHUNK = 1 << 20
+_upload_lock = threading.Lock()
+
+
+def song_upload_name(name) -> str:
+    """A safe file name in songs/ for an uploaded song: the browser's base name (any folder part
+    dropped, characters Windows refuses replaced, a device name prefixed), lower-case song suffix.
+    ValueError when it is not a song file name."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("the file has no name")
+    base = re.split(r"[\\/]", name)[-1]
+    base = re.sub(r'[\x00-\x1f<>:"|?*]', "_", base).strip().rstrip(". ")
+    stem, ext = os.path.splitext(base)
+    if ext.lower() not in SONG_EXTS:
+        raise ValueError(f"not a song file: {base or name} (mp3, m4a, wav, aac or flac)")
+    stem = stem.strip(" .")[:120].rstrip(" .") or "song"
+    if _RESERVED.fullmatch(stem):
+        stem = "_" + stem
+    return stem + ext.lower()
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(_UPLOAD_CHUNK), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _has_audio(path: Path) -> bool:
+    """Does ffprobe find an audio stream in this file? (A renamed text file is refused here,
+    not left in songs/ to fail the song step.)"""
+    from .ffutil import FFPROBE
+    try:
+        r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries",
+                            "stream=codec_type", "-of", "csv=p=0", str(path)],
+                           capture_output=True, timeout=60,
+                           creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and b"audio" in r.stdout
+
+
+def store_song_upload(project_dir: Path, name: str, length: int, src) -> tuple[Path, bool]:
+    """Write `length` bytes from `src` (the request body) to <project>/songs/<name> and return
+    (path, reused). The bytes go to a .part file first; a file of that name with the same
+    content is reused, a different one is kept and this one becomes 'name (2).ext', so a song
+    already in use is never replaced. ValueError for a short body or a file with no audio."""
+    safe = song_upload_name(name)
+    if length <= 0:
+        raise ValueError("the file is empty")
+    if length > SONG_UPLOAD_MAX:
+        raise ValueError(f"the file is over {SONG_UPLOAD_MAX // 2**20} MB")
+    d = Path(project_dir) / SONGS_DIR
+    d.mkdir(exist_ok=True)
+    part = d / f".upload_{uuid.uuid4().hex}.part"
+    h, left = hashlib.sha256(), length
+    try:
+        with open(part, "wb") as f:
+            while left:
+                b = src.read(min(_UPLOAD_CHUNK, left))
+                if not b:
+                    raise ValueError(f"the upload stopped after {length - left} of {length} bytes")
+                h.update(b)
+                f.write(b)
+                left -= len(b)
+        if not _has_audio(part):
+            raise ValueError(f"{safe} has no audio that ffprobe can read")
+        digest = h.hexdigest()
+        stem, ext = os.path.splitext(safe)
+        with _upload_lock:
+            for i in range(1, 1000):
+                cand = d / (safe if i == 1 else f"{stem} ({i}){ext}")
+                if not _inside(cand, d) or cand.resolve().parent != d.resolve():
+                    raise ValueError(f"bad file name: {name}")
+                if not cand.exists():
+                    os.replace(part, cand)
+                    return cand, False
+                if cand.is_file() and cand.stat().st_size == length and _sha256(cand) == digest:
+                    return cand, True
+        raise ValueError(f"too many songs named {safe} in {d}")
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def find_songs(info: dict) -> dict:
-    """Songs the user can choose: in the footage folder (any depth) and the project folder."""
+    """Songs the user can choose: in the footage folder (any depth), the project folder and
+    its songs/ folder (songs uploaded with Browse)."""
     found, seen = [], set()
 
     def add(f: Path):
@@ -1696,12 +1787,13 @@ def find_songs(info: dict) -> dict:
                     add(f)
         except OSError:
             pass
-    try:
-        for f in sorted(info["dir"].iterdir()):
-            if f.suffix.lower() in SONG_EXTS and f.is_file():
-                add(f)
-    except OSError:
-        pass
+    for folder in (info["dir"], info["dir"] / SONGS_DIR):
+        try:
+            for f in sorted(folder.iterdir()):
+                if f.suffix.lower() in SONG_EXTS and f.is_file() and not f.name.startswith("."):
+                    add(f)
+        except OSError:
+            pass
     data = info["data"]
     cur = None
     sj = _read_json(data / "audio" / "song.json")
@@ -2001,12 +2093,17 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _post(self):
         route = self.path.split("?")[0]
-        try:
-            body = self._body()
-        except ValueError as e:
-            return self._json(400, {"error": f"bad request: {e}"})
-        if route in ("/api/projects/new", "/api/projects/open"):
-            return self._post_project(route, body)
+        upload = route == "/api/song/upload"         # its body is the file, not JSON
+        if upload:
+            self.close_connection = True             # an early answer leaves the body unread
+            body = {}
+        else:
+            try:
+                body = self._body()
+            except ValueError as e:
+                return self._json(400, {"error": f"bad request: {e}"})
+            if route in ("/api/projects/new", "/api/projects/open"):
+                return self._post_project(route, body)
         if self.root is None:
             return self._no_project(route)
         # A page names the project it was loaded for. Another tab (or the command line) may
@@ -2016,6 +2113,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(409, {"error": f"the Studio has another reel open now ({self.project['name']}); "
                                              "this page was showing a different one. Reload the page.",
                                     "project_changed": True})
+        if upload:
+            return self._song_upload()
         if route == "/api/setup/run":
             steps = body.get("steps")
             if steps is not None and not (isinstance(steps, list) and all(isinstance(s, str) for s in steps)):
@@ -2105,6 +2204,38 @@ class Handler(SimpleHTTPRequestHandler):
                                     "changes": changes, "render": self.renderer.info()})
         except Exception as e:                     # report, never crash the server
             return self._json(400, {"error": str(e)})
+
+    def _song_upload(self) -> None:
+        """POST /api/song/upload?name=<file name>, body = the file's bytes: keep it in
+        <project>/songs/ and start the song step on it (as POST /api/song does)."""
+        name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
+        try:
+            song_upload_name(name)
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
+        try:
+            n = int(self.headers.get("Content-Length") or -1)
+        except ValueError:
+            n = -1
+        if n < 0:
+            return self._json(411, {"error": "the upload needs a Content-Length"})
+        if n > SONG_UPLOAD_MAX:
+            return self._json(413, {"error": f"the file is over {SONG_UPLOAD_MAX // 2**20} MB"})
+        try:
+            f, reused = store_song_upload(self.project["dir"], name, n, self.rfile)
+        except ValueError as e:
+            return self._json(400, {"error": str(e)})
+        except OSError as e:
+            return self._json(500, {"error": f"could not keep the file: {e}"})
+        self.close_connection = False                # the whole body was read
+        kept = {"path": str(f), "name": f.name, "reused": reused}
+        try:
+            start_job(self.project, "song analysis", "run_song", str(f.resolve()))
+        except RuntimeError as e:
+            return self._json(409, dict(kept, error=str(e), setup=setup_status(self.root)))
+        except ValueError as e:
+            return self._json(503, dict(kept, error=str(e)))
+        return self._json(200, dict(kept, ok=True, setup=setup_status(self.root)))
 
     def _start(self, go) -> None:
         """Start a setup job and answer with the setup state."""
