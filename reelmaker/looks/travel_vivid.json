@@ -1,0 +1,46 @@
+{
+  "name": "travel_vivid",
+  "title": "Travel Vivid",
+  "mood": "vivid",
+  "description": "Bright, airy travel look in golden light: lifted mids, lively yellow-greens and blue skies, warm highlights, saturated without neon.",
+  "contrast": 0.3,
+  "dim": 0.035,
+  "mid": 0.03,
+  "saturation": 1.4,
+  "vibrance": 0.8,
+  "shadow_desat": 0.2,
+  "highlight_desat": 0.2,
+  "density": 0.08,
+  "shadow_hue": 60,
+  "shadow_tint": 0.0,
+  "highlight_hue": 72,
+  "highlight_tint": 0.03,
+  "bands": [
+    {
+      "hue": 97,
+      "width": 35,
+      "shift": -8,
+      "sat": 1.25
+    },
+    {
+      "hue": 135,
+      "width": 45,
+      "shift": -6,
+      "sat": 1.3
+    },
+    {
+      "hue": 255,
+      "width": 40,
+      "shift": 3,
+      "sat": 1.3
+    },
+    {
+      "hue": 55,
+      "width": 40,
+      "shift": 0,
+      "sat": 1.12
+    }
+  ],
+  "skin_protect": 0.8,
+  "tint_max": 0.04
+}

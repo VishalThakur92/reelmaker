@@ -55,7 +55,7 @@ class RenderOptions:
     comp_zoom: float = 1.25
     level: bool = True
     scene_grade: bool = True
-    tonemap: str = "hable"
+    tonemap: str = "auto"         # HDR -> SDR: auto = libplacebo (GPU), else zscale + this curve
     # vfx
     # output geometry; a draft render lowers these and scales effects to match
     out_w: int = OUT_W
@@ -68,6 +68,7 @@ class RenderOptions:
     lut: Path | None = None
     lut_strength: float = 1.0
     lut_map: dict | None = None   # a shot's own film look file -> its copy where ffmpeg runs
+    lut_shoulder: bool | None = None  # the reel LUT's sidecar "shoulder" flag (read before it is copied)
     light_leaks: float = 0.0      # 0 = off
     leak_texture: Path | None = None
     sky: Path | None = None
@@ -88,6 +89,7 @@ class RenderOptions:
     workers: int = 0
     cache_dir: Path | None = None
     cache_gb: float = 8.0
+    gen_dir: Path | None = None   # where generated LUTs (base correction, shoulder) are written for ffmpeg
 
 
 def _even(x: float) -> int:
@@ -162,7 +164,10 @@ def resolve_look(opts: RenderOptions, style: Style) -> dict:
            "auto_grade": over.get("auto_grade", True) is not False,
            "motion_blur": over.get("motion_blur", "auto"),
            # bloom and fringe are style extras with no control of their own; they follow glow and grain
-           "bloom_on": True, "fringe_on": True}
+           "bloom_on": True, "fringe_on": True,
+           # finishing, in 16-bit around the film look; these apply with the filters off too
+           "base": _flag(over.get("base", True)),
+           "highlights": _flag(over.get("highlights", True))}
     for k in LOOK_KEYS:
         v = over.get(k)
         if isinstance(v, dict):
@@ -180,7 +185,32 @@ def resolve_look(opts: RenderOptions, style: Style) -> dict:
             if k == "grain": out["fringe_on"] = on
         else:
             out[k] = base[k]
+    # Halation and bloom: their own {on, value} keys when given (the Studio's
+    # finishing controls, independent of the filters switch); otherwise the
+    # style's, through the legacy glow control, only with the filters on.
+    for k, legacy in (("halation", out["glow"]), ("bloom", style.bloom if out["bloom_on"] else 0.0)):
+        v = over.get(k)
+        if isinstance(v, dict):
+            on = _flag(v.get("on", True))
+            try:
+                val = float(v.get("value", 0.0))
+                if not math.isfinite(val):
+                    raise ValueError
+            except (TypeError, ValueError):
+                val = 0.0
+            out[k] = max(0.0, min(1.5, val)) if on else 0.0
+            out[k + "_own"] = True
+        else:
+            out[k] = legacy if out["enabled"] else 0.0
+            out[k + "_own"] = False
     return out
+
+
+def _flag(v) -> bool:
+    """A look switch: false, "false", "off", 0 or {"on": false} mean off."""
+    if isinstance(v, dict):
+        v = v.get("on", True)
+    return v not in (False, "false", "False", 0, "0", "off", "Off", None)
 
 
 def _clip_on(seg: Segment, L: dict) -> bool:
@@ -197,69 +227,107 @@ def _blur_frames(seg: Segment, L: dict, opts: RenderOptions) -> int | None:
     return {"off": 0, "light": 2}.get(mode)
 
 
-def _look_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: dict, damp: float) -> list[str]:
-    """The reel-wide look, applied to one clip. Per clip rather than after the
+def _look_ops(seg: Segment, L: dict) -> list[tuple]:
+    """The reel-wide grade (saturation, warmth, contrast, brightness) as grade
+    ops for the 16-bit block (vfx.grade_filters). Per clip rather than after the
     join, so a clip can opt out, and because one setting cannot serve a dark and
-    a bright shot alike (tonal effects scale per segment)."""
+    a bright shot alike."""
+    if not _clip_on(seg, L):
+        return []
+    ops: list[tuple] = []
+    if abs(L["saturation"] - 1.0) > 0.01:
+        ops.append(("eq", 1.0, 0.0, 1.0, L["saturation"]))
+    if abs(L["warmth"]) > 0.005:
+        w = L["warmth"]
+        ops.append(("cb", {"rh": w, "bh": -w, "rs": w * 0.5, "bs": -w * 0.5}))
+    if abs(L["contrast"] - 1.0) > 0.005 or abs(L["brightness"]) > 0.005:
+        ops.append(("eq", L["contrast"], L["brightness"], 1.0, 1.0))
+    return ops
+
+
+def _look_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: dict, damp: float) -> list[str]:
+    """Sharpening, ahead of the 16-bit block (unsharp keeps 10 bits)."""
+    if not _clip_on(seg, L) or L["sharpen"] <= 0.01:
+        return []
+    return [f"unsharp=5:5:{L['sharpen']:.2f}:5:5:0.0"]
+
+
+def _post_filters(seg: Segment, L: dict) -> list[str]:
+    """The vignette, after the block: vignette only takes 8 bits, and the
+    output is 8 bits from there on anyway."""
+    if not _clip_on(seg, L) or L["vignette"] <= 0.01:
+        return []
+    return [f"vignette=angle={math.pi / 5 * min(1.0, L['vignette']):.4f}:mode=forward"]
+
+
+def _base_ev(seg: Segment, L: dict) -> tuple[float, float]:
+    """(exposure in stops, warmth) the base correction applies to this clip."""
+    ev = seg.base_ev if (L["base"] and seg.base_on) else 0.0
+    return ev + seg.exposure_nudge, seg.warmth_nudge
+
+
+def _finish_filters(idx: int, seg: Segment, opts: RenderOptions, style: Style, L: dict,
+                    files: dict) -> list[str]:
+    """The 16-bit block: grade (scene and look, one 3D LUT) -> base correction
+    -> fringe -> film look -> highlight shoulder -> halation and bloom, between
+    one zscale entry and one dithered zscale exit.
+    Empty (no round trip at all) when none of them applies. Generated LUTs it
+    names are added to `files` (name -> text) for the caller to write out."""
+    f: list[str] = []
+    grade, gen = vfx.grade_filters(_scene_ops(seg, opts, style) + _look_ops(seg, L))
+    f += grade; files.update(gen)
+    ev, warm = _base_ev(seg, L)
+    base, gen = vfx.base_filters(ev, warm)
+    f += base; files.update(gen)
+    if _clip_on(seg, L) and L["fringe_on"]:
+        f += vfx.chroma_fringe(style.fringe * max(0.0, opts.film_look), scale=_look_scale(opts))
     # The film look (a LUT) is its own switch: it applies with the clip's other
     # filters off too, unless the clip opts out (shot list lut=off).
     # A shot's own film look (shot list lut=name@strength) wins over the reel's.
-    lut: list[str] = []
     src, strength = None, 1.0
     if seg.lut_path is not None:
         src = (opts.lut_map or {}).get(str(Path(seg.lut_path).resolve()), Path(seg.lut_path))
         strength = seg.lut_strength
     elif opts.lut is not None and seg.lut_enabled:
         src, strength = Path(opts.lut), opts.lut_strength
+    shoulder = L["highlights"]
     if src is not None and strength > 0.005:
-        lut = [x.replace("[lut_a]", f"[lut{idx}a]").replace("[lut_b]", f"[lut{idx}b]")
-                .replace("[lut_g]", f"[lut{idx}g]") for x in vfx.lut_filters(src, strength)]
-    if not _clip_on(seg, L):
-        return lut + ["format=yuv420p"] if lut else []
-    f: list[str] = []
-    if abs(L["saturation"] - 1.0) > 0.01:
-        f.append(f"eq=saturation={L['saturation']:.3f}")
-    if abs(L["warmth"]) > 0.005:
-        w = L["warmth"]
-        f.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rs={w * 0.5:.3f}:bs={-w * 0.5:.3f}")
-    if abs(L["contrast"] - 1.0) > 0.005 or abs(L["brightness"]) > 0.005:
-        f.append(f"eq=contrast={L['contrast']:.3f}:brightness={L['brightness']:.3f}")
-    if L["vignette"] > 0.01:
-        f.append(f"vignette=angle={math.pi / 5 * min(1.0, L['vignette']):.4f}:mode=forward")
-    if L["sharpen"] > 0.01:
-        f.append(f"unsharp=5:5:{L['sharpen']:.2f}:5:5:0.0")
-    look = max(0.0, opts.film_look)
-    px = _look_scale(opts)
-    glow = vfx.halation(L["glow"] * look * damp, scale=px)
-    if L["bloom_on"]:
-        glow += vfx.bloom(style.bloom * look * damp, scale=px)
-    # the glow filters branch with named links; name them per clip
-    f += [g.replace("[hl_a]", f"[hl{idx}a]").replace("[hl_b]", f"[hl{idx}b]")
-           .replace("[hl_blur]", f"[hl{idx}blur]") for g in glow]
-    if L["fringe_on"]:
-        f += vfx.chroma_fringe(style.fringe * look, scale=px)
-    grain = vfx.grain(L["grain"] * look)
-    if not f and not grain and not lut:
-        # every look filter is off: leave the picture alone (no hidden
-        # roll-off, no RGB round trip)
+        # normal-mode blend for strength < 1: correct in gbrp16le (only screen is not)
+        f += [x.replace("[lut_a]", f"[lut{idx}a]").replace("[lut_b]", f"[lut{idx}b]")
+               .replace("[lut_g]", f"[lut{idx}g]") for x in vfx.lut_filters(src, strength)
+               if x != "format=gbrp16le"]
+        # A film emulation that rolls off its own highlights says so in its
+        # sidecar ("shoulder": false): then the shoulder only desaturates them
+        # further (see vfx.lut_wants_shoulder).
+        if strength >= vfx.SHOULDER_BYPASS_MIN:
+            if seg.lut_path is not None:
+                want = vfx.lut_wants_shoulder(seg.lut_path)
+            else:
+                want = opts.lut_shoulder if opts.lut_shoulder is not None else vfx.lut_wants_shoulder(opts.lut)
+            shoulder = shoulder and want
+    if shoulder:
+        sh, gen = vfx.shoulder_filters()
+        f += sh; files.update(gen)
+    if seg.fx_enabled:
+        # glow backs off for a clip that is already very bright (snow fields)
+        look = max(0.0, opts.film_look)
+        damp = vfx.glow_damping(seg.highlight_share)
+        f += vfx.halation_bloom(L["halation"] * look * damp, L["bloom"] * look * damp,
+                                w=opts.out_w, h=opts.out_h, tag=f"hb{idx}")
+    if not f:
         return []
-    f += vfx.highlight_rolloff(0.25 * look)
-    f += lut
-    f.append("format=yuv420p")
-    f += grain
-    return f
+    return [vfx.ENTRY_16, *f, vfx.EXIT_16]
 
 
-def _scene_filters(seg: Segment, opts: RenderOptions,
-                   style: Style | None = None) -> list[str]:
-    """Per-shot grading.
+def _scene_ops(seg: Segment, opts: RenderOptions,
+               style: Style | None = None) -> list[tuple]:
+    """Per-shot grading, as grade ops for the 16-bit block (vfx.grade_filters).
 
-    Contrast and the highlight shoulder live here rather than after the concat,
-    because one setting cannot serve a dark forest and a bright overcast summit
-    in the same reel - the average just splits the difference and clips the
-    brighter shot. Each frame passes through either way, so this costs nothing.
+    Contrast lives here rather than after the concat, because one setting cannot
+    serve a dark forest and a bright overcast summit in the same reel - the
+    average just splits the difference and clips the brighter shot.
     """
-    out: list[str] = []
+    out: list[tuple] = []
     L = resolve_look(opts, style) if style is not None else {"enabled": True, "auto_grade": True}
     if not (L["enabled"] and seg.fx_enabled) or seg.grade_mode == "off":
         return out
@@ -267,28 +335,27 @@ def _scene_filters(seg: Segment, opts: RenderOptions,
         c = seg.grade_custom or {}
         sat, con, bri = c.get("saturation", 1.0), c.get("contrast", 1.0), c.get("brightness", 0.0)
         if abs(sat - 1) > 0.005 or abs(con - 1) > 0.005 or abs(bri) > 0.005:
-            out.append(f"eq=saturation={sat:.3f}:contrast={con:.3f}:brightness={bri:.3f}")
+            out.append(("eq", con, bri, 1.0, sat))
         w = c.get("warmth", 0.0)
         if abs(w) > 0.005:
-            out.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rm={w * 0.6:.3f}:bm={-w * 0.6:.3f}")
+            out.append(("cb", {"rh": w, "bh": -w, "rm": w * 0.6, "bm": -w * 0.6}))
         return out
     if not L["auto_grade"]:
         return out
     if style is not None:
         contrast = 1.0 + (style.contrast - 1.0) * vfx.contrast_damping(seg.highlight_share)
         if abs(contrast - 1.0) > 0.005:
-            out.append(f"eq=contrast={contrast:.3f}")
-        out += vfx.highlight_rolloff(vfx.rolloff_amount(seg.highlight_share))
+            out.append(("eq", contrast, 0.0, 1.0, 1.0))
     if not opts.scene_grade:
         return out
     g = SCENE_GRADE.get(seg.scene)
     if not g:
         return out
     if abs(g["sat"] - 1) > 0.005 or abs(g["con"] - 1) > 0.005 or abs(g["gamma"] - 1) > 0.005:
-        out.append(f"eq=saturation={g['sat']:.3f}:contrast={g['con']:.3f}:gamma={g['gamma']:.3f}")
+        out.append(("eq", g["con"], 0.0, g["gamma"], g["sat"]))
     if abs(g["warm"]) > 0.005:
         w = g["warm"]
-        out.append(f"colorbalance=rh={w:.3f}:bh={-w:.3f}:rm={w * 0.6:.3f}:bm={-w * 0.6:.3f}")
+        out.append(("cb", {"rh": w, "bh": -w, "rm": w * 0.6, "bm": -w * 0.6}))
     return out
 
 
@@ -380,23 +447,30 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
         zf, zt = max(zf, 1.03), max(zt, 1.03)
     # A reversed shot is rendered forwards and its frames flipped at the end, so
     # zoom, pan and punch-ins count frames from the end to come out as planned.
-    on = f"({nframes_out - 1}-on)" if seg.reverse else "on"
-    zoom_expr = f"{zf:.4f}+({zt - zf:.4f})*min({on}/{nframes - 1},1)"
-    if opts.punches is not None and opts.punches.zooms:
-        # Punch-ins ride on the shot's own supersampled zoom, so they stay sharp.
-        # 'on' counts this shot's output frames; place them on the reel's clock.
-        t0 = seg.timeline_start - seg.lead_in
-        pulse = motion.pulse_sum(f"({t0:.4f}+{on}/{opts.fps})", opts.punches.zooms,
-                                 tau=motion.PULSE_TAU, length=motion.PULSE_LEN,
-                                 window=(t0, t0 + length))
-        if pulse:
-            zoom_expr = f"({zoom_expr})*(1+{pulse})"
+    def zoom_pan(var: str) -> tuple[str, str]:
+        """Zoom and pan expressions counting output frames in `var` (zoompan's
+        'on', libplacebo's 'n')."""
+        on = f"({nframes_out - 1}-{var})" if seg.reverse else var
+        z = f"{zf:.4f}+({zt - zf:.4f})*min({on}/{nframes - 1},1)"
+        if opts.punches is not None and opts.punches.zooms:
+            # Punch-ins ride on the shot's own supersampled zoom, so they stay sharp.
+            # `on` counts this shot's output frames; place them on the reel's clock.
+            t0 = seg.timeline_start - seg.lead_in
+            pulse = motion.pulse_sum(f"({t0:.4f}+{on}/{opts.fps})", opts.punches.zooms,
+                                     tau=motion.PULSE_TAU, length=motion.PULSE_LEN,
+                                     window=(t0, t0 + length))
+            if pulse:
+                z = f"({z})*(1+{pulse})"
+        pan = ""
+        if abs(seg.pan_to - seg.pan_from) > 1e-3 or abs(seg.pan_from) > 1e-3:
+            pan = f"({seg.pan_from:.3f}+({seg.pan_to - seg.pan_from:.3f})*min({on}/{nframes - 1},1))"
+        return z, pan
 
+    zoom_expr, pan = zoom_pan("on")
     shake_px = seg.shake * opts.supersample * _look_scale(opts)
     sx = f"+{shake_px:.2f}*sin(on*1.9)" if shake_px else ""
     sy = f"+{shake_px:.2f}*cos(on*2.7)" if shake_px else ""
-    if abs(seg.pan_to - seg.pan_from) > 1e-3 or abs(seg.pan_from) > 1e-3:
-        pan = f"({seg.pan_from:.3f}+({seg.pan_to - seg.pan_from:.3f})*min({on}/{nframes - 1},1))"
+    if pan:
         x_expr = f"(iw/2-(iw/zoom/2))*(1+{pan}){sx}"
     else:
         x_expr = f"iw/2-(iw/zoom/2){sx}"
@@ -432,11 +506,20 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     parts.append(f"crop={win.cw}:{win.ch}:{win.cx}:{win.cy}")
 
     # Tone map after the crop (a pure window, so nothing is resampled yet) and
-    # before everything that grades or measures the picture.
-    if seg.is_hdr and opts.tonemap != "none":
-        parts += vfx.tonemap_filters(opts.tonemap)
+    # before everything that grades or measures the picture. zoompan and
+    # minterpolate only take 8 bits, so where libplacebo works an HDR shot skips
+    # them: it is tone mapped, zoomed and scaled in one GPU pass at 10 bits
+    # (after the retime, so the zoom counts output frames). Optical-flow slow
+    # motion still needs minterpolate: those shots are tone mapped to 8 bits first.
+    hdr = seg.is_hdr and opts.tonemap != "none" and not seg.is_still
+    slowest = (min(v for _, v in motion.keyframes(seg.ramp, seg.duration)) if seg.ramp is not None
+               else seg.speed)
+    interp = opts.smooth_slowmo and slowest < 0.95 and not seg.is_still
+    gpu_frame = hdr and opts.tonemap == "auto" and not interp and vfx.libplacebo_ok()
+    if hdr and not gpu_frame:
+        parts += vfx.tonemap_filters(opts.tonemap, out="yuv420p" if interp else "yuv420p10le")
     elif not seg.is_hdr and probe(seg.src).is_wide_sdr:
-        parts += vfx.gamut_filters()
+        parts += vfx.gamut_filters(probe(seg.src))
 
     # Retime after cropping: optical flow on a smaller frame is far cheaper.
     if seg.ramp is not None:
@@ -450,10 +533,23 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
                             smooth=opts.smooth_slowmo, motion_blur=opts.motion_blur,
                             blur_frames=_blur_frames(seg, resolve_look(opts, style), opts))
 
-    parts.append(f"scale={ss_w}:{ss_h}:flags={opts.scale_flags}")
-    parts.append("setsar=1")
-    parts.append(f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}'"
-                 f":d=1:s={opts.out_w}x{opts.out_h}:fps={opts.fps}")
+    if gpu_frame:
+        # zoompan's window on the supersampled frame, expressed on the crop itself
+        k = win.cw / ss_w
+        zn, pan_n = zoom_pan("n")
+        z = f"({zn})"
+        lsx = f"+{shake_px * k:.3f}*sin(n*1.9)" if shake_px else ""
+        lsy = f"+{shake_px * k:.3f}*cos(n*2.7)" if shake_px else ""
+        cx = f"(iw/2-iw/{z}/2)*(1+{pan_n}){lsx}" if pan_n else f"iw/2-iw/{z}/2{lsx}"
+        parts.append(vfx.libplacebo_frame(opts.out_w, opts.out_h, crop_w=f"iw/{z}", crop_h=f"ih/{z}",
+                                          crop_x=f"clip({cx},0,iw-cw)",
+                                          crop_y=f"clip(ih/2-ih/{z}/2{lsy},0,ih-ch)"))
+        parts.append("setsar=1")
+    else:
+        parts.append(f"scale={ss_w}:{ss_h}:flags={opts.scale_flags}")
+        parts.append("setsar=1")
+        parts.append(f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}'"
+                     f":d=1:s={opts.out_w}x{opts.out_h}:fps={opts.fps}")
     if seg.reverse and not seg.is_still and seg.ramp is None:
         # Exactly the shot's frames forwards (held where the clip runs out at
         # either end), then in reverse order. reverse buffers the shot, so it runs
@@ -466,8 +562,12 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
         # Hold the first frame for lead-in the source does not have, so the shot
         # still starts where the blend expects it.
         parts.append(f"tpad=start_mode=clone:start_duration={short_head:.4f}")
-    parts += _scene_filters(seg, opts, style)
-    parts += _look_filters(idx, seg, opts, style, resolve_look(opts, style), extra.get("damp", 1.0))
+    L = resolve_look(opts, style)
+    parts += _look_filters(idx, seg, opts, style, L, extra.get("damp", 1.0))
+    parts += _finish_filters(idx, seg, opts, style, L, extra.setdefault("files", {}))
+    parts += _post_filters(seg, L)
+    if _clip_on(seg, L):
+        parts += vfx.grain(L["grain"] * max(0.0, opts.film_look))
 
     head = f"[{input_idx}:v]"
     chain = head + ",".join(parts)
@@ -669,6 +769,9 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
                                            seek=_seek(seg), nframes_out=nfr)
         chains.append(chain)
         labels.append(label)
+    if opts.gen_dir is not None:
+        for name, text in extra.get("files", {}).items():
+            vfx.write_generated(opts.gen_dir, name, text)
 
     # Fold the shots together. A hard cut is a plain concat; a blended transition
     # overlaps the two shots, which is why each lent the other half its length.
@@ -823,7 +926,8 @@ def build_graph(plan: EditPlan, opts: RenderOptions,
 # chain and source are unchanged is reused, so a re-render after an edit only
 # renders the shots that changed.
 
-SHOT_CACHE_VERSION = "4"   # 2: the look moved into each shot; 3: exact frame counts; 4: accurate RGB round trip
+SHOT_CACHE_VERSION = "5"   # 2: the look moved into each shot; 3: exact frame counts; 4: accurate RGB round trip
+                           # 5: 16-bit finishing block (zscale both ends), HDR through libplacebo
 
 # Format conversions ffmpeg inserts on its own (YUV <-> RGB around glow, light
 # leaks, LUT blends) use swscale's fast path by default, which rounds with a
@@ -884,11 +988,18 @@ def reel_damp(plan: EditPlan) -> float:
 
 
 def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: Path):
-    """(cache file, ffmpeg args, graph text, cost estimate, frame count) for one shot."""
+    """(cache file, ffmpeg args, graph text, cost estimate, frame count, generated
+    files it opens) for one shot."""
     seek = _seek(seg)
     a, b = frame_spans(plan.segments, opts.fps)[i]
-    chain, label, length = _video_chain(i, seg, opts, plan.style, 0, {"damp": reel_damp(plan)}, seek=seek,
+    extra = {"damp": reel_damp(plan)}
+    chain, label, length = _video_chain(i, seg, opts, plan.style, 0, extra, seek=seek,
                                         nframes_out=b - a)
+    # generated LUTs are named by content, so the chain text (and so the cache
+    # key) changes with them; write them where this shot's ffmpeg runs
+    for name, text in extra.get("files", {}).items():
+        root.mkdir(parents=True, exist_ok=True)
+        vfx.write_generated(root, name, text)
     chain = chain[: chain.rfind(f"[{label}]")] + "[o]"
     src = _source_input(seg, opts)
     st = seg.src.stat()
@@ -900,7 +1011,7 @@ def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: P
     # Interpolated slow motion dominates; start the expensive shots first.
     slow = seg.ramp is not None or (seg.speed < 0.999 and not seg.is_still)
     cost = length * (12.0 if slow and opts.smooth_slowmo else 1.0)
-    return out, src, chain, cost, b - a
+    return out, src, chain, cost, b - a, sorted(extra.get("files", {}))
 
 
 def _count_frames(path: Path) -> int:
@@ -924,11 +1035,13 @@ def _cached_ok(out: Path) -> bool:
         return False
 
 
-def _mark_ok(out: Path) -> None:
+def _mark_ok(out: Path, refs=()) -> None:
+    """Size first (see _cached_ok), then the generated files (LUTs) the shot was
+    rendered with, one per line, so the cache knows which it still needs."""
     ok = out.with_suffix(".ok")
     tmp = ok.with_name(f"{ok.stem}.{os.getpid()}.oktmp")
     try:
-        tmp.write_text(str(out.stat().st_size))
+        tmp.write_text("\n".join([str(out.stat().st_size), *refs]))
         os.replace(tmp, ok)
     except OSError:
         tmp.unlink(missing_ok=True)
@@ -945,7 +1058,7 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
     for j in jobs:
         # a shot cached before the .ok markers existed: keep it if its frames are all there
         if j[0].exists() and not _cached_ok(j[0]) and _count_frames(j[0]) == j[4]:
-            _mark_ok(j[0])
+            _mark_ok(j[0], j[5])
     mult = Counter(j[0] for j in jobs if not _cached_ok(j[0]))
     todo = list({j[0]: j for j in jobs if j[0] in mult}.values())
     for j in jobs:
@@ -954,6 +1067,8 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
                 os.utime(j[0])                 # mark as recently used for pruning
             except OSError:
                 pass
+            if _shot_refs(j[0]) != set(j[5]):  # marked before the refs were kept
+                _mark_ok(j[0], j[5])
     cpus = os.cpu_count() or 4
     workers = opts.workers or max(2, min(8, cpus // 4))
     threads = max(2, cpus // workers)
@@ -980,7 +1095,7 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
     report(force=True)
 
     def one(job):
-        out, src, chain, _, want = job
+        out, src, chain, _, want, refs = job
         # a name of its own: another render sharing the cache may be writing this shot too
         tmp = out.with_name(f"{out.stem}.{os.getpid()}.{threading.get_ident()}.part.mkv")
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, dir=str(root),
@@ -1039,7 +1154,7 @@ def _render_shots(plan: EditPlan, opts: RenderOptions, *, verbose: bool = False)
                 tmp.unlink(missing_ok=True)
                 if not out.exists():
                     raise RuntimeError(f"could not store shot {out.stem}: {e}") from e
-            _mark_ok(out)
+            _mark_ok(out, refs)
         with lock:
             state["done"] += mult[out]
             state["cost_done"] += job[3]
@@ -1078,6 +1193,33 @@ def _prune_cache(root: Path, budget_gb: float, keep: set[Path]) -> None:
             total -= f.stat().st_size
             f.unlink()
             f.with_suffix(".ok").unlink(missing_ok=True)
+        except OSError:
+            pass
+    _prune_grades(root)
+
+
+def _shot_refs(out: Path) -> set[str]:
+    """The generated files a cached shot was rendered with (from its .ok)."""
+    try:
+        return set(out.with_suffix(".ok").read_text().split()[1:])
+    except OSError:
+        return set()
+
+
+def _prune_grades(root: Path, min_age_h: float = 6.0) -> None:
+    """Delete per-shot grade cubes (7 MB each) no cached shot refers to; nothing
+    else removes them. A shot marked before refs were kept lists none, and its
+    cubes go too: they were written at 6 decimals and are never produced again,
+    so such a shot is never reused. Not touched for hours = not live (a render
+    rewrites or touches every cube it uses, see vfx.write_generated)."""
+    import time
+    used: set[str] = set()
+    for ok in root.glob("*.ok"):
+        used |= _shot_refs(ok.with_suffix(".mkv"))
+    for f in root.glob(f"{vfx.GRADE_PREFIX}*.cube"):
+        try:
+            if f.name not in used and time.time() - f.stat().st_mtime > min_age_h * 3600:
+                f.unlink()
         except OSError:
             pass
 
@@ -1165,7 +1307,7 @@ def _render(plan: EditPlan, out_path: Path, opts: RenderOptions, tmpdir: Path, *
             root = _cache_root(opts)
             root.mkdir(parents=True, exist_ok=True)
             _place_lut(src_lut, root)
-        opts = replace(opts, lut=dst)
+        opts = replace(opts, lut=dst, lut_shoulder=vfx.lut_wants_shoulder(src_lut))
     # shots with their own film look: each distinct LUT placed the same way
     own = {str(Path(s.lut_path).resolve()): Path(s.lut_path) for s in plan.segments if s.lut_path is not None}
     if own:
@@ -1180,6 +1322,8 @@ def _render(plan: EditPlan, out_path: Path, opts: RenderOptions, tmpdir: Path, *
                 _place_lut(src_lut, root)
             lut_map[key] = dst
         opts = replace(opts, lut_map=lut_map)
+    # generated LUTs (base correction, shoulder) are written beside the graph
+    opts = replace(opts, gen_dir=Path(workdir))
     if opts.light_leaks > 0 and opts.leak_texture is None:
         tex = tmpdir / "_leak.png"
         vfx.LightLeak(opts.light_leaks).texture(tex, opts.out_w, opts.out_h)
@@ -1196,11 +1340,14 @@ def _render(plan: EditPlan, out_path: Path, opts: RenderOptions, tmpdir: Path, *
         if made:
             opts = replace(opts, ramp_audio=made)
 
+    had = set(Path(workdir).glob("reelmaker_*.cube"))
     if parallel:
         shots = _render_shots(plan, opts, verbose=verbose)
         inputs, graph, has_audio = build_graph(plan, opts, prerendered=shots)
     else:
         inputs, graph, has_audio = build_graph(plan, opts)
+    if Path(workdir) != tmpdir:          # generated LUTs left beside the captions: remove at the end
+        ramp_files += sorted(set(Path(workdir).glob("reelmaker_*.cube")) - had)
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
                                      dir=str(workdir), encoding="utf-8") as fh:
         fh.write(SWS_PREFIX + graph)
@@ -1350,7 +1497,10 @@ def look_report(plan: EditPlan, style: Style, look: dict | None, args=None) -> d
             "n": n, "file": seg.src.name, "scene": seg.scene, "hdr": bool(seg.is_hdr),
             "speed": round(float(seg.speed), 3), "ramp": seg.ramp is not None,
             "contrast_lift": round(1.0 + (style.contrast - 1.0) * vfx.contrast_damping(seg.highlight_share), 3),
-            "highlight_curve": vfx.rolloff_amount(seg.highlight_share) > 0.01,
+            "highlight_curve": bool(L["highlights"]),
+            # base correction: the clip's measured exposure fix and what applies
+            "base_ev": round(float(seg.base_ev), 3),
+            "exposure": round(_base_ev(seg, L)[0], 3), "warmth": round(_base_ev(seg, L)[1], 3),
             "grade": {"saturation": round(g["sat"], 3), "contrast": round(g["con"], 3),
                       "gamma": round(g["gamma"], 3), "warmth": round(g["warm"], 3)},
             "motion_blur_frames": auto_blur,
@@ -1359,6 +1509,7 @@ def look_report(plan: EditPlan, style: Style, look: dict | None, args=None) -> d
     return {"style": style.name, "defaults": {k: round(v, 3) for k, v in d.items()},
             # for the preview: the reel-wide glow back-off and the style's bloom
             "glow_damp": round(reel_damp(plan), 3), "bloom": round(style.bloom, 3),
-            "effective": {k: L[k] for k in ("enabled", "auto_grade", "motion_blur", *LOOK_KEYS)},
+            "effective": {k: L[k] for k in ("enabled", "auto_grade", "motion_blur", *LOOK_KEYS,
+                                            "base", "highlights", "halation", "bloom")},
             "shots": shots}
 

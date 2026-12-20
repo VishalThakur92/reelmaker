@@ -7,7 +7,8 @@ from pathlib import Path
 
 CACHE_DIR = Path.home() / ".cache" / "reelmaker"
 # Bump when ClipAnalysis changes shape, so stale pickles are ignored.
-CACHE_VERSION = "3"   # 3: camera roll on vertical footage measured in source pixels (was ~3x too weak)
+CACHE_VERSION = "4"   # 3: camera roll on vertical footage measured in source pixels (was ~3x too weak)
+                      # 4: exposure stats for the base correction; HDR measured through libplacebo
 
 
 def _key(path: Path, options: str = "") -> str:
@@ -25,7 +26,13 @@ def load(path: Path, options: str = ""):
     try:
         f = CACHE_DIR / f"{_key(path, options)}.pkl"
         if f.exists():
-            return pickle.loads(f.read_bytes())
+            a = pickle.loads(f.read_bytes())
+            # wide-gamut SDR analysed before it was measured in BT.709: stale
+            # (pickles from then lack the field; only these clips re-analyse)
+            info = getattr(a, "info", None)
+            if info is not None and info.is_wide_sdr and not a.__dict__.get("gamut_709", False):
+                return None
+            return a
     except Exception:
         return None
     return None

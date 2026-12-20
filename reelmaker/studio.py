@@ -316,7 +316,7 @@ def make_proxy(root: Path, stem: str) -> Path | None:
         except Exception:
             hdr = False
     # short side 540 and the picture's own aspect (ffmpeg has already applied the display rotation)
-    vf = (vfx.tonemap_filters("hable") if hdr else []) + \
+    vf = (vfx.tonemap_filters() if hdr else []) + \
          ["scale='if(gt(iw,ih),-2,540)':'if(gt(iw,ih),540,-2)'", "fps=30", "format=yuv420p"]
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".part.mp4")
@@ -427,7 +427,7 @@ def kill_tree(proc: subprocess.Popen) -> None:
 _look_lock = threading.Lock()
 
 
-LOOK_REPORT_VERSION = 3   # 2: glow_damp and bloom for the preview; no blur on ramps; 3: Studio builds have no filters
+LOOK_REPORT_VERSION = 4   # 2: glow_damp and bloom for the preview; no blur on ramps; 3: Studio builds have no filters; 4: base correction fields
 
 
 def look_auto(root: Path) -> tuple[int, dict]:
@@ -2071,6 +2071,16 @@ def shot_lines(shots: list[dict]) -> list[str]:
             opts.append(f"lut={lut['name']}@{v:.3f}")
         if fx.get("motion_blur") in ("auto", "light", "off"):
             opts.append(f"blur={fx['motion_blur']}")
+        # base correction per clip: off, and hand nudges (stops; log2 red/blue)
+        if fx.get("base") is False:
+            opts.append("base=off")
+        for key, lim in (("exposure", 2.0), ("warmth", 1.0)):
+            try:
+                v = float(fx.get(key) or 0.0)
+            except (TypeError, ValueError):
+                v = 0.0
+            if v == v and abs(v) >= 0.005 and abs(v) != float("inf"):
+                opts.append(f"{key}={max(-lim, min(lim, v)):+.3f}")
         if any(re.search(r"[\s#\"]", o) for o in opts):
             raise SystemExit(f"shot {i}: a value has a space or '#' in it: {' '.join(opts)}")
         # a note stays one comment line: a line break in it would start a new shot
@@ -2257,6 +2267,11 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
     no_filters = {"enabled": False, "auto_grade": False}
     if look.get("motion_blur") in ("auto", "light", "off"):
         no_filters["motion_blur"] = look["motion_blur"]
+    # finishing (see LOOK_FORMAT.md): base correction and highlight shoulder
+    # switches, halation and bloom strengths; the renderer validates the values
+    for k in ("base", "highlights", "halation", "bloom"):
+        if k in look:
+            no_filters[k] = look[k]
     cmd += ["--look", json.dumps(no_filters, separators=(",", ":"))]
     cmd += film_look_args(look)
     cmd += hook_args(m.get("post"))

@@ -81,10 +81,11 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--cut-sensitivity", type=float, default=6.0,
                    help="shot-detection threshold; raise it (e.g. 10) for footage "
                         "with fast whip pans that read as false cuts")
-    g.add_argument("--tonemap", default="hable",
-                   choices=["hable", "mobius", "reinhard", "clip", "linear", "none"],
-                   help="HDR to SDR conversion for PQ/HLG footage (default hable). "
-                        "mobius and reinhard are brighter; none disables it")
+    g.add_argument("--tonemap", default="auto",
+                   choices=["auto", "hable", "mobius", "reinhard", "clip", "linear", "none"],
+                   help="HDR to SDR conversion for PQ/HLG footage (default auto: libplacebo on the GPU, "
+                        "zscale + hable where no Vulkan device works). The others force the zscale "
+                        "path with that curve; none disables it")
     g.add_argument("--no-scene-grade", action="store_true",
                    help="one grade for the whole reel instead of per-shot light matching")
 
@@ -93,7 +94,10 @@ def _parser() -> argparse.ArgumentParser:
                    help="hard cuts only; no blended transitions")
     g.add_argument("--look", default=None,
                    help="look overrides as JSON (or @file): enabled, auto_grade, motion_blur, "
-                        "and {on, value} for saturation, warmth, contrast, brightness, vignette, sharpen, glow, grain")
+                        "and {on, value} for saturation, warmth, contrast, brightness, vignette, sharpen, glow, grain. "
+                        "Finishing (applies with the filters off too): base (false = no automatic exposure "
+                        "correction), highlights (false = no highlight shoulder), and {on, value} 0..1.5 "
+                        "for halation and bloom")
     g.add_argument("--look-report", default=None,
                    help="write each shot's automatic grade and look values to this JSON file, then stop")
     g.add_argument("--no-parallel", action="store_true",
@@ -272,8 +276,10 @@ def _cache_options(args, clip: Path, src: Path, raw_opts) -> str:
     if clip.suffix.lower() in VIDEO_EXTS:
         if args.cut_sensitivity != 6.0:
             parts.append(f"cut={args.cut_sensitivity:g}")
-        if args.tonemap != "hable":
+        if args.tonemap != "auto":
             parts.append(f"tm={args.tonemap}")
+        elif not vfx.libplacebo_ok():
+            parts.append("tm=cpu")            # HDR measured through the CPU fallback
     elif decode.needs_conversion(clip) and raw_opts != decode.RawOptions():
         parts.append(f"raw={raw_opts.auto_bright},{raw_opts.camera_wb},{raw_opts.max_edge}")
     return "|".join(parts)

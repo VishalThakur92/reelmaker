@@ -1,0 +1,47 @@
+{
+  "name": "glacier",
+  "title": "Glacier Blue",
+  "mood": "vivid",
+  "description": "Deep blue skies and glacier turquoise, crisp and cool, warm tones kept.",
+  "contrast": 0.3,
+  "saturation": 1.4,
+  "vibrance": 0.3,
+  "shadow_desat": 0.2,
+  "highlight_desat": 0.15,
+  "density": 0.1,
+  "shadow_hue": 240,
+  "shadow_tint": 0.03,
+  "highlight_hue": 240,
+  "highlight_tint": 0.035,
+  "bands": [
+    {
+      "hue": 257,
+      "width": 35,
+      "shift": 3,
+      "sat": 1.35,
+      "light": -0.04
+    },
+    {
+      "hue": 200,
+      "width": 30,
+      "shift": -3,
+      "sat": 1.6,
+      "light": -0.02
+    },
+    {
+      "hue": 140,
+      "width": 40,
+      "shift": 12,
+      "sat": 1.1
+    },
+    {
+      "hue": 60,
+      "width": 40,
+      "shift": 0,
+      "sat": 0.9
+    }
+  ],
+  "skin_protect": 0.9,
+  "tint_max": 0.04,
+  "mid": -0.02
+}
