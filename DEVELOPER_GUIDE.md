@@ -1043,7 +1043,13 @@ through the `storage` event. It fires `studio-theme` on `window` when the mode c
   too, for scrollbars and native controls). **Chrome colours must come from tokens**; tokens added for this:
   `--line-3`/`--line-4`/`--line-5` (the old literal hover borders `#4a4a4a`/`#555`/`#666`), `--ac-hover`, `--ac-tx` (the accent
   used as text: the accent itself in dark, a darker amber in light), `--bad-line`, `--shadow`, `--shadow-lg`, `--scrim`,
-  `--scrim-2`, and for canvases `--ink` (strongest mark: white in dark, black in light) and `--paper` (label plates).
+  `--scrim-2`, `--scrim-player`, `--step-hover` (a hovered step tab: `--panel` in dark; `#efefef` in light, because white on
+  the near-white rail is 1.03:1 and hard to see, against 1.11 now and 1.12 in dark), and for canvases `--ink` (strongest
+  mark: white in dark, black in light) and `--paper` (label plates).
+- The player (`#studioWatch`, `STUDIO.watch()`) stays a dark theatre in light mode on purpose: the render is footage, and
+  a white frame around it changes how bright it looks. `--scrim-player` is `rgba(0,0,0,.85)` in both modes, and in light
+  mode `#studioWatch` re-declares the dark `--panel`/`--panel-2`/`--line`/`--line-2`/`--tx`/`--tx-2`, so its box, caption
+  row and Close button are the dark ones.
 - Footage is not chrome: video, preview canvases and look swatches keep their black stages and their own colours in both
   modes, as do the `PFX` effects, the hook text and the crop mask. Labels laid over footage (shot numbers, "Photo",
   "Hover to play", the filmstrip playhead, the Shots timeline tags) use `--media-tx`/`--media-tx-2`/`--media-mu`, which are
@@ -1051,20 +1057,32 @@ through the `storage` event. It fires `studio-theme` on `window` when the mode c
 - Canvas: the storyboard waveforms read the tokens into `TH` (`readTH()`) and re-read and redraw on `studio-theme`
   (beat lines `TH.ink + alpha`, label plates `TH.paper + alpha`, start/end text `TH.act`). Any new canvas that paints
   chrome must do the same.
-- Contrast (WCAG 2 ratio; worst case = the lowest of `--bg`, `--rail`, `--panel`, `--panel-2` and `--ac-soft` over `--bg`):
+- Contrast (WCAG 2 ratio). Worst case = the lowest over exactly these surfaces: `--bg`, `--rail`, `--panel`, `--panel-2`,
+  and the accent tint `--ac-soft` composited over `--bg`. The tint is used over `--bg` (look cards `.film.on`, storyboard
+  `.row .btn.on`, `#trayf span.on`) and over `--panel` (the song chooser's `.so.cur`, the Render dialog's checked `.opt`):
+  the parents' computed backgrounds were checked in the browser (the dialog's `.box` is `--panel` in `studio.css`). The
+  Shots window `.film .win` sits on footage. In light mode the tint over `--panel` is higher
+  than over `--bg` on every row; in dark it is lower (the tint over panel: `--mu` 3.77, `--bad` 3.90, `--ac-tx` 6.65,
+  predates light mode).
 
 | Pair | Dark | Light |
 |---|---|---|
-| `--tx` body text | 11.98 (15.59 on bg) | 13.53 (15.68 on bg) |
-| `--tx-2` supporting text | 5.81 | 7.22 |
-| `--mu` hints | 4.10 on the accent tint, 4.55 on panel-2 | 4.67 |
-| `--ac-tx` accent as text | 7.24 | 4.86 (5.15 on panel-2) |
-| `--bad` errors | 4.25 on the tint, 4.72 on panel-2 | 4.50 |
+| `--tx` body text | 11.98 (15.59 on bg) | 14.15 (15.68 on bg) |
+| `--tx-2` supporting text | 5.81 | 7.55 |
+| `--mu` hints | 4.10 on the accent tint, 4.55 on panel-2 | 4.89 |
+| `--ac-tx` accent as text | 7.24 | 5.08 (5.15 on panel-2) |
+| `--bad` errors | 4.25 on the tint, 4.72 on panel-2 | 4.70 |
 | `--on-ac` on `--ac` (main button) | 9.49 (hover 10.72) | 4.98 (hover 6.10) |
-| `--ac` ring/fill against the surface (non-text, 3:1 needed) | 8.04 | 3.07 (3.36 on bg) |
+| `--ac` ring/fill against the surface (non-text, 3:1 needed) | 7.24 on the tint, 8.04 on panel-2 | 3.03 on the tint (3.07 on panel-2, 3.36 on bg) |
+
+  **Light mode: do not put the accent tint on `--panel-2`.** There the ring drops to 2.79, `--bad` to 4.32 and `--mu` to
+  4.49 (no page does it today). The light tint is `.10` alpha, not `.14`: at `.14` the ring on the tint over bg was 2.90
+  (a selected card on the page background). Darkening `--ac` instead (e.g. `#a86e10`, ring 3.27) was rejected: it takes
+  `--on-ac` on the main button down to 4.33, under 4.5.
 
   Light tokens: bg `#f3f3f3`, rail `#fbfbfb`, panel `#ffffff`, panel-2 `#e9e9e9`, line `#dddddd`, line-2 `#c2c2c2`, tx `#1a1a1a`,
-  tx-2 `#474747`, mu `#636363`, ac `#b47812`, ac-tx `#875600`, on-ac `#1a1204`, bad `#bd3127`. The dark `--mu` on the accent
+  tx-2 `#474747`, mu `#636363`, ac `#b47812`, ac-soft `rgba(180,120,18,.10)`, ac-tx `#875600`, on-ac `#1a1204`, bad `#bd3127`,
+  step-hover `#efefef`. The dark `--mu` on the accent
   tint (4.10) predates this and was left as it was.
 - `preview_fx.js` (`window.PFX`):
   - `Player` draws the reel on a canvas, mirroring renderer timing: head effects, centred blends of length `min(0.30, 0.6 × previous shot dur, 0.6 × this shot dur)` (`XFADE_DUR`, mirroring `edit._blend`), ramp keyframes, push-in 1.00 -> 1.04, motion blur, film LUT (trilinear), reverse.
@@ -1531,6 +1549,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-20 | `78df332` | **Orientation review fixes** (branch `studio-photos`). A photo's catalogue `crop` is kept on the upright picture and mapped through `turn`/`flip` where it is read (`studio_setup.turned_crop`: loops, `still_shot`, `picked_clips`, `STUDIO.asStill`), so a turn set in `clips.json` no longer frames the wrong region; turned photo loops get `,upright` in `loop_sig` and are remade. `studio.remap_xy` / `STUDIO.remapXY` carry shot `x`/`y` between orientations (fixes the Shots page's Rotate on a mirrored clip, which turned the crop the wrong way); `python -m reelmaker.studio orient` (`set_orient`) writes `clips.json` and remaps the reel's shots in one step. JS reads `turn` modulo 360 like Python (-90 = 270). Look/Storyboard rebuild their clip lists on `shots_state`; Shots/Storyboard players keyed by proxy. `make_proxy` serves `selfie@h.jpg` as itself. Default framing of a replaced shot uses the turned `vertical`. `look_auto` key includes the files' orientations. Measured (MAE 0-255): mirrored photo, `crop.x` 0.2, against the mirror image of the unmirrored one at 0.2: loops 1.3 / 3.7 (old 78 / 68), engine renders 0.6 / 1.4 (old 85 / 78; the shot gets `x=0.8`); quarter turns against a pre-rotated copy cropped at the tracked pixel: loops 0.0-1.2 (old 39-67), renders 0.4 (old 61 / 73). JS `remapXY` and `orientIn` agree with Python on 400 random cases and 7 turn values; `pickedClips`/`stillShot` crops equal Python's. Unturned loop signatures and look-report keys are unchanged. |
 | 12-20 | `c576e26` | Merged looks-pro into main. Smoke test on merged main: 8 s reel from the 7 test segments rendered OK (1080x1920, h264 yuv420p, bt709; HDR segment tone-mapped, exposure +0.07). Luma outside 16-235: 0.0155% of pixels above 235 (worst frame 0.165%), ~0 above 245, 0.103% below 16; pre-merge code on the same inputs 0.0012% / 0.059%, but the edit picked different shots (exposure analysis changed scores), so not a like-for-like comparison. |
 | 12-20 | `8f4f9d1` | **Studio light mode** (branch `studio-light-mode`, worktree `reelmaker-theme`). New `studio_web/theme.js` (in `WEB_FILES`, first in every page's `<head>`, Projects too): Dark (default) / Light / System toggle in the top bar and on Projects, stored in localStorage `studio_theme` (not a section key: never saved, never unsaved), applied before first paint. `studio.css` light token set; every chrome literal in the pages routed through tokens (new `--line-3..5`, `--ac-hover`, `--ac-tx`, `--bad-line`, `--shadow*`, `--scrim*`, `--ink`, `--paper`, `--media-*`); storyboard waveforms re-read the tokens on `studio-theme`. Contrast table in 9.5. Tested in headless Edge at 1440x900 against a copy of ShalliTibba (served on 8896/8897, registry in scratch): all 8 pages in both modes, no console errors from the change (the only messages, "Blocked attempt to show a beforeunload panel", come from the storyboard's automatic music section and appear with the old code too). **Dark is pixel-identical** to the base commit `45b23aa` on every page except the 12x12 toggle icon (and the ? icon moving 38 px left): 0 changed pixels outside that area, also on the storyboard with a waveform. Built-in browser: the toggle persists across pages and reloads, System follows an emulated light/dark scheme at load, the waveform recolours on toggle (overview wave 138 -> 99 grey), and `STUDIO.dirty()` is unchanged by toggling. |
+| 12-20 | (this commit) | **Light-mode review fixes** (branch `studio-light-mode`). Step tabs: new `--step-hover` (light `#efefef`, 1.11:1 on the rail; white was 1.03:1, only the text changed). Player: `--scrim-player`, and the player stays a dark theatre in light mode (dark tokens re-declared on `#studioWatch`), instead of a white frame on near-black. Light `--ac-soft` alpha .14 -> .10: the ring on the tint over bg was 2.90:1, now 3.03 (the review's `#a86e10` accent would have put text on the main button at 4.33); contrast table now names its surfaces, lists the tint over panel, and says not to put the tint on panel-2 in light mode (ring 2.79). Checked on a copy of ShalliTibba (8897, registry in scratch), built-in browser and headless Edge, both modes: hovered Clips tab 239 grey light / 27 dark; player box 27 grey on .85 black in both; the tint sits on bg (look cards, storyboard buttons and tray filters) or panel (song chooser) only; no new console messages. Dark screenshots against the previous commit: 0 changed pixels on 6 pages, the rest only a timestamp and video thumbnails. |
 
 ### Approaches tried and rejected (summary)
 

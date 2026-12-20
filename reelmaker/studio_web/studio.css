@@ -33,6 +33,8 @@
   --shadow-lg: 0 16px 48px rgba(0, 0, 0, .55);  /* menus */
   --scrim: rgba(0, 0, 0, .66);                  /* behind a dialog */
   --scrim-2: rgba(0, 0, 0, .8);                 /* behind the stopped-page notice */
+  --scrim-player: rgba(0, 0, 0, .85);           /* behind the player: a dark theatre in both modes */
+  --step-hover: var(--panel);                   /* a step tab in the top bar, hovered */
   --ink: #ffffff;       /* canvas: the strongest mark on the chrome (beat lines) */
   --paper: #000000;     /* canvas: label plates on the chrome */
   /* over footage (labels on previews, black stages): the same in both modes */
@@ -47,9 +49,10 @@
   color-scheme: dark;
 }
 /* Graphite light: the same neutral chrome and one warm accent, on paper instead of graphite.
-   Contrast (WCAG 2), worst surface incl. the accent tint: text 13.5:1, supporting text 7.2:1,
-   hints 4.7:1, accent text 4.9:1, errors 4.5:1, text on the accent 5.0:1, the accent as a ring
-   or fill 3.1:1 (DEVELOPER_GUIDE.md 9.5 has the table). */
+   Contrast (WCAG 2), worst of bg, rail, panel, panel-2 and the accent tint over bg: text 14.2:1,
+   supporting text 7.6:1, hints 4.9:1, accent text 5.1:1, errors 4.7:1, text on the accent 5.0:1,
+   the accent as a ring or fill 3.0:1 (DEVELOPER_GUIDE.md 9.5 has the table).
+   Do not put the accent tint on --panel-2: the ring falls to 2.8:1 there. */
 html[data-theme=graphite][data-mode=light] {
   --bg: #f3f3f3;
   --rail: #fbfbfb;
@@ -66,7 +69,7 @@ html[data-theme=graphite][data-mode=light] {
   --ac: #b47812;
   --ac-hover: #c4882a;
   --ac-tx: #875600;
-  --ac-soft: rgba(180, 120, 18, .14);
+  --ac-soft: rgba(180, 120, 18, .10);   /* .10, not .14: keeps the --ac ring 3:1 against the tint over --bg */
   --on-ac: #1a1204;
   --bad: #bd3127;
   --bad-soft: rgba(189, 49, 39, .09);
@@ -75,6 +78,7 @@ html[data-theme=graphite][data-mode=light] {
   --shadow-lg: 0 14px 40px rgba(0, 0, 0, .18);
   --scrim: rgba(24, 24, 24, .42);
   --scrim-2: rgba(24, 24, 24, .6);
+  --step-hover: #efefef;   /* --panel (white) on the near-white rail is 1.03:1; this is 1.11, like dark's 1.12 */
   --ink: #000000;
   --paper: #ffffff;
   color-scheme: light;
@@ -155,7 +159,7 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioSteps { display: flex; align-items: center; gap: 2px; margin-left: 8px; padding-left: 12px; border-left: 1px solid var(--line); flex-shrink: 0 }
 #studioSteps a.step { position: relative; display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 11px; border-radius: var(--r); color: var(--tx-2); text-decoration: none; white-space: nowrap }
 #studioSteps a.step.home { padding: 0 9px }
-#studioSteps a.step:hover { background: var(--panel); color: var(--tx) }
+#studioSteps a.step:hover { background: var(--step-hover); color: var(--tx) }
 #studioSteps a.step.on { background: var(--panel-2); color: var(--tx) }
 #studioSteps a.step.on::after { content: ""; position: absolute; left: 11px; right: 11px; bottom: -9px; height: 2px; border-radius: 1px; background: var(--ac) }
 #studioSteps .dot { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--line-2); flex: 0 0 6px }
@@ -223,7 +227,12 @@ html[data-theme=graphite] code { font-family: var(--mono); font-size: 12px; back
 #studioStale .box { width: min(520px, 94vw); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 18px 20px }
 #studioStale .h { font-weight: 600; font-size: 16px; color: var(--tx) }
 #studioStale .row { display: flex; gap: 14px; align-items: center; margin-top: 14px }
-#studioWatch { position: fixed; inset: 0; background: rgba(0, 0, 0, .85); z-index: 10001; display: flex; align-items: center; justify-content: center }
+#studioWatch { position: fixed; inset: 0; background: var(--scrim-player); z-index: 10001; display: flex; align-items: center; justify-content: center }
+/* The player stays a dark theatre in light mode too: the render is footage, and a white frame
+   around it would change how bright it looks. Its own chrome takes the dark tokens. */
+html[data-theme=graphite][data-mode=light] #studioWatch {
+  --panel: #1b1b1b; --panel-2: #232323; --line: #2a2a2a; --line-2: #3a3a3a; --tx: #ececec; --tx-2: #a6a6a6; color-scheme: dark
+}
 #studioWatch .box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 0 }
 #studioWatch video { height: min(80vh, 860px); aspect-ratio: 9/16; background: #000; border-radius: 8px; display: block }
 #studioWatch .row { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font: 13px var(--font); color: var(--tx-2) }
