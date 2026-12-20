@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -106,6 +106,10 @@ class ClipAnalysis:
     place: str = ""
     source_path: Path | None = None   # original file, when info.path is a conversion
     gamut_709: bool = True         # wide-gamut SDR measured after its BT.2020 -> BT.709 conversion
+    # Orientation the clip was analysed in (shot list turn=/flip=): everything
+    # above - info.width/height, subject, faces, horizon - is of the turned picture.
+    turn: int = 0
+    flip: bool = False
 
     @property
     def label(self) -> str:
@@ -167,15 +171,32 @@ def _audio_envelope(path: Path, times: np.ndarray, duration: float) -> np.ndarra
     return np.interp(times, src_t, env)
 
 
+def _turned(info: MediaInfo, turn: int) -> MediaInfo:
+    """`info` with the geometry of the picture turned `turn` degrees (a copy:
+    probe() results are memoised and shared)."""
+    if turn % 180 == 0:
+        return info
+    return replace(info, width=info.height, height=info.width)
+
+
 def _stream_frames(path: Path, *, fps: float | None, width: int, height: int,
                    max_seconds: float | None = None,
-                   tonemap: list[str] | None = None):
-    """Yield (index, rgb_uint8 HxWx3) straight off an ffmpeg pipe."""
+                   tonemap: list[str] | None = None,
+                   turn: int = 0, flip: bool = False):
+    """Yield (index, rgb_uint8 HxWx3) straight off an ffmpeg pipe.
+
+    turn/flip: the shot list's orientation fix (vfx.orient_filters), so the
+    frames are of the picture the renderer crops. A quarter turn scales to the
+    transposed size first, so the frames still come out width x height."""
     args = [FFMPEG, "-v", "error", "-i", str(path), "-an", "-sn", "-dn"]
     if max_seconds:
         args += ["-t", f"{max_seconds:.3f}"]
     # fps=None for a single image: the fps filter resamples a lone frame away.
-    chain = (f"fps={fps}," if fps else "") + f"scale={width}:{height}:flags=bilinear"
+    sw, sh = (height, width) if turn % 180 else (width, height)
+    chain = (f"fps={fps}," if fps else "") + f"scale={sw}:{sh}:flags=bilinear"
+    orient = vfx.orient_filters(turn, flip)
+    if orient:
+        chain += "," + ",".join(orient)
     if tonemap:
         # After the downscale: the conversion is per-pixel, and tone mapping a
         # 4K frame 8 times a second is far more work than the statistics need.
@@ -204,11 +225,14 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
                  max_seconds: float = 600.0,
                  cut_sensitivity: float = 6.0,
                  tonemap: str = "auto",
-                 source_path: "Path | None" = None) -> ClipAnalysis | None:
+                 source_path: "Path | None" = None,
+                 turn: int = 0, flip: bool = False) -> ClipAnalysis | None:
     path = Path(path)
     info = probe(path)
     if info.duration <= 0.35 or info.width == 0:
         return None
+    raw_info = info
+    info = _turned(info, turn)
 
     # HDR has to be converted before anything measures the frame, or exposure,
     # scene classification and highlight share are all read off the wrong curve.
@@ -219,7 +243,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
         # SDR in BT.2020 primaries: the renderer converts its gamut, so measure
         # it converted too (read raw, the control clip classified as overcast,
         # not daylight, and the grade differed from the BT.709 original)
-        tm = vfx.gamut_filters(info)
+        tm = vfx.gamut_filters(raw_info)
 
     sharp_l: list[float] = []
     lum_l: list[float] = []
@@ -239,7 +263,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
     prev_gray: np.ndarray | None = None
     for i, rgb in _stream_frames(path, fps=ANALYSIS_FPS, width=ANALYSIS_W,
                                  height=ANALYSIS_H, max_seconds=max_seconds,
-                                 tonemap=tm):
+                                 tonemap=tm, turn=turn, flip=flip):
         f = rgb.astype(np.float32)
         gray = (f @ LUMA) / 255.0
         expo.add(rgb)
@@ -391,6 +415,7 @@ def analyze_clip(path: str | Path, *, verbose: bool = False, detect_faces: bool 
         subject_x=subject_x, subject_y=subject_y, face=face, horizon=horizon,
         colour=colour, shots=shots,
         source_path=Path(source_path) if source_path else None,
+        turn=turn % 360, flip=flip,
     )
 
 
@@ -462,17 +487,19 @@ STILL_DURATION = 10.0   # how much synthetic "footage" a photo offers the editor
 
 def analyze_still(path: str | Path, *, verbose: bool = False,
                   detect_faces: bool = True,
-                  raw_opts: "decode_mod.RawOptions | None" = None) -> ClipAnalysis | None:
+                  raw_opts: "decode_mod.RawOptions | None" = None,
+                  turn: int = 0, flip: bool = False) -> ClipAnalysis | None:
     """Treat a photo as a clip with no motion, so the rest of the pipeline is unchanged."""
     source = Path(path)
     # HEIC and RAW are decoded in Python first; everything downstream sees a JPEG.
     path = decode_mod.ensure_renderable(source, opts=raw_opts, verbose=verbose)
-    frames = list(_stream_frames(path, fps=None, width=ANALYSIS_W, height=ANALYSIS_H))
+    frames = list(_stream_frames(path, fps=None, width=ANALYSIS_W, height=ANALYSIS_H,
+                                 turn=turn, flip=flip))
     if not frames:
         return None
     rgb = frames[0][1]
 
-    probe_info = probe(path)
+    probe_info = _turned(probe(path), turn)
     info = MediaInfo(path, STILL_DURATION, probe_info.width, probe_info.height,
                      30.0, False, probe_info.rotation)
 
@@ -548,7 +575,7 @@ def analyze_still(path: str | Path, *, verbose: bool = False,
         audio_energy=np.zeros(n), quality=ones * q, cuts=np.zeros(0),
         subject_x=ones * sx, subject_y=ones * sy, face=face_full, horizon=hz_full,
         colour=colour, shots=[(0.0, STILL_DURATION)], is_still=True,
-        source_path=source,
+        source_path=source, turn=turn % 360, flip=flip,
     )
 
 

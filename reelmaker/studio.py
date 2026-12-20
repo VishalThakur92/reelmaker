@@ -53,6 +53,50 @@ def is_still(f) -> bool:
     return isinstance(f, str) and Path(f).suffix.lower() in STILL_EXTS
 
 
+# Orientation fix of a clip (the shot list's turn=/flip=): clockwise quarter turns
+# after ffmpeg's own autorotation, then an optional left-right mirror. A clip has one
+# orientation (the engine analyses it turned). Where it comes from, per file: any shot
+# of the reel that carries "turn"/"flip" (the Shots page's Rotate/Mirror), else the
+# catalogue entry (clips.json "turn"/"flip", e.g. written by a reviewing agent).
+TURNS = (0, 90, 180, 270)
+
+
+def orient_of(d) -> tuple[int, bool]:
+    """(turn, flip) from a catalogue entry or a shot dict: turn 0/90/180/270
+    (anything else is 0), flip true or "h"."""
+    d = d if isinstance(d, dict) else {}
+    t = d.get("turn")
+    t = int(t) % 360 if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) \
+        and float(t) == int(t) else 0
+    return (t if t in TURNS else 0), d.get("flip") in (True, "h", "H")
+
+
+def has_orient(d) -> bool:
+    return isinstance(d, dict) and ("turn" in d or "flip" in d)
+
+
+def file_orients(catalogue, shots) -> dict[str, tuple[int, bool]]:
+    """Each file's orientation: its first shot that sets one, else its first catalogue
+    entry. Files with neither are left out (no fix). STUDIO.orientOf is the same rule."""
+    out: dict[str, tuple[int, bool]] = {}
+    for s in shots or []:
+        if has_orient(s) and isinstance(s.get("file"), str):
+            out.setdefault(s["file"], orient_of(s))
+    for e in catalogue or []:
+        if isinstance(e, dict) and isinstance(e.get("file"), str) and has_orient(e):
+            out.setdefault(e["file"], orient_of(e))
+    return out
+
+
+def orient_tag(o) -> str:
+    """The proxy-name suffix of an orientation: "" for none, else "@t270", "@h", "@t90h"."""
+    t, f = o or (0, False)
+    return "" if not (t or f) else "@" + (f"t{t}" if t else "") + ("h" if f else "")
+
+
+_TAG_RE = re.compile(r"^(.+)@(t(?:90|180|270))?(h)?$")
+
+
 # One lock for every read and write of master.json. The server handles requests on
 # threads: without it, parallel saves lost sections, shared one temp file (which once
 # left master.json unreadable, so no later save could succeed), and a save could fail
@@ -168,6 +212,10 @@ def _check_payload(section: str, payload) -> None:
                 raise ValueError(f"shot {i}: speed must be a number above 0")
             if s.get("kb") is not None and s["kb"] not in KB_MOVES:
                 raise ValueError(f"shot {i}: kb must be one of {', '.join(KB_MOVES)} (or absent)")
+            if s.get("turn") is not None and (not num(s["turn"]) or s["turn"] not in TURNS):
+                raise ValueError(f"shot {i}: turn must be 0, 90, 180 or 270 (clockwise degrees)")
+            if s.get("flip") not in (None, True, False, "h"):
+                raise ValueError(f"shot {i}: flip must be true, false or \"h\"")
         try:
             reel_name(payload)
         except SystemExit as e:
@@ -211,13 +259,15 @@ def _stem(f: str) -> str:
     return re.sub(r"\.[^./]+$", "", f)
 
 
-def proxy_name(f: str, files) -> str:
+def proxy_name(f: str, files, orient=(0, False)) -> str:
     """The browser copy of catalogue file f: proxy/<file minus extension>.mp4, or, when
     another file shares that stem (A.MOV and A.MP4 in one folder), proxy/<file>.mp4 so
-    the two do not share one copy. studio.js STUDIO.proxyOf is the same rule."""
+    the two do not share one copy. A turned or mirrored clip adds its orient_tag
+    (proxy/IMG_1@t270.mp4), so a change of orientation is a new copy.
+    studio.js STUDIO.proxyOf is the same rule."""
     s = _stem(f).casefold()
     clash = any(g != f and _stem(g).casefold() == s for g in files)
-    return "proxy/" + (f if clash else _stem(f)) + ".mp4"
+    return "proxy/" + (f if clash else _stem(f)) + orient_tag(orient) + ".mp4"
 
 
 def picked_clips(root: Path) -> list[dict]:
@@ -231,15 +281,19 @@ def picked_clips(root: Path) -> list[dict]:
     files = {it["file"] for it in items}
     m = load_master(root)
     st = _picks_state(m)
+    ors = file_orients(items, (m.get("shots") or {}).get("shots"))
     by_file: dict[str, dict] = {}
     for it in items:
         mark = st.get(str(it["id"]))
         if mark not in ("love", "ok"):
             continue
         f = it["file"]
-        d = by_file.setdefault(f, dict(file=f, proxy=proxy_name(f, files), dur=it["dur"],
-                                       vertical=it["vertical"], hdr=it.get("hdr", False), light=it.get("light", ""),
+        o = ors.get(f, (0, False))
+        d = by_file.setdefault(f, dict(file=f, proxy=proxy_name(f, files, o), dur=it["dur"],
+                                       vertical=it["vertical"] != bool(o[0] % 180), hdr=it.get("hdr", False), light=it.get("light", ""),
                                        subject=it.get("subject", ""), ids=[], windows=[], previews=[], love=False))
+        if o != (0, False):
+            d.update(turn=o[0], flip=o[1])
         if it.get("still"):
             # a photo: its window is the hold; crop and kenburns are how it is framed and moves
             d.update(still=True, hold=float(it["end"]) - float(it["start"]), crop=it.get("crop"),
@@ -284,11 +338,18 @@ def make_proxy(root: Path, stem: str) -> Path | None:
     out = root / "proxy" / f"{stem}.mp4"
     if out.exists():
         return out
+    tagged = stem
+    orient = (0, False)
+    mt = _TAG_RE.match(stem)
+    if mt and (mt.group(2) or mt.group(3)):
+        # a turned or mirrored copy (orient_tag): the clip is the name before the @
+        stem = mt.group(1)
+        orient = (int(mt.group(2)[1:]) if mt.group(2) else 0, bool(mt.group(3)))
     # stem may name a clip one subfolder down ("day2/IMG_1"): the catalogue's file is
     # relative to the footage folder, and the pages ask for proxy/<file minus ext>.mp4
     *sub, base = stem.split("/")
     if any(p in ("", ".", "..") or p.startswith(".") for p in sub + [base]):
-        _proxy_failed[stem] = (None, 0, 0, "no source clip for " + stem)
+        _proxy_failed[tagged] = (None, 0, 0, "no source clip for " + stem)
         return None
     src_dir = _footage_dir(root)
     where = src_dir.joinpath(*sub) if src_dir else None
@@ -306,12 +367,12 @@ def make_proxy(root: Path, stem: str) -> Path | None:
         # not in the catalogue: by name, not glob ('IMG_1 (1)' or 'a[1]' are not patterns)
         cands = [p for p in where.iterdir() if p.stem == base and p.is_file()] if where and where.is_dir() else []
     if not cands:
-        _proxy_failed[stem] = (None, 0, 0, "no source clip for " + stem
+        _proxy_failed[tagged] = (None, 0, 0, "no source clip for " + stem
                                + ("" if src_dir else " (the master names no footage folder)"))
         return None
     st = cands[0].stat()
     sig = (str(cands[0]), st.st_size, st.st_mtime)
-    if _proxy_failed.get(stem, (None,))[:3] == sig:
+    if _proxy_failed.get(tagged, (None,))[:3] == sig:
         return None
     cat = root / "clips.json"
     meta = None
@@ -323,7 +384,7 @@ def make_proxy(root: Path, stem: str) -> Path | None:
             meta = None
     from . import vfx
     if (meta is not None and meta.get("still")) or (meta is None and is_still(cands[0].name)):
-        return _still_proxy(cands[0], out, stem, sig)
+        return _still_proxy(cands[0], out, tagged, sig, orient)
     if meta is not None:
         hdr = bool(meta.get("hdr"))
     else:                                   # not in the catalogue: ask the file
@@ -333,7 +394,7 @@ def make_proxy(root: Path, stem: str) -> Path | None:
         except Exception:
             hdr = False
     # short side 540 and the picture's own aspect (ffmpeg has already applied the display rotation)
-    vf = (vfx.tonemap_filters() if hdr else []) + \
+    vf = vfx.orient_filters(*orient) + (vfx.tonemap_filters() if hdr else []) + \
          ["scale='if(gt(iw,ih),-2,540)':'if(gt(iw,ih),540,-2)'", "fps=30", "format=yuv420p"]
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".part.mp4")
@@ -346,18 +407,18 @@ def make_proxy(root: Path, stem: str) -> Path | None:
         if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
             tmp.unlink(missing_ok=True)
             why = (r.stderr.decode("utf-8", "replace").strip().splitlines() or ["ffmpeg failed"])[-1]
-            _proxy_failed[stem] = sig + (f"could not prepare {cands[0].name}: {why[:200]}",)
+            _proxy_failed[tagged] = sig + (f"could not prepare {cands[0].name}: {why[:200]}",)
             print(f"proxy {cands[0].name}: {why}", file=sys.stderr)
             return None
         os.replace(tmp, out)
-    _proxy_failed.pop(stem, None)
+    _proxy_failed.pop(tagged, None)
     return out
 
 
-def _still_proxy(src: Path, out: Path, stem: str, sig: tuple) -> Path | None:
-    """A photo's browser copy: the upright picture (EXIF orientation applied) as a
-    still video, 540 on the short side, PROXY_STILL seconds long, so every page that
-    seeks and crops a proxy video handles photos the same way."""
+def _still_proxy(src: Path, out: Path, stem: str, sig: tuple, orient=(0, False)) -> Path | None:
+    """A photo's browser copy: the upright picture (EXIF orientation applied, then
+    the clip's turn/flip) as a still video, 540 on the short side, PROXY_STILL seconds
+    long, so every page that seeks and crops a proxy video handles photos the same way."""
     from . import studio_setup as su
     from PIL import Image
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -368,7 +429,7 @@ def _still_proxy(src: Path, out: Path, stem: str, sig: tuple) -> Path | None:
         fd, png = tempfile.mkstemp(prefix="still_proxy_", suffix=".png")
         os.close(fd)
         try:
-            im = su.open_upright(src)
+            im = su.orient_image(su.open_upright(src), *orient)
             k = 540 / min(im.size)
             im = im.resize((max(2, round(im.width * k / 2) * 2), max(2, round(im.height * k / 2) * 2)), Image.LANCZOS)
             im.save(png, "PNG", compress_level=1)
@@ -451,6 +512,8 @@ def _reconcile_reel(root: Path) -> list[str]:
             x.update(file=new["file"], **{"in": round(x_in, 3)}, x=None if new.get("vertical") else 0.5,
                      scale=None, y=None, note=note)
             x.pop("kb", None)
+        x.pop("turn", None)                 # the old clip's orientation, not the new one's
+        x.pop("flip", None)
         used.add(new["file"])
     if changes and any("now uses" in c for c in changes):
         body = {k: v for k, v in sh.items() if k not in ("saved",)}
@@ -2151,8 +2214,11 @@ def _shot_file(name: str) -> str:
     return f'"{name}"' if re.search(r"[\s#]", name) else name
 
 
-def shot_lines(shots: list[dict]) -> list[str]:
+def shot_lines(shots: list[dict], catalogue=None) -> list[str]:
+    """The --shots lines of a reel. catalogue: clips.json, for the clips' orientation
+    (turn=/flip=) where no shot of the file sets one (file_orients)."""
     out = []
+    orients = file_orients(catalogue, shots)
     for i, s in enumerate(shots, 1):
         opts = []
         still = is_still(s.get("file"))
@@ -2205,6 +2271,11 @@ def shot_lines(shots: list[dict]) -> list[str]:
                 v = 0.0
             if v == v and abs(v) >= 0.005 and abs(v) != float("inf"):
                 opts.append(f"{key}={max(-lim, min(lim, v)):+.3f}")
+        turn, flip = orients.get(s.get("file"), (0, False))   # one per file: the engine analyses it turned
+        if turn:
+            opts.append(f"turn={turn}")
+        if flip:
+            opts.append("flip=h")
         if any(re.search(r"[\s#\"]", o) for o in opts):
             raise SystemExit(f"shot {i}: a value has a space or '#' in it: {' '.join(opts)}")
         # a note stays one comment line: a line break in it would start a new shot
@@ -2348,7 +2419,13 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
         if f not in wanted:
             wanted.append(f)
     names = {f: f.rsplit("/", 1)[-1] for f in wanted}
-    text = "# built from master.json by reelmaker.studio\n" + "\n".join(shot_lines(sh["shots"])) + "\n"
+    try:
+        catalogue = json.loads((root / "clips.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        catalogue = []
+    if not isinstance(catalogue, list):
+        catalogue = []
+    text = "# built from master.json by reelmaker.studio\n" + "\n".join(shot_lines(sh["shots"], catalogue)) + "\n"
     inputs = proj / "inputs" / f"studio_{name}"
     out = out or (proj / "studio_out" / f"{name}.mp4")
     if dry:

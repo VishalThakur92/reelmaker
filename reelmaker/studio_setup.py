@@ -194,6 +194,28 @@ def open_upright(path: Path):
     return ImageOps.exif_transpose(im).convert("RGB")
 
 
+def entry_orient(e: dict) -> tuple[int, bool]:
+    """A catalogue entry's orientation fix: (turn 0/90/180/270 clockwise, flip).
+    studio.orient_of is the same rule (it is imported lazily there)."""
+    t = e.get("turn")
+    t = int(t) % 360 if isinstance(t, (int, float)) and not isinstance(t, bool) and t == t \
+        and abs(t) != float("inf") and float(t) == int(t) else 0
+    return (t if t in (0, 90, 180, 270) else 0), e.get("flip") in (True, "h", "H")
+
+
+def orient_image(im, turn: int = 0, flip: bool = False):
+    """A PIL image turned `turn` degrees clockwise, then mirrored left-right: what
+    vfx.orient_filters does to the engine's frames (PIL's ROTATE_n is anticlockwise)."""
+    from PIL import Image
+    op = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
+          270: Image.Transpose.ROTATE_90}.get(turn % 360)
+    if op is not None:
+        im = im.transpose(op)
+    if flip:
+        im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    return im
+
+
 def photo_size(path: Path) -> tuple[int, int, str]:
     """Upright (width, height) and the camera make from the header, without decoding
     the picture."""
@@ -734,10 +756,11 @@ def step_analyse(data: Path, footage: Path, pr: _Progress, quick=False, photos: 
 # 4.3 loops
 # --------------------------------------------------------------------------
 
-def _loop_filters(hdr: bool, wide: bool, info=None) -> str:
+def _loop_filters(hdr: bool, wide: bool, info=None, orient=(0, False)) -> str:
     # fps and the downscale first: tone mapping a 4K frame per output frame is
     # most of the work, and the analysis already tone maps after its downscale.
-    chain = [f"fps={FPS}", f"scale={LOOP_W}:{LOOP_H}:force_original_aspect_ratio=increase:flags=bicubic",
+    # The clip's turn/flip comes before the 9:16 crop, as in the build.
+    chain = vfx.orient_filters(*orient) + [f"fps={FPS}", f"scale={LOOP_W}:{LOOP_H}:force_original_aspect_ratio=increase:flags=bicubic",
              f"crop={LOOP_W}:{LOOP_H}", "setsar=1"]
     if hdr:
         chain += vfx.tonemap_filters("hable")
@@ -747,10 +770,11 @@ def _loop_filters(hdr: bool, wide: bool, info=None) -> str:
     return ",".join(chain)
 
 
-def make_loop(src: Path, start: float, end: float, out: Path, hdr: bool, wide: bool = False) -> None:
+def make_loop(src: Path, start: float, end: float, out: Path, hdr: bool, wide: bool = False,
+              orient=(0, False)) -> None:
     # -t alone gave 89 frames for 3.0 s of 29.97 fps footage: count frames instead
     _ffmpeg(["-ss", f"{start:.3f}", "-i", str(src), "-t", f"{end - start + 0.2:.3f}", "-an", "-sn", "-dn",
-             "-map_metadata", "-1", "-vf", _loop_filters(hdr, wide, ffutil.probe(src) if wide else None),
+             "-map_metadata", "-1", "-vf", _loop_filters(hdr, wide, ffutil.probe(src) if wide else None, orient),
              "-frames:v", str(max(1, round((end - start) * FPS))), *ENC], out)
 
 
@@ -794,7 +818,7 @@ def make_still_loop(src: Path, e: dict, out: Path) -> None:
     import tempfile
     from PIL import Image
     from . import edit, styles
-    im = open_upright(src)
+    im = orient_image(open_upright(src), *entry_orient(e))     # crop is on the turned picture
     x, y, w, h = still_window(im.width, im.height, e.get("crop"))
     # crop and size in Pillow (one decode), then let zoompan move over a 4x frame:
     # its whole-pixel steps are a quarter pixel in the loop, so the move does not judder
@@ -829,6 +853,9 @@ def loop_sig(e: dict) -> str:
         k += [round(float(c.get("x", 0.5)), 3), round(float(c.get("y", 0.5)), 3), e.get("kenburns") or "in"]
         if crop_scale(c) > 1.0005:      # only when set, so loops made before scale keep their signature
             k.append(round(crop_scale(c), 3))
+    o = entry_orient(e)
+    if o != (0, False):                 # likewise: only a turned or mirrored clip adds it
+        k.append(f"turn={o[0]}" + (",flip" if o[1] else ""))
     return json.dumps(k)
 
 
@@ -871,7 +898,7 @@ def loop_matches(loop: Path, src: Path, e: dict, wide: bool = False) -> float | 
     1.5-4.4), whose moved loops look the same anyway."""
     small = f"scale={ADOPT_W}:{ADOPT_H}:flags=area"
     try:
-        vf = _loop_filters(bool(e.get("hdr")), wide, ffutil.probe(src) if wide else None)
+        vf = _loop_filters(bool(e.get("hdr")), wide, ffutil.probe(src) if wide else None, entry_orient(e))
     except Exception:
         return None
     n = max(1, round((float(e["end"]) - float(e["start"])) * FPS))
@@ -924,7 +951,8 @@ def step_loops(data: Path, footage: Path, pr: _Progress) -> int:
             if e.get("still"):
                 make_still_loop(src, e, data / e["clip"])
             else:
-                make_loop(src, e["start"], e["end"], data / e["clip"], e["hdr"], wide.get(e["file"], False))
+                make_loop(src, e["start"], e["end"], data / e["clip"], e["hdr"], wide.get(e["file"], False),
+                          entry_orient(e))
             made += 1
             sigs[e["clip"]] = loop_sig(e)
             _write_json(data / LOOPSIG, sigs)

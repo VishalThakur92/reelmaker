@@ -263,12 +263,17 @@ def _build_cues(args, plan, grid, workdir: Path,
     return captions.write_ass(sorted(cues, key=lambda c: c.start), workdir / "captions.ass")
 
 
-def _cache_options(args, clip: Path, src: Path, raw_opts) -> str:
+def _cache_options(args, clip: Path, src: Path, raw_opts, orient: tuple[int, bool] = (0, False)) -> str:
     """The analysis settings that differ from the defaults, for the cache key.
 
     Empty for a default run, so analyses cached before these were keyed still hit.
+    `orient` is the (turn, flip) the shot list asks of this file.
     """
     parts = []
+    if orient[0]:
+        parts.append(f"turn={orient[0]}")
+    if orient[1]:
+        parts.append("flip=h")
     if src != clip:
         parts.append(f"stab={src.name}")      # the name carries the vidstab settings
     if args.no_faces:
@@ -285,10 +290,31 @@ def _cache_options(args, clip: Path, src: Path, raw_opts) -> str:
     return "|".join(parts)
 
 
+def _orientations(specs) -> dict[str, tuple[int, bool]]:
+    """(turn, flip) per lowercase file name, from the shot list. A file is
+    analysed in one orientation (its crop, subject, faces and horizon are
+    measured on the turned picture), so all its shots must agree."""
+    out: dict[str, tuple[int, bool]] = {}
+    first: dict[str, int] = {}
+    for sp in specs or []:
+        key = Path(sp.name).name.lower()
+        o = (sp.turn, sp.flip)
+        if key in out and out[key] != o:
+            raise SystemExit(f"--shots line {sp.line}: {sp.name} has turn={sp.turn} "
+                             f"flip={'h' if sp.flip else 'off'}, but line {first[key]} gives the same file "
+                             f"turn={out[key][0]} flip={'h' if out[key][1] else 'off'}; "
+                             "a clip has one orientation, so every shot of it must use the same")
+        out.setdefault(key, o)
+        first.setdefault(key, sp.line)
+    return out
+
+
 def _sideways_still(a) -> bool:
     """A JPEG analysed before its EXIF rotation was honoured: the cached analysis
     kept the stored (sideways) size, so its crop and framing are wrong."""
     p = a.info.path
+    if getattr(a, "turn", 0) % 180:
+        return False         # turned on purpose: its size is the turned one
     if not a.is_still or p.suffix.lower() not in (".jpg", ".jpeg"):
         return False
     try:
@@ -513,9 +539,11 @@ def main(argv: list[str] | None = None) -> int:
     t0 = time.time()
     analyses = []
     done: list[Path] = []
+    orients = _orientations(shot_specs)
     for c in clips:
         src = stab_map.get(c, c)
-        ckey = _cache_options(args, c, src, raw_opts)
+        orient = orients.get(c.name.lower(), (0, False))
+        ckey = _cache_options(args, c, src, raw_opts, orient)
         a = None if args.no_cache else cache.load(c, ckey)
         if a is not None and not ckey and a.source_path is not None and not a.is_still:
             a = None      # a stabilised analysis saved before the key named it
@@ -536,7 +564,8 @@ def main(argv: list[str] | None = None) -> int:
                                   detect_faces=not args.no_faces, raw_opts=raw_opts,
                                   cut_sensitivity=args.cut_sensitivity,
                                   tonemap=args.tonemap,
-                                  source_path=c if src != c else None)
+                                  source_path=c if src != c else None,
+                                  turn=orient[0], flip=orient[1])
             except FFError as e:
                 print(f"  skip {c.name}: {e.args[0].splitlines()[-1]}", file=sys.stderr)
                 continue

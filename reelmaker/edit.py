@@ -77,6 +77,11 @@ class Segment:
     base_on: bool = True
     exposure_nudge: float = 0.0      # shot list exposure=+0.3 (stops)
     warmth_nudge: float = 0.0        # shot list warmth=+0.1 (log2 R/B)
+    # orientation fix before anything else (shot list turn=/flip=): clockwise
+    # quarter turns and a horizontal mirror, applied right after ffmpeg's own
+    # autorotation. width/height above are already the turned picture's.
+    turn: int = 0                    # 0, 90, 180, 270
+    flip: bool = False
 
 
 @dataclass
@@ -133,6 +138,10 @@ class EditPlan:
                 extra.append(f"exposure{s.exposure_nudge:+g}")
             if abs(s.warmth_nudge) >= 0.005:
                 extra.append(f"warmth{s.warmth_nudge:+g}")
+            if s.turn:
+                extra.append(f"turn{s.turn}")
+            if s.flip:
+                extra.append("flip:h")
             extra_txt = (" " + " ".join(extra)) if extra else ""
             lines.append(
                 f" {mark}{i:2d}. {s.timeline_start:6.2f}s +{s.duration:4.2f}s  "
@@ -221,6 +230,7 @@ def _make_segment(chosen: Candidate, src_in: float, src_out: float, *,
         is_hdr=clip.info.is_hdr,
         pan_from=pan[0], pan_to=pan[1],
         base_ev=float(getattr(clip.colour, "base_ev", 0.0)),
+        turn=int(getattr(clip, "turn", 0)), flip=bool(getattr(clip, "flip", False)),
     )
 
 
@@ -890,6 +900,8 @@ class ShotSpec:
     exposure: float = 0.0        # exposure=+0.3: stops, on top of the automatic correction
     warmth: float = 0.0          # warmth=+0.1: log2 of the red/blue ratio (+ warmer)
     kb: str | None = None        # kb=in|out|left|right: a photo's Ken Burns move (None: the default)
+    turn: int = 0                # turn=90|180|270: clockwise quarter turns after autorotation
+    flip: bool = False           # flip=h: mirror left-right (after the turn)
     line: int = 0
 
 
@@ -897,6 +909,7 @@ class ShotSpec:
 # view travels: kb=left starts on the right of the frame and ends on its left.
 KB_MOVES = ("in", "out", "left", "right")
 KB_PAN = 0.55                # a left/right move's reach, -1..1 of the zoomed headroom
+TURNS = ("0", "90", "180", "270")   # turn= values, clockwise degrees
 
 # grade key -> (custom grade field, lowest, highest). The limits are ffmpeg's
 # (eq saturation/contrast/brightness, colorbalance), past which a render fails.
@@ -934,7 +947,7 @@ def parse_shots(path: Path) -> list[ShotSpec]:
     optionally @seconds into the shot for the hit), trans (transition into
     the shot), base (on/off: automatic exposure correction), exposure (stops)
     and warmth (log2 red/blue) nudges, kb (a photo's Ken Burns move: in, out,
-    left, right). Blank lines and anything after # are ignored. A file name with
+    left, right), turn (90|180|270 clockwise) and flip (h). Blank lines and anything after # are ignored. A file name with
     spaces or # in it goes in double quotes: "My Clip (1).MOV"  0.5  2.0
     """
     specs: list[ShotSpec] = []
@@ -1048,10 +1061,19 @@ def parse_shots(path: Path) -> list[ShotSpec]:
                     if val.lower() not in KB_MOVES:
                         raise SystemExit(f"{path}:{n}: kb must be {', '.join(KB_MOVES)}, got {val!r}")
                     spec.kb = val.lower()
+                elif key == "turn":
+                    if val not in TURNS:
+                        raise SystemExit(f"{path}:{n}: turn must be 0, 90, 180 or 270 "
+                                         f"(clockwise degrees), got {val!r}")
+                    spec.turn = int(val)
+                elif key == "flip":
+                    if val.lower() not in ("h", "off", "none"):
+                        raise SystemExit(f"{path}:{n}: flip must be h (mirror left-right) or off, got {val!r}")
+                    spec.flip = val.lower() == "h"
                 else:
                     raise SystemExit(f"{path}:{n}: unknown key {key!r} "
                                      "(speed, x, y, scale, zoom, trans, ramp, fx, grade, gsat, gcon, gwarm, gbri, blur, reverse, lut, "
-                                     "base, exposure, warmth, kb)")
+                                     "base, exposure, warmth, kb, turn, flip)")
             except ValueError:
                 raise SystemExit(f"{path}:{n}: bad value in {kv!r}")
         if spec.duration <= 0 or spec.speed <= 0 or spec.src_in < 0:
@@ -1097,6 +1119,14 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
             raise SystemExit(f"shot {idx + 1} (line {spec.line}): {spec.name!r} {why} "
                              f"of the {len(analyses)} input files")
         clip = hits[0]
+        if (spec.turn, spec.flip) != (getattr(clip, "turn", 0), getattr(clip, "flip", False)):
+            # The analysis has to be of the turned picture (cli analyses each
+            # file in the orientation its shots ask for): crop, subject, faces
+            # and horizon are all measured on it.
+            raise SystemExit(f"shot {idx + 1} (line {spec.line}): {spec.name} asks for "
+                             f"turn={spec.turn} flip={'h' if spec.flip else 'off'}, but the clip "
+                             f"was analysed at turn={getattr(clip, 'turn', 0)} "
+                             f"flip={'h' if getattr(clip, 'flip', False) else 'off'}")
         if clip.is_still:
             # A photo is one frame for as long as it is held: in= and speed= do
             # nothing, and its nominal 10 s length is no limit.

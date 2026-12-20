@@ -256,7 +256,7 @@ function useClip(i,it){const x=REEL.shots[i],c=clipOf(it.file);const sp=span(x),
  if(it.still){Object.assign(x,STUDIO.stillShot(STUDIO.asStill({file:it.file},it)))}
  else{let inn=Math.max(0,Math.min((c?c.dur:it.dur)-sp-0.05,it.start+Math.max(0,((it.end-it.start)-sp)/2)));
   Object.assign(x,{file:it.file,in:+inn.toFixed(3),x:it.vertical?null:0.5,scale:null,y:null});delete x.kb}
- if(was!=it.file){x.note=was?`replaced ${was} with ${it.file}`:"";delete x.fx}   // a new clip drops the old clip's note and look; another window of the same clip keeps them
+ if(was!=it.file){x.note=was?`replaced ${was} with ${it.file}`:"";delete x.fx;delete x.turn;delete x.flip}   // a new clip drops the old clip's note and look; another window of the same clip keeps them
  if(fitShot(x))toastLite(`${it.file} is too short for this shot at that speed: slowed to ${x.speed}x so it fits.`);storeReel()}
 // grow or shrink the reel at its end when the section length changes
 function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.map(x=>x.file));
@@ -276,11 +276,11 @@ function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.ma
 let HITS=null,HIT_HI=0;fetch("audio/hits.json").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(h=>{HITS=h;const v=[...h.v].sort((a,b)=>a-b);HIT_HI=v[Math.floor(v.length*0.85)];if(CAT.length)render()}).catch(e=>console.log("no hits.json",e));
 function onHit(g){if(!HITS)return false;const i=Math.round((g-HITS.t0)/HITS.step);for(let k=i-4;k<=i+4;k++)if(HITS.v[k]>=HIT_HI)return true;return false}
 let trayFilter="all";var dnd=null;
-const CONTENT=["file","in","x","y","scale","speed","zoom","note","fx","kb"];   // what travels with a clip; cut times, transitions and ramps stay with the music
+const CONTENT=["file","in","x","y","scale","speed","zoom","note","fx","kb","turn","flip"];   // what travels with a clip; cut times, transitions and ramps stay with the music
 function moveShot(from,to){const sh=REEL.shots,cont=sh.map(x=>{const o={};CONTENT.forEach(k=>o[k]=x[k]);o._mid=x.in+span(x)/2;return o});
  const [m]=cont.splice(from,1);cont.splice(to,0,m);
  const slowed=[];cont.forEach((o,i)=>{const x=sh[i],c=clipOf(o.file);CONTENT.forEach(k=>x[k]=o[k]);const sp=x.dur*(x.speed||1),cd=c?c.dur:o._mid*2;
-  x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;if(o.kb===undefined)delete x.kb;if(fitShot(x))slowed.push(i+1)});
+  x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;for(const k of ["kb","turn","flip"])if(o[k]===undefined)delete x[k];if(fitShot(x))slowed.push(i+1)});
  if(slowed.length)toastLite(`Shot ${slowed.join(", ")} slowed down so ${slowed.length>1?"they fit their clips":"it fits its clip"} in the new slot.`);
  sel=to;storeReel();load();render()}
 function toastLite(t){let el=document.getElementById("sbToast");if(!el){el=document.createElement("div");el.id="sbToast";document.body.appendChild(el)}

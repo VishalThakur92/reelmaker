@@ -231,10 +231,11 @@
       let e = this.vids.get(i);
       const c = this.clipOf(shot.file);
       if (!c) return null;
-      if (!e || e.file !== shot.file) {
+      // by copy, not file name: a turned or mirrored clip has its own copy (STUDIO.proxyOf)
+      if (!e || e.proxy !== c.proxy) {
         if (e) { e.v.pause(); e.v.removeAttribute("src"); e.v.load(); }
         const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = c.proxy;
-        e = { v, file: shot.file }; this.vids.set(i, e);
+        e = { v, file: shot.file, proxy: c.proxy }; this.vids.set(i, e);
       }
       return e.v;
     }

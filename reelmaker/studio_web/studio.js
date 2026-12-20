@@ -217,10 +217,25 @@
   // The browser copy of a catalogue file: proxy/<file minus extension>.mp4, or proxy/<file>.mp4 when
   // another file shares the stem (A.MOV and A.MP4), so each has its own. Same rule as studio.py proxy_name.
   const stemOf = f => String(f).replace(/\.[^./]+$/, "");
+  // A turned or mirrored clip's copy adds its orientation (proxy/IMG_1@t270.mp4, studio.py orient_tag).
   window.STUDIO.proxyOf = function (file, catalogue) {
     const s = stemOf(file).toLowerCase();
     const clash = (catalogue || []).some(i => i.file !== file && stemOf(i.file).toLowerCase() === s);
-    return "proxy/" + (clash ? file : stemOf(file)) + ".mp4";
+    const o = window.STUDIO.orientOf(file, catalogue);
+    const tag = (o.turn || o.flip) ? "@" + (o.turn ? "t" + o.turn : "") + (o.flip ? "h" : "") : "";
+    return "proxy/" + (clash ? file : stemOf(file)) + tag + ".mp4";
+  };
+  // A clip's orientation fix {turn: 0|90|180|270 clockwise, flip}: the first shot of the reel
+  // that sets "turn"/"flip" (the Shots page's Rotate/Mirror), else its catalogue entry.
+  // studio.py file_orients is the same rule; the build writes it as turn=/flip=.
+  const orientIn = d => { const t = typeof d.turn === "number" ? d.turn : 0; return { turn: [90, 180, 270].includes(t) ? t : 0, flip: d.flip === true || d.flip === "h" || d.flip === "H" }; };
+  const hasOrient = d => d && ("turn" in d || "flip" in d);
+  window.STUDIO.orientOf = function (file, catalogue, shots) {
+    if (!shots) { const r = window.STUDIO.reel(); shots = r && r.shots; }
+    const s = (shots || []).find(x => x && x.file === file && hasOrient(x));
+    if (s) return orientIn(s);
+    const e = (catalogue || []).find(i => i.file === file && hasOrient(i));
+    return e ? orientIn(e) : { turn: 0, flip: false };
   };
   window.STUDIO.pickedClips = function (catalogue) {
     let st = {};
@@ -229,8 +244,13 @@
     for (const it of catalogue) {
       const mark = st[it.id];
       if (mark !== "love" && mark !== "ok") continue;
-      const d = by[it.file] || (by[it.file] = { file: it.file, proxy: window.STUDIO.proxyOf(it.file, catalogue), dur: it.dur,
-        vertical: it.vertical, hdr: it.hdr, light: it.light, subject: it.subject, ids: [], windows: [], previews: [], love: false });
+      let d = by[it.file];
+      if (!d) {
+        const o = window.STUDIO.orientOf(it.file, catalogue);
+        d = by[it.file] = { file: it.file, proxy: window.STUDIO.proxyOf(it.file, catalogue), dur: it.dur,
+          vertical: !!it.vertical !== !!(o.turn % 180), hdr: it.hdr, light: it.light, subject: it.subject, ids: [], windows: [], previews: [], love: false };
+        if (o.turn || o.flip) Object.assign(d, o);
+      }
       d.ids.push(it.id); d.windows.push([it.start, it.end]); d.previews.push(it.clip); d.love = d.love || mark === "love";
       if (it.still) window.STUDIO.asStill(d, it);
     }

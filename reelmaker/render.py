@@ -501,6 +501,10 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
         parts.append(f"trim=start={src_a - seek:.4f}:end={src_b - seek:.4f}")
         parts.append(f"setpts=(PTS-STARTPTS)/{seg.speed:.6f}")
 
+    # Orientation fix (turn=/flip=) first: seg.width/height, the crop window and
+    # the roll were all measured on the turned picture. Nothing is added for an
+    # unturned shot, so its chain (and shot-cache key) is unchanged.
+    parts += vfx.orient_filters(seg.turn, seg.flip)
     if abs(win.roll) > 0.05:
         parts.append(f"rotate={math.radians(win.roll):.6f}:ow=iw:oh=ih:c=black")
     parts.append(f"crop={win.cw}:{win.ch}:{win.cx}:{win.cy}")
