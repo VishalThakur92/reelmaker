@@ -7,7 +7,9 @@ all the pixel work. See README.md for features, DEVELOPMENT.md for history.
 reference: architecture, file formats, the render/colour pipeline, the Studio,
 step-by-step recipes for extending the tool, the user's working rules, history
 and open issues. Every change must update the relevant section of the guide and
-its history log in the same commit.
+its history log in the same commit. `.githooks/pre-push` refuses pushes that
+change the tool without the guide; if `git config core.hooksPath` is not
+`.githooks` in this clone, set it before pushing. Never use `--no-verify`.
 
 ## Layout
 
