@@ -1022,8 +1022,8 @@ would fail with "music file not found") or `ready`.
 
 ### 9.5 Pages (`reelmaker/studio_web/`)
 
-Every page uses `<html data-theme="graphite">` and loads `studio.js` first in `<head>`, then
-`studio.css`; previewing pages also load `preview_fx.js`. `projects.html` does not load `studio.js`.
+Every page uses `<html data-theme="graphite">` and loads `theme.js` first in `<head>`, then `studio.js`, then
+`studio.css`; previewing pages also load `preview_fx.js`. `projects.html` loads `theme.js` but not `studio.js`.
 
 | Page | Step tab | Master section | What it does |
 |---|---|---|---|
@@ -1042,7 +1042,63 @@ Shared files:
   - `window.STUDIO` (`reel`, `setReel`, `pickedClips`, `proxyOf` (adds the orientation tag), `orientOf(file, catalogue[, shots])`, `isVertical(it, catalogue)`, `turnPoint`, `remapXY(x, y, fromOrient, toOrient)`, `warmProxies`, `save`, `pull`, `hoverPlay`, `hovering`, `watch`, `render`, `icon`, ...);
   - the Graphite top bar (`graphiteChrome`), render status polling, render menu, export dialog, toasts, conflict cards.
   - Page hooks: `window.studioExport()` and `window.studioRefresh(key)`.
-- `studio.css`: Graphite tokens (`--bg #141414`, `--ac #e8b04a` the one accent, `--bar-h 52px`, `--rail-w 0`), the z-index ladder, the responsive bar.
+- `studio.css`: Graphite tokens (`--bg #141414`, `--ac #e8b04a` the one accent, `--bar-h 52px`, `--rail-w 0`), the z-index ladder, the responsive bar,
+  and the light mode (see "Light and dark mode" below).
+- `theme.js` (`window.STUDIO_THEME`: `pref()`, `mode()`, `set(p)`, `button()`): see below.
+
+**Light and dark mode.** Dark is the default. The top bar has a small sun/moon icon button (`#studioTheme`, `.studio-theme-btn`,
+beside the ? button; on Projects it sits in the page header) that cycles **Dark -> Light -> System** (System follows the
+OS `prefers-color-scheme`, live, and is re-checked on focus). The choice is a browser setting, not part of a reel:
+localStorage `studio_theme` (`"light"`/`"system"`; absent = dark), which no `KEYS` predicate in `studio.js` matches, so it is
+never saved into `master.json`, never stashed with a project's edits and never marks a section unsaved (checked: toggling
+on every page leaves `STUDIO.dirty()` unchanged). `theme.js` runs in `<head>` before the body is parsed and sets
+`<html data-mode="dark|light">` (and `data-mode-pref`), so there is no flash of the other mode; another tab's change arrives
+through the `storage` event. It fires `studio-theme` on `window` when the mode changes.
+- Colours: `html[data-theme=graphite][data-mode=light]` in `studio.css` overrides the tokens only (`color-scheme: light`
+  too, for scrollbars and native controls). **Chrome colours must come from tokens**; tokens added for this:
+  `--line-3`/`--line-4`/`--line-5` (the old literal hover borders `#4a4a4a`/`#555`/`#666`), `--ac-hover`, `--ac-tx` (the accent
+  used as text: the accent itself in dark, a darker amber in light), `--bad-line`, `--shadow`, `--shadow-lg`, `--scrim`,
+  `--scrim-2`, `--scrim-player`, `--step-hover` (a hovered step tab: `--panel` in dark; `#efefef` in light, because white on
+  the near-white rail is 1.03:1 and hard to see, against 1.11 now and 1.12 in dark), and for canvases `--ink` (strongest
+  mark: white in dark, black in light) and `--paper` (label plates).
+- The player (`#studioWatch`, `STUDIO.watch()`) stays a dark theatre in light mode on purpose: the render is footage, and
+  a white frame around it changes how bright it looks. `--scrim-player` is `rgba(0,0,0,.85)` in both modes, and in light
+  mode `#studioWatch` re-declares the dark `--panel`/`--panel-2`/`--line`/`--line-2`/`--tx`/`--tx-2`, so its box, caption
+  row and Close button are the dark ones.
+- Footage is not chrome: video, preview canvases and look swatches keep their black stages and their own colours in both
+  modes, as do the `PFX` effects, the hook text and the crop mask. Labels laid over footage (shot numbers, "Photo",
+  "Hover to play", the filmstrip playhead, the Shots timeline tags) use `--media-tx`/`--media-tx-2`/`--media-mu`, which are
+  the same in both modes. The transitions cards' "Choose" chips and the picks' state dots stay dark scrims with white text.
+- Canvas: the storyboard waveforms read the tokens into `TH` (`readTH()`) and re-read and redraw on `studio-theme`
+  (beat lines `TH.ink + alpha`, label plates `TH.paper + alpha`, start/end text `TH.act`). Any new canvas that paints
+  chrome must do the same.
+- Contrast (WCAG 2 ratio). Worst case = the lowest over exactly these surfaces: `--bg`, `--rail`, `--panel`, `--panel-2`,
+  and the accent tint `--ac-soft` composited over `--bg`. The tint is used over `--bg` (look cards `.film.on`, storyboard
+  `.row .btn.on`, `#trayf span.on`) and over `--panel` (the song chooser's `.so.cur`, the Render dialog's checked `.opt`):
+  the parents' computed backgrounds were checked in the browser (the dialog's `.box` is `--panel` in `studio.css`). The
+  Shots window `.film .win` sits on footage. In light mode the tint over `--panel` is higher
+  than over `--bg` on every row; in dark it is lower (the tint over panel: `--mu` 3.77, `--bad` 3.90, `--ac-tx` 6.65,
+  predates light mode).
+
+| Pair | Dark | Light |
+|---|---|---|
+| `--tx` body text | 11.98 (15.59 on bg) | 14.15 (15.68 on bg) |
+| `--tx-2` supporting text | 5.81 | 7.55 |
+| `--mu` hints | 4.10 on the accent tint, 4.55 on panel-2 | 4.89 |
+| `--ac-tx` accent as text | 7.24 | 5.08 (5.15 on panel-2) |
+| `--bad` errors | 4.25 on the tint, 4.72 on panel-2 | 4.70 |
+| `--on-ac` on `--ac` (main button) | 9.49 (hover 10.72) | 4.98 (hover 6.10) |
+| `--ac` ring/fill against the surface (non-text, 3:1 needed) | 7.24 on the tint, 8.04 on panel-2 | 3.03 on the tint (3.07 on panel-2, 3.36 on bg) |
+
+  **Light mode: do not put the accent tint on `--panel-2`.** There the ring drops to 2.79, `--bad` to 4.32 and `--mu` to
+  4.49 (no page does it today). The light tint is `.10` alpha, not `.14`: at `.14` the ring on the tint over bg was 2.90
+  (a selected card on the page background). Darkening `--ac` instead (e.g. `#a86e10`, ring 3.27) was rejected: it takes
+  `--on-ac` on the main button down to 4.33, under 4.5.
+
+  Light tokens: bg `#f3f3f3`, rail `#fbfbfb`, panel `#ffffff`, panel-2 `#e9e9e9`, line `#dddddd`, line-2 `#c2c2c2`, tx `#1a1a1a`,
+  tx-2 `#474747`, mu `#636363`, ac `#b47812`, ac-soft `rgba(180,120,18,.10)`, ac-tx `#875600`, on-ac `#1a1204`, bad `#bd3127`,
+  step-hover `#efefef`. The dark `--mu` on the accent
+  tint (4.10) predates this and was left as it was.
 - `preview_fx.js` (`window.PFX`):
   - `Player` draws the reel on a canvas, mirroring renderer timing: head effects, centred blends of length `min(0.30, 0.6 × previous shot dur, 0.6 × this shot dur)` (`XFADE_DUR`, mirroring `edit._blend`), ramp keyframes, push-in 1.00 -> 1.04, motion blur, film LUT (trilinear), reverse.
   - Its per-shot video is cached by proxy name (not file), so a Rotate/Mirror on the Shots page swaps the picture at once.
@@ -1185,7 +1241,8 @@ Environment variables: `REELMAKER_REGISTRY`, `REELMAKER_REELS` (not read by `stu
 4. Add the `resolve_look` key, the `look_report` effective tuple entry, the `prepare_build` pass-through tuple, the `--look` help text, and `LOOK_FORMAT.md`.
 
 **Add a Studio page**
-1. Create `studio_web/<page>.html` (Graphite, `studio.js` in `<head>`).
+1. Create `studio_web/<page>.html` (Graphite, `theme.js` then `studio.js` in `<head>`; colours from the `studio.css` tokens
+   only, `--media-*` for text over footage, so it works in light and dark mode, 9.5).
 2. Add it to `studio.py` **`WEB_FILES`**.
 3. Add `PAGES` and `RAIL` entries (and an `ICON` if needed) in `studio.js`.
    - `PAGES` rows are `[file, masterSection|null, "N Label"]`. The section decides what Save writes and what `studioExport`
@@ -1440,7 +1497,8 @@ These are non-negotiable unless the user changes them.
   - **videos play only while hovered, never autoplay**;
   - steps as horizontal top-bar tabs;
   - big previews (the look preview at least as large as the main panel), compact settings;
-  - use the `studio.css` tokens.
+  - use the `studio.css` tokens;
+  - dark is the default; a light mode (same neutral chrome, one warm accent) is a top-bar switch (asked for 2026-12-20).
 - **Keep CPU low**: setup is one clip at a time at below-normal priority, previews are hover-to-play, and the shot cache keeps re-renders short.
 - **Change pages in the repo** (`reelmaker/studio_web/`), never in a project folder. Test on a sandbox, never on the user's live Studio or footage.
 - When asked, Claude fills the clip descriptions (`subject`, `cat`, `appeal`) in `clips.json`, and writes post texts into the master.
@@ -1509,6 +1567,8 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-20 | `c576e26` | Merged looks-pro into main. Smoke test on merged main: 8 s reel from the 7 test segments rendered OK (1080x1920, h264 yuv420p, bt709; HDR segment tone-mapped, exposure +0.07). Luma outside 16-235: 0.0155% of pixels above 235 (worst frame 0.165%), ~0 above 245, 0.103% below 16; pre-merge code on the same inputs 0.0012% / 0.059%, but the edit picked different shots (exposure analysis changed scores), so not a like-for-like comparison. |
 | 12-20 | `0c0c709` | **Music page Browse button** (branch `studio-song-picker`): the song chooser opens the browser's file dialog; the file is uploaded (`POST /api/song/upload`, streamed, 300 MB cap, audio checked by ffprobe) into `<project>/songs/` and analysed from there, so the master names a file that stays put. Chosen over a server-side tkinter dialog, which can open behind the browser, blocks a request thread until closed and does nothing for a Studio opened from another device. Same-named different files are kept side by side (`Trip Song (2).mp3`), identical ones reused. Checked on scratch copies of ShalliTibba (port 8890): first choice and Change song both analysed and loaded the storyboard (120 bpm file -> grid 119.80, 100 bpm -> 99.86; `song.json` `file` is the `songs/` copy); re-uploading the first file reused it (two files in `songs/`, MD5s equal to the sources); a text file named `.mp3` -> 400 "no audio" and nothing left behind; `../../evil.mp3` stored as `evil.mp3`; `con.mp3` -> `_con.mp3`; chunked -> 411; `Content-Length` 1 TB -> 413 at once; 1000 of 100000 bytes then hang-up -> 400 and no `.part`; foreign `Origin` 403; other project id 409; upload during a song job -> 409 with the file kept and listed. No console errors. Also: Change song no longer shows before a song exists. |
 | 12-20 | `9b3ec5d` | **Song picker review fixes** (branch `studio-song-picker`). (1) Early refusals of `/api/song/upload` (403, no project, other project 409, bad name, setup busy 409, legacy 400, failed copy) now read and drop the body before answering (`_skip_body`; 411/413 still close at once); the page also checks busy / other reel / legacy before sending and `x.onerror` tells "cut off" from "not running". (2) Songs inside the project folder are stored relative (`songs/<name>`, `song_ref` / `song_path`), so a moved, renamed or copied project still builds; `project_status` says `needs song` when the song file is gone. (3) Uploads refused for a legacy data folder or a `songs/` inside the footage, before the body is read. (4) Stale `.upload_*.part` (over an hour) deleted at project activation and at each upload; 60 s socket timeout -> 400 "the upload stalled". (5) Busy check before the body. (6) The same bytes as `audio/full.mp3` are refused under any name. (7) Dropped `close_connection = False` (HTTP/1.0). Measured on a scratch copy of the Adv test project (ports 8893/8894, own registry): 50 MB bodies with a wrong project id, name `..mp3`, `w.ogg`, foreign Origin and non-audio each got their JSON answer (409/400/400/403/400 in 0.03-0.6 s; before: ConnectionAbortedError 10053); 413 still aborts at once. In the browser pane: 50 MB `..mp3` -> "not a song file", wrong `STUDIO.project` -> "another reel open now (Fix)", a raw 50 MB XHR with a wrong id -> 409 JSON (before: "the Studio did not answer"). Upload of `Trip Song.mp3` -> master `shots.music.file`, `music.file`, `shots_state` and `song.json` all `songs/Trip Song.mp3`; `/api/songs` `current.file` equals the list's path (marked current); picking `Kick.mp3` from the list also stored `songs/Kick.mp3`. The project copied to `moved/Fix Renamed`: `prepare_build` `-m` = `moved/Fix Renamed/songs/Trip Song.mp3` (exists), status `ready`; an absolute `.../OldPlace/songs/Kick.mp3` resolved to the copy's `songs/Kick.mp3`; song deleted -> `needs song`. Legacy layout (footage/picker/master.json): 400 "songs cannot be added", no `songs/` in the footage folder (before: written there, then the song step failed). 5 MB of a declared 100 MB then silence: 400 "the upload stalled (no data for 60 s)" at 60.02 s, `.part` removed; server killed mid-upload left a 5 MB `.part`, aged 2 h -> removed at the next start, a fresh one kept. During a song job a 143 MB `Long Mix.wav` -> 409 in 0.13 s, nothing stored (before: stored in full, then 409); the page says "The Studio is busy". `audio/full.mp3` uploaded as `full.mp3` and as `My Song.mp3` -> 400 "the Studio's own copy", nothing stored. |
+| 12-20 | `8f4f9d1` | **Studio light mode** (branch `studio-light-mode`, worktree `reelmaker-theme`). New `studio_web/theme.js` (in `WEB_FILES`, first in every page's `<head>`, Projects too): Dark (default) / Light / System toggle in the top bar and on Projects, stored in localStorage `studio_theme` (not a section key: never saved, never unsaved), applied before first paint. `studio.css` light token set; every chrome literal in the pages routed through tokens (new `--line-3..5`, `--ac-hover`, `--ac-tx`, `--bad-line`, `--shadow*`, `--scrim*`, `--ink`, `--paper`, `--media-*`); storyboard waveforms re-read the tokens on `studio-theme`. Contrast table in 9.5. Tested in headless Edge at 1440x900 against a copy of ShalliTibba (served on 8896/8897, registry in scratch): all 8 pages in both modes, no console errors from the change (the only messages, "Blocked attempt to show a beforeunload panel", come from the storyboard's automatic music section and appear with the old code too). **Dark is pixel-identical** to the base commit `45b23aa` on every page except the 12x12 toggle icon (and the ? icon moving 38 px left): 0 changed pixels outside that area, also on the storyboard with a waveform. Built-in browser: the toggle persists across pages and reloads, System follows an emulated light/dark scheme at load, the waveform recolours on toggle (overview wave 138 -> 99 grey), and `STUDIO.dirty()` is unchanged by toggling. |
+| 12-20 | `aab2894` | **Light-mode review fixes** (branch `studio-light-mode`). Step tabs: new `--step-hover` (light `#efefef`, 1.11:1 on the rail; white was 1.03:1, only the text changed). Player: `--scrim-player`, and the player stays a dark theatre in light mode (dark tokens re-declared on `#studioWatch`), instead of a white frame on near-black. Light `--ac-soft` alpha .14 -> .10: the ring on the tint over bg was 2.90:1, now 3.03 (the review's `#a86e10` accent would have put text on the main button at 4.33); contrast table now names its surfaces, lists the tint over panel, and says not to put the tint on panel-2 in light mode (ring 2.79). Checked on a copy of ShalliTibba (8897, registry in scratch), built-in browser and headless Edge, both modes: hovered Clips tab 239 grey light / 27 dark; player box 27 grey on .85 black in both; the tint sits on bg (look cards, storyboard buttons and tray filters) or panel (song chooser) only; no new console messages. Dark screenshots against the previous commit: 0 changed pixels on 6 pages, the rest only a timestamp and video thumbnails. |
 
 ### Approaches tried and rejected (summary)
 

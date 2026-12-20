@@ -696,6 +696,8 @@
       `<button class="btn" id="studioExportBtn" title="Export files for Instagram or for keeping">${ico("up")}<span class="lbl">Export</span></button>` +
       `<button class="btn primary" id="studioRenderBtn" title="Render the reel to watch here: quick preview or best quality">${ico("play")} Render ${ico("chev")}</button>`;
     document.body.prepend(bar);
+    // light / dark (theme.js): a small icon button beside the help button
+    if (window.STUDIO_THEME) { const tb = window.STUDIO_THEME.button(); tb.id = "studioTheme"; document.getElementById("studioRender").before(tb); }
     if (help) {
       const hb = document.getElementById("studioHelp");
       const show = on => { document.querySelectorAll(".help").forEach(h => h.hidden = !on); hb.setAttribute("aria-expanded", on ? "true" : "false"); hb.classList.toggle("on", on); };

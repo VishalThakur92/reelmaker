@@ -1,9 +1,9 @@
-<!DOCTYPE html><html data-theme="graphite"><head><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Shots</title>
+<!DOCTYPE html><html data-theme="graphite"><head><script src="theme.js"></script><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Shots</title>
 <link rel="stylesheet" href="studio.css">
 <style>
 /* controls */
 select,input[type=text],input[type=number]{height:32px;background:var(--panel-2);color:var(--tx);border:1px solid var(--line-2);border-radius:var(--r);padding:0 8px;font:13px var(--font);min-width:0}
-select:focus,input[type=text]:focus{border-color:#4a4a4a;outline:none}select:disabled{opacity:.5}
+select:focus,input[type=text]:focus{border-color:var(--line-3);outline:none}select:disabled{opacity:.5}
 input[type=range]{flex:1;min-width:120px;accent-color:var(--ac)}input[type=range]:disabled{opacity:.4}
 .val{font:500 12px var(--font);font-variant-numeric:tabular-nums;color:var(--tx-2);min-width:64px}
 kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-2);border-radius:4px;padding:0 5px;color:var(--tx)}
@@ -19,7 +19,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .stage{position:relative;height:calc(var(--work-h) - 108px);aspect-ratio:9/16;background:#000;border-radius:12px;overflow:hidden;flex:0 0 auto}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;background:#000}
 .stage #pv{visibility:hidden}.stage.reel #pv{visibility:visible}
-.stage .hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,.6);color:var(--tx-2);font-size:11px;line-height:18px;padding:0 8px;border-radius:9px;pointer-events:none;white-space:nowrap;transition:opacity .15s}
+.stage .hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(0,0,0,.6);color:var(--media-tx-2);font-size:11px;line-height:18px;padding:0 8px;border-radius:9px;pointer-events:none;white-space:nowrap;transition:opacity .15s}
 .stage[data-hover] .hint,.stage.reel .hint{opacity:0}
 .pv{display:flex;gap:6px;margin-top:8px}.pv .btn{flex:1;justify-content:center;padding:0 8px}
 .clock{font:500 12px var(--font);font-variant-numeric:tabular-nums;color:var(--mu)}
@@ -34,8 +34,8 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .strip img{width:100%;height:84px;object-fit:cover;display:block;background:var(--panel-2);border-radius:6px;box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
 .strip .s:hover img{box-shadow:0 0 0 2px var(--line-2)}
 .strip .s.sel img{box-shadow:0 0 0 2px var(--ac)}
-.strip .n{position:absolute;top:4px;left:4px;font-size:10px;line-height:16px;background:rgba(0,0,0,.66);color:var(--tx);padding:0 5px;border-radius:4px}
-.strip .tr{position:absolute;top:22px;left:4px;z-index:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:15px;background:rgba(0,0,0,.66);color:var(--tx-2);padding:0 4px;border-radius:4px}
+.strip .n{position:absolute;top:4px;left:4px;font-size:10px;line-height:16px;background:rgba(0,0,0,.66);color:var(--media-tx);padding:0 5px;border-radius:4px}
+.strip .tr{position:absolute;top:22px;left:4px;z-index:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:15px;background:rgba(0,0,0,.66);color:var(--media-tx-2);padding:0 4px;border-radius:4px}
 .strip .tr.rp{top:auto;bottom:10px}
 .times{display:flex;justify-content:space-between;font-size:11px;color:var(--mu);margin-top:4px}
 /* the selected shot's source clip */
@@ -73,7 +73,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .film .h{position:absolute;top:0;bottom:0;width:12px;cursor:ew-resize;background:var(--ac)}.film .h.l{left:-7px;border-radius:4px 0 0 4px}.film .h.r{right:-7px;border-radius:0 4px 4px 0}
 .film .h::after{content:"";position:absolute;top:50%;left:4px;width:3px;height:18px;margin-top:-9px;border-left:1px solid var(--on-ac);border-right:1px solid var(--on-ac)}
 /* the playhead: the page header's .ph class is shared, so undo its layout here */
-.film .ph{display:block;margin:0;position:absolute;top:0;bottom:0;width:2px;background:var(--tx);pointer-events:none;box-shadow:0 0 3px #000}
+.film .ph{display:block;margin:0;position:absolute;top:0;bottom:0;width:2px;background:var(--media-tx);pointer-events:none;box-shadow:0 0 3px #000}
 .film .win .clear{position:absolute;inset:0;backdrop-filter:brightness(1.8);pointer-events:none}
 .ruler{position:relative;height:16px;font-size:10px;color:var(--mu)}.ruler span{position:absolute;transform:translateX(-50%)}
 .nudge .btn{height:28px;padding:0 8px;font-size:12px}.nudge .val{text-align:center;color:var(--tx)}
@@ -87,7 +87,7 @@ details.more>summary .ico{width:14px;height:14px;flex-basis:14px;transition:tran
 details.more[open]>summary .ico{transform:none}
 details.more>summary:hover{color:var(--tx)}
 details.more>summary .mut{font-weight:400;font-size:12px}
-.warmnote{position:fixed;bottom:16px;right:16px;max-width:380px;background:var(--panel);border:1px solid var(--line-2);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--tx-2);z-index:99;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.warmnote{position:fixed;bottom:16px;right:16px;max-width:380px;background:var(--panel);border:1px solid var(--line-2);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--tx-2);z-index:99;box-shadow:var(--shadow)}
 </style></head><body>
 <div class="ph">
  <div><h1>Shots</h1><div class="sub" id="tlinfo"></div></div>
