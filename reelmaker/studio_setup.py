@@ -4,8 +4,8 @@
     run_setup(project_dir, steps=None, progress=print, quick=False)
     run_song(project_dir, path, progress=print)
 
-Steps, in order: scan (probe the footage: videos, and photos unless the
-project turns them off), analyse (two 3 s windows per clip, one hold per
+Steps, in order: scan (probe the footage: videos, and photos when
+project.json has "photos": true), analyse (two 3 s windows per clip, one hold per
 photo, scene light), loops (270x480 preview loops; a photo's is a Ken Burns
 move), demos (transition demos), song (beat grid, bar kinds, drops, presets,
 hits, pacing demos). Every step skips
