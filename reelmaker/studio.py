@@ -1426,6 +1426,33 @@ def project_public(info: dict) -> dict:
             "legacy": bool(info.get("legacy"))}
 
 
+CODE_DIR = Path(__file__).resolve().parent.parent     # the checkout this Studio runs from
+ICON_FILE = CODE_DIR / "launcher" / "reelmaker.ico"
+STARTED = time.time()
+
+
+def code_stamp(code_dir: Path = CODE_DIR) -> int:
+    """The newest modification time (whole seconds) of the Studio's code: reelmaker/*.py and
+    reelmaker/studio_web/*. launcher/studio_launcher.ps1 computes the same over the same files,
+    so a Studio started before the code last changed (a pull, a merge) shows as out of date."""
+    files = list((code_dir / "reelmaker").glob("*.py")) + list((code_dir / "reelmaker" / "studio_web").glob("*"))
+    return int(max((f.stat().st_mtime for f in files if f.is_file()), default=0))
+
+
+CODE_STAMP = code_stamp()
+
+
+def about() -> dict:
+    """What /api/about reports: the checkout and code stamp this Studio started with, and
+    whether any project has a render, export or setup running (the launcher only restarts
+    an out-of-date Studio when nothing is)."""
+    with Studio.lock:
+        datas = list(Studio.renderers) + list(Studio.jobs)
+    busy = [b for d in datas for b in (Studio.busy(d), Studio.setup_running(d)) if b]
+    return {"code_dir": str(CODE_DIR), "code_stamp": CODE_STAMP, "started": round(STARTED),
+            "pid": os.getpid(), "busy": ", ".join(busy) or None}
+
+
 class Studio:
     """The one Studio process: which project is active, one Renderer per data folder
     (made when first needed), and the setup jobs running in the background."""
@@ -2182,10 +2209,15 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _get(self):
         route = self.path.split("?")[0]
-        if route == "/favicon.ico":                 # no icon: say so quietly (a 404 shows as a console error)
-            self.send_response(204)
-            self.end_headers()
+        if route == "/favicon.ico":                 # the launcher's icon; none: say so quietly (a 404 is a console error)
+            if ICON_FILE.is_file():
+                self._send_bytes(ICON_FILE, "image/x-icon")
+            else:
+                self.send_response(204)
+                self.end_headers()
             return
+        if route == "/api/about":                   # for launcher/studio_launcher.ps1: is this the latest code, is it busy
+            return self._json(200, about())
         if self._get_projects(route):
             return
         pg = self._page(route)

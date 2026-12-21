@@ -131,8 +131,33 @@ was reported) or 2 (no inputs; help is printed). `-V` prints `reelmaker/__init__
 
 ### Launching the Studio
 
-- Double-click `Reelmaker Studio.bat` in the repo root. It runs `cd /d "%~dp0"`, then
-  `python -m reelmaker.studio serve %*`, then `pause`. With no arguments it opens the **Projects page**.
+- **The user's way: the "Reelmaker Studio" icon** (taskbar, Start menu, Desktop). `launcher/install_shortcut.ps1`
+  makes the Desktop and Start-menu shortcuts (`powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle
+  Minimized -File launcher\studio_launcher.ps1`, icon `launcher/reelmaker.ico`); the user pins one to the taskbar
+  (right-click > Pin to taskbar: Windows 11 offers scripts no pin verb, checked). Run the installer through a real
+  terminal (the user's, or `run_in_terminal`): the desktop app virtualises `%APPDATA%`, where the Start menu lives.
+  `Reelmaker Studio.bat` now runs the same launcher (`%*` becomes `-Project`).
+- **`launcher/studio_launcher.ps1`** (`-Project <folder>`, `-Port 8765`, `-NoBrowser` for tests), so a click always
+  gives the latest Studio (a Studio left running from an old worktree once failed a render with old code):
+  1. On `main` with no uncommitted changes to tracked files: `git pull --ff-only origin main` (no prompts,
+     10 s low-speed limit; offline or diverged = skipped quietly).
+  2. A Studio already on the port: `GET /api/about` (`studio.about()`: `code_dir`, `code_stamp`, `started`, `pid`,
+     `busy`). Same checkout and same `code_stamp` (the newest whole-second mtime of `reelmaker/*.py` and
+     `studio_web/*`; `studio.code_stamp()` and the script's `Get-CodeStamp` agree) = current: open the browser, exit.
+  3. Otherwise out of date (another checkout, older code, or a Studio too old to answer `/api/about`; the port's
+     owner must have `reelmaker.studio` in its command line, else "port used by another program"). If it is busy
+     (`about.busy`: a render/export or setup in any project; old Studios: `/api/render` rendering or queued,
+     `/api/setup` running) it is left alone and opened. If idle, the python process is stopped, and its console
+     too when that is a `Reelmaker Studio.bat`/launcher window; then it waits for the port to be free.
+  4. `python -m reelmaker.studio serve <most recently opened project in the registry> --port`: the window is the
+     Studio (closing it stops the Studio); an error exit waits for Enter.
+  Tested on ports 8920/8921 with a scratch registry: an old-code Studio (no `/api/about`) was replaced; a second
+  click on a current one only opened it; touching `studio_web/studio.css` made it restart; a fake busy out-of-date
+  Studio was left running.
+- `launcher/make_icon.py` draws the icon (graphite tile, a 9:16 frame in the accent `#e8b04a` with sprocket
+  holes and a play mark; bolder and without holes under 40 px; 16-256 px in one .ico; a 512 px preview PNG,
+  git-ignored). The Studio serves the .ico as the browser-tab favicon (`ICON_FILE`).
+- The old direct form: `python -m reelmaker.studio serve %*` with no arguments opens the **Projects page**.
   Closing the window stops the Studio, and an atexit hook kills any running render.
 - Or use the module directly:
   - `python -m reelmaker.studio serve [root] [--port 8765] [--no-browser]`
@@ -1724,6 +1749,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-20 | (data, guide) | **Turned clips lost their crop box**: ShalliTibba's `clips.json` had `vertical: false` on the 9 entries of the four `turn: 270` clips (set by hand to the turned shape), so `STUDIO.isVertical` swapped it again and the Shots page treated landscape pictures as 9:16 and hid the crop. Fixed in the data by copying `vertical` back from scan.json; section 9.4 now states that `vertical` is always the unturned picture's. |
 | 12-20 | `dd10655` | **Ramped shots past their clip's end** (branch `studio-ramp-span`, worktree `reelmaker-ramp`). A Studio render of ShalliTibba failed after the analysis with `shot 12: IMG_4490.MOV needs 1.27s of source from 33.94s for a bounce ramp; the clip is 34.98s long`, and the page said only "Render failed". Cause: the Shots and Storyboard pages took a shot's source as `dur × speed` (1.00 s) whatever its ramp (1.27 s for bounce@0.26), so the filmstrip, drags, nudges, clip swaps and ramp toggles let a ramp run 0.23 s past the end; `reconcile_reel` guessed `× 1.5`. Fix, one ramp maths: `studio.js` `STUDIO.rampKeyframes/rampSpan/srcSpan/rampTail/maxIn/fitRamp` (bit-identical to `motion.keyframes`/`source_span` and `studio.src_span`/`ramp_tail` on 3000 random shots; `preview_fx.js` and `transitions.html` use it instead of their own copies), used by every span and clamp on both pages, ramp/hit/transition changes, clip swaps, `fitReel`, Apply and `reconcile_reel`; a placement the build would refuse is moved on load with a note. Engine: `motion.ramp_fit` (shared fit test), clearer error, `edit.ramp_shortfalls` + `studio.ramp_problems`: a build pre-check that stops before linking or analysing with the shot, the footage missing and the fix (agrees with `resolve_ramps` on 900 of 900 random shot lists; its suggested in-point builds and is tight to 1 ms). Camera cuts: a shot list's segments end at the file's end (`shot_end` = duration), so no Studio ramp is limited by a detected cut and the pages need no cut data. Render failures now carry an id and the pages show the reason in a toast once (and on a click on the chip). Tested on a scratch copy of ShalliTibba: before, the dry run failed in the engine; after, the pre-check failed in 1.7 s with the message above, the Shots page moved shot 12 to 33.69 s with a note, the render error toast showed the message, and the saved copy (with a crossfade into shot 13, in-point then 33.36 s) dry-ran clean. Not done: a real render (one ffmpeg at `-threads 4` is not reachable through the CLI's worker split). |
 | 12-20 | `df369e2` | **Ramp-span review fixes** (branch `studio-ramp-span`). (1) A hit-less ramp passed the pre-check and failed in the engine (V2 master: smash, in 33.997 s, `0.05s is missing`): `edit.ramp_shortfalls` now checks it at the hit the engine could pick that needs the most (`worst_hit`, 25-75% and 45%), and the message says the hit is unset; `STUDIO.fitRamp` writes a missing hit (45%) so the build plays what the pages checked (600/600 hit-less shot lists agree with the engine at every beat). (2) Storyboard `fitReel` grew the last shot without re-fitting the ramp before it, whose blend tail grows with the next shot's length (0.01 s past the clip): `rampFitsAt` checks both ramps, `refitAround` re-fits shot i-1. (3) The Shots page's load-time ramp fit stays in memory (Keep it link, or any edit, stores it), so Discard comes clean. (4) Hit slider, preset and next-shot blend changes fit from the in-point the user chose (`RAMP_ORIG`), so going back restores it. (5)/(6) Shots without a ramp keep the old clamp and warning thresholds; the Storyboard shrink path re-fits only ramped shots. (7) `rampTail`'s upper bound documented as deliberate (9.5). (8) The pre-check rounds the missing footage as the engine does. (9) `fitRamp` notes when moving a shot costs the blend into it its footage. Tested on a scratch copy (port 8913): Discard clean after load, slider/preset/blend return, storyboard grow fixed placement builds, saved fit dry-runs. |
+| 12-21 | (this commit) | **One-click launcher**: `launcher/` (`studio_launcher.ps1`, `install_shortcut.ps1`, `make_icon.py`, `reelmaker.ico`); `Reelmaker Studio.bat` runs the launcher. The Studio gains `GET /api/about` (`about()`, `code_stamp()`, `CODE_DIR`) and serves the icon as its favicon. The launcher updates main, opens a current Studio, restarts an idle out-of-date one (another checkout or older code), leaves a busy one alone, and starts the most recent project. See 2, Launching the Studio. |
 
 ### Approaches tried and rejected (summary)
 

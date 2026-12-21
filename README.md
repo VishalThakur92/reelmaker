@@ -401,9 +401,11 @@ Kept clip sound now ramps over 15 ms at every cut, so hard cuts do not click.
 ## Studio: browser consoles and a master file
 
 `reelmaker.studio` serves the browser consoles for any reel and keeps every decision
-in one file per reel. Double-click **Reelmaker Studio.bat** (repo root) for the
-Projects page: open a reel, or **New reel** with a name and a footage folder (and
-optionally a song). Or from a terminal:
+in one file per reel. Click the **Reelmaker Studio** icon (taskbar, Start menu or
+Desktop; `launcher\install_shortcut.ps1` makes it) or double-click **Reelmaker Studio.bat**
+(repo root): it updates to the latest version, restarts an out-of-date Studio that is idle,
+and opens your most recent reel. On the Projects page you can open another reel, or
+**New reel** with a name and a footage folder (and optionally a song). Or from a terminal:
 
 ```
 python -m reelmaker.studio new D:/Trips/Ladakh --name Ladakh [--music song.mp3]
