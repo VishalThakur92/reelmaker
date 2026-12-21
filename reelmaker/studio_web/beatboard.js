@@ -194,20 +194,20 @@
     let A = r4(a - s0), B = r4(b - s0); if (A < EPS) A = 0; if (B > T - EPS) B = T;
     const it = shots.map((x, k) => ({ x: clone(x), st: P[k], en: P[k + 1], st0: P[k], k }));
     const before = it.filter(o => o.st < A - EPS), part = it.filter(o => o.st >= A - EPS && o.st < B - EPS), after = it.filter(o => o.st >= B - EPS);
-    const notes = [];
+    const notes = [], edges = [];   // what changes past the part's edges (song times), for the notes
     const lp = part[part.length - 1];
     if (lp && lp.en > B + EPS) {
-      if (lp.en - B >= MIN - 1e-6) { part.pop(); after.unshift({ x: contFrom(lp.x, B - lp.st, ctx), st: B, en: lp.en }); }
-      else if (after.length) { const n1 = after[0]; n1.x = growBack(n1.x, n1.st - B, ctx); n1.st = B; lp.en = B; }
+      if (lp.en - B >= MIN - 1e-6) { part.pop(); after.unshift({ x: contFrom(lp.x, B - lp.st, ctx), st: B, en: lp.en }); edges.push({ kind: "end", at: r4(s0 + B) }); }
+      else if (after.length) { const n1 = after[0]; edges.push({ kind: "back", from: r4(s0 + n1.st), to: r4(s0 + B) }); n1.x = growBack(n1.x, n1.st - B, ctx); n1.st = B; lp.en = B; }
       else { B = T; lp.en = T; }
     }
     const L = before[before.length - 1];
     // a shot from before the part keeps its start with the music: its tail is cut (or the one before it grows) to A
     const tailTo = (o, en) => { resize(o.x, r4(en - o.st), ctx); o.en = en; };
     if (L && L.en > A + EPS) {
-      if (L.en > B + EPS) after.unshift({ x: contFrom(L.x, B - L.st, ctx), st: B, en: L.en });
+      if (L.en > B + EPS) { after.unshift({ x: contFrom(L.x, B - L.st, ctx), st: B, en: L.en }); edges.push({ kind: "end", at: r4(s0 + B) }); }
       if (A - L.st >= MIN - 1e-6) tailTo(L, A);
-      else { before.pop(); if (L.en <= B + EPS) part.unshift(L); const L2 = before[before.length - 1]; if (L2) tailTo(L2, A); else A = 0; }
+      else { before.pop(); if (L.en <= B + EPS) part.unshift(L); const L2 = before[before.length - 1]; if (L2) { edges.push({ kind: "gone", at: r4(s0 + L.st) }); tailTo(L2, A); } else A = 0; }
     }
     const ins = inner.map(t => r4(t - s0)).filter(p => p > A + MIN - 1e-6 && p < B - MIN + 1e-6).sort((x, y) => x - y);
     const S = [A]; for (const p of ins) if (p - S[S.length - 1] >= MIN - 1e-6) S.push(p);
@@ -237,7 +237,7 @@
     if (missing) return { ok: false, need: n - m, missing, slots: n, was: m };
     const fin = o => { o.x.dur = r4(o.en - o.st); return o.x; };
     const res = [...before.map(fin), ...out, ...after.map(fin)].filter(x => x.dur > 0.0005);
-    return { ok: true, shots: res, leaving: part.slice(n).map(o => o.x.file), added: Math.max(0, n - m), slots: n, was: m, notes };
+    return { ok: true, shots: res, leaving: part.slice(n).map(o => o.x.file), added: Math.max(0, n - m), slots: n, was: m, notes, edges };
   }
   // a cut at song time t: the shot under it splits; the piece after it is the next pick, or the same clip
   function splitAt(shots, s0, t, ctx) {
@@ -476,7 +476,14 @@
     if (blends.length) notes.push(`Shot${blends.length > 1 ? "s" : ""} ${blends.join(", ")}: the blend into ${blends.length > 1 ? "them is" : "it is"} long for so short a shot (${xf.toFixed(2)} s blend).`);
     return [...moved, ...[...new Set(notes)]];
   }
-  function finish(res, before) { if (!res.ok) return res; res.notes = (res.notes || []).concat(fitAll(res.shots, before)); res.after = positions(res.shots).slice(1, -1).map(p => M.s0 + p); return res; }
+  // a re-cut part reaches past its edges when a shot crosses one (fillPart): say so, the summary counts its own part only
+  function edgeTx(edges) {
+    return [...new Map((edges || []).map(g => [JSON.stringify(g), g])).values()].map(g =>
+      g.kind === "end" ? `New cut at ${whereTx(g.at)}, where the next part starts: the shot running past the part's end is cut there`
+      : g.kind === "back" ? `The cut at ${whereTx(g.from)} moves ${ms(g.from - g.to)} ms earlier, to where the next part starts (${whereTx(g.to)}): the piece of the shot running past the part's end would be under ${MIN} s`
+      : `The cut at ${whereTx(g.at)} goes (under ${MIN} s before the part): the shot before it grows to the part's start`);
+  }
+  function finish(res, before) { if (!res.ok) return res; res.notes = edgeTx(res.edges).concat(res.notes || [], fitAll(res.shots, before)); res.after = positions(res.shots).slice(1, -1).map(p => M.s0 + p); return res; }
   // a refusal for want of clips: how many more the edit needs, and how many unused picks there are (counted before
   // the attempt, which uses them up), and how many of those are long enough
   function needTx(need, left, missing) {
@@ -532,13 +539,13 @@
     const u = takeUse(take); if (!u.kept.length) return { ok: false, why: "No taps to use." };
     const R = SB.REEL; if (!R.shots.length) return { ok: false, why: "The reel has no shots yet: pick a pattern first." };
     const before = clone(R.shots), c = ctx(), left = c.left();
-    let sh = before, was = 0, now = 0, leaving = [], notes = [], need = 0, missing = 0;
+    let sh = before, was = 0, now = 0, leaving = [], notes = [], edges = [], need = 0, missing = 0;
     for (const q of u.per) { const p = M.parts[q.k], res = fillPart(sh, M.s0, p.t0, p.t1, q.inner, c);
       if (!res.ok) { need += res.need; missing += res.missing; continue; }
-      need += res.added; sh = res.shots; was += res.was; now += res.slots; leaving = leaving.concat(res.leaving); notes = notes.concat(res.notes); }
+      need += res.added; sh = res.shots; was += res.was; now += res.slots; leaving = leaving.concat(res.leaving); notes = notes.concat(res.notes); edges = edges.concat(res.edges); }
     if (missing) return { ok: false, why: needTx(need, left, missing).replace(", or choose a slower pattern", ", or tap fewer cuts"), bad: true };
     const bars = u.per.map(q => `${M.parts[q.k].a + 1}–${M.parts[q.k].b}`).join(", "), head = ` · ${now} shots (was ${was})`;
-    return finish({ ok: true, shots: sh, leaving, notes, text: `Uses the taps in bars ${bars}${head}${leaveTx(leaving, false)}`, done: `Taps used in bars ${bars}${head}${leaveTx(leaving, true)}` }, before);
+    return finish({ ok: true, shots: sh, leaving, notes, edges, text: `Uses the taps in bars ${bars}${head}${leaveTx(leaving, false)}`, done: `Taps used in bars ${bars}${head}${leaveTx(leaving, true)}` }, before);
   }
   // Undo holds the reel's shots only. Board edits never change the reel's length or its music, and a Song section
   // edit (start, length, preset) clears the stack (pageEdit), so a shot list is always restored under the start it
@@ -859,10 +866,13 @@
     };
     // a drag ends in a click on whatever is under the pointer (the dot it started on removes its cut on click):
     // the click after a drag is swallowed (dragClick, a capture listener), whether or not the drag moved the cut
-    const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); tip();
+    // A release back where the press was (under 4 px, as a drag starts) cancels: the drop would snap an off-beat cut
+    // onto a beat up to half a beat away (86.004 -> 85.810) and mark the reel unsaved.
+    const up = ev => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); tip();
       const d = drag; drag = null;
       if (d && d.moved) { dragged = true; setTimeout(() => { dragged = false; }, 0); }
-      if (d && d.moved && d.t != null && Math.abs(d.t - d.t0) > 1e-4) apply(planMove(k, d.t));
+      const back = d && ev && Math.abs(ev.clientX - d.x0) < 4;
+      if (d && d.moved && !back && d.t != null && Math.abs(d.t - d.t0) > 1e-4) apply(planMove(k, d.t));
       else if (d && d.moved) { renderMarks(hoverPrev); renderMeter(); } };
     addEventListener("pointermove", mv); addEventListener("pointerup", up);
   }
@@ -938,7 +948,8 @@
   // the section's, or from where T was pressed), go (where recording starts: from, or where a paused take resumes),
   // taps (song times, the tap delay taken off), snap, running, stopped (where it was stopped)}.
   // Within 80 ms of a beat a tap goes onto it. A tap outside [from, to), or under 0.4 s from its part's start or end
-  // (both cuts already), is drawn but not used, with the reason; it never re-cuts another part.
+  // (both cuts already), is drawn but not used, with the reason; no tap re-cuts another part. (A shot crossing the
+  // part's edge is cut there, or the next part's first cut moves back to it: fillPart, said in the notes, edgeTx.)
   function tapsOf(tk) {
     const x = snapTaps(tk.taps, M.BT, { snap: tk.snap }), whole = !(tk.part >= 0), P0 = whole ? null : M.parts[tk.part];
     for (const y of x) {
@@ -969,6 +980,12 @@
   // fly: T while the music plays: record from here (to the selected part's end, or from its start if it is still to
   // come; else to the reel's end). Otherwise play the part (or the section) with a bar of count-in.
   function startTake(k, fly) {
+    // a take holding taps is never replaced (Tap it or 6 on any part, also after measuring): the same part's paused
+    // take carries on, as T does; otherwise "Use taps, Retake (R) or Discard it before a new take"
+    if (take && take.taps.length) {
+      if (!take.running && k === take.part && take.stopped != null && take.stopped < take.to - 0.05) resumeTake(); else heldTake();
+      return;
+    }
     if (tapDelay() == null && !skipMeasure) { measure(true, () => startTake(k, fly && SB.playing)); return; }
     hoverPlay(null); lastKey = -Infinity;
     const snap = take ? take.snap !== false : true;

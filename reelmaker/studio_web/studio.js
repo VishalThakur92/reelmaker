@@ -165,6 +165,24 @@
     if (localStorage.getItem("studio_loaded_" + s) === stamp(M[s]) && sameState(s, saved)) continue;   // already in sync
     putBack(s, M[s]);
   }
+  // A regrid (song.json "regrid": a newer beat tracker remade the grid, and the server moved a music start that sat on
+  // the old one) cannot reach unsaved edits in this browser. Edits made before it (their section loaded from an older
+  // save) that still start within 2 ms of the old start follow it here, and stay unsaved: saving them put the old
+  // start back (or left the reel and the music section disagreeing). The server does the same on save (follow_regrid).
+  let regridMoved = null;
+  const preRegrid = ["music", "shots"].filter(s => M[s] && localStorage.getItem(dirtyKey(s)) && localStorage.getItem("studio_loaded_" + s) !== stamp(M[s]));
+  if (preRegrid.length) try {
+    const x = new XMLHttpRequest(); x.open("GET", "/api/song", false); x.send();
+    const R = x.status === 200 ? (JSON.parse(x.responseText) || {}).regrid : null;
+    if (R && isFinite(R.from) && isFinite(R.to)) {
+      const near = o => o && typeof o.start === "number" && Math.abs(o.start - R.from) < 0.002;
+      for (const k of preRegrid.flatMap(s => s === "music" ? ["music_sec", "mal4_sec"] : ["shots_state"])) {
+        let v = null; try { v = JSON.parse(localStorage.getItem(k) || "null"); } catch (e) {}
+        const o = k === "shots_state" ? v && v.music : v;
+        if (near(o)) { o.start = R.to; orig.call(localStorage, k, JSON.stringify(v)); regridMoved = R; }
+      }
+    }
+  } catch (e) {}
 
   // mark a section dirty whenever any page writes one of its keys
   // Browser storage is shared by every tab. Once a page of another project has loaded (it put this
@@ -1028,7 +1046,14 @@
       if (e.key && sectionOf(e.key) && window.studioRefresh) window.studioRefresh(e.key); paint(); });
     if (window.STUDIO.stale) staleProject();            // stopped before the page had a body to show it in
     fetch("/api/project", { cache: "no-store" }).then(r => !otherProject(r) && r.ok ? r.json() : null).then(p => { if (p) window.STUDIO.projectName = p.name; }).catch(() => {});
-    if (restored.length) toast("Brought back your unsaved edits to the " + restored.map(s => NAMES[s]).join(", ") + " of this reel, from when it was last open in this browser. Save them, or reload a section's saved version when asked.");
+    const msgs = [];
+    if (restored.length) msgs.push("Brought back your unsaved edits to the " + restored.map(s => NAMES[s]).join(", ") + " of this reel, from when it was last open in this browser. Save them, or reload a section's saved version when asked.");
+    // the Music page says it in its own grid note (until its OK); elsewhere, or once that note is gone, a toast
+    if (regridMoved && (section !== "music" || localStorage.getItem("sb_regrid_" + (regridMoved.made || "")))) {
+      const mmss = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(3).padStart(6, "0")}`;
+      msgs.push(`<b>The beat grid was remade</b> by a better beat tracker, so the music start in your unsaved edits moved from ${mmss(regridMoved.from)} to ${mmss(regridMoved.to)}, as the saved reel's did: it stays on the bar. Your edits are kept; save them as usual.`);
+    }
+    if (msgs.length) toast(msgs.join("<br><br>"));
     paint();
   });
 })();

@@ -549,6 +549,69 @@ def _is_blend(t) -> bool:
     return isinstance(t, str) and bool(t) and t.lower() not in HEAD_EFFECTS
 
 
+REGRID_TOL = 0.002     # s: a music start this close to song.json regrid["from"] is the old one
+
+
+def set_music_start(root: Path, to: float, near: float | None = None) -> bool:
+    """Put the reel's music start at `to` in every copy the master keeps (shots.music.start
+    and its shots_state, music.start/end and its music_sec; end keeps the length). With
+    `near`, only copies within REGRID_TOL of it move. Saves the sections that changed (a
+    history copy each); returns whether any did."""
+    to = round(float(to), 3)
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    hit = lambda v: near is None or (num(v) and abs(float(v) - near) < REGRID_TOL)
+
+    def in_state(sec: dict, key: str, get) -> bool:
+        st = sec.get("state")
+        if not (isinstance(st, dict) and isinstance(st.get(key), str)):
+            return False
+        try:
+            o = json.loads(st[key])
+        except ValueError:
+            return False
+        d = get(o)
+        if not isinstance(d, dict) or not hit(d.get("start")) or d.get("start") == to:
+            return False
+        d["start"] = to
+        sec["state"] = dict(st, **{key: json.dumps(o)})
+        return True
+
+    with _master_lock:
+        m = load_master(root)
+        sh, mus = dict(m.get("shots") or {}), dict(m.get("music") or {})
+        ch_sh = ch_mu = False
+        if isinstance(sh.get("music"), dict) and hit(sh["music"].get("start")) and sh["music"].get("start") != to:
+            sh["music"] = dict(sh["music"], start=to)
+            ch_sh = True
+        ch_sh = in_state(sh, "shots_state", lambda o: o.get("music") if isinstance(o, dict) else None) or ch_sh
+        if num(mus.get("start")) and hit(mus["start"]) and mus["start"] != to:
+            if isinstance(mus.get("end"), (int, float)):
+                mus["end"] = round(to + (mus["end"] - mus["start"]), 3)
+            mus["start"] = to
+            ch_mu = True
+        for key in ("music_sec", "mal4_sec"):
+            ch_mu = in_state(mus, key, lambda o: o if isinstance(o, dict) else None) or ch_mu
+        for name, sec, ch in (("shots", sh, ch_sh), ("music", mus, ch_mu)):
+            if ch:
+                save_section(root, name, {k: v for k, v in sec.items() if k not in ("saved", "rev")})
+        return ch_sh or ch_mu
+
+
+def follow_regrid(root: Path) -> list[str]:
+    """After a save of the reel or the music section: a music start still at the place a
+    regrid moved it from (song.json "regrid") came from edits made before the regrid (a
+    browser that held them saved the old start back, or left the reel and the music section
+    disagreeing). It follows the regrid, as the saved copies did. Returns what changed, in words."""
+    song = _read_json(root / "audio" / "song.json")
+    rg = song.get("regrid") if isinstance(song, dict) else None
+    if not isinstance(rg, dict) or not all(isinstance(rg.get(k), (int, float)) for k in ("from", "to")):
+        return []
+    if not set_music_start(root, rg["to"], near=float(rg["from"])):
+        return []
+    return [f"the music start was {rg['from']:.3f} s, on the song's old beat grid: it moved to "
+            f"{rg['to']:.3f} s, as the saved reel's did when the grid was remade, so the cuts stay on the bar"]
+
+
 def reconcile_reel(root: Path) -> list[str]:
     """Keep the reel to clips that are still picked.
 
@@ -2438,6 +2501,8 @@ class Handler(SimpleHTTPRequestHandler):
             sec = m.group(1)
             master = save_section(self.root, sec, body)
             changes = reconcile_reel(self.root) if sec in ("picks", "shots") else []
+            if sec in ("shots", "music"):
+                changes += follow_regrid(self.root)
             return self._json(200, {"ok": True, "saved": master[sec]["saved"], "rev": master[sec]["rev"],
                                     "file": str(self.root / MASTER),
                                     "changes": changes, "render": self.renderer.info()})

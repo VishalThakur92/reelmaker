@@ -1319,51 +1319,21 @@ def resnap_start(t: float, old_grid: dict, new_grid: dict) -> float | None:
 def _move_music_start(data: Path, old_grid: dict, new_grid: dict) -> dict | None:
     """The beat tracker changed (beats_version): a music start that sat on the
     old grid moves to the same place on the new one, in every copy the master
-    keeps (shots.music.start and its shots_state, music.start/end and its
-    music_sec). Returns {"from", "to"} or None when nothing moved."""
+    keeps (studio.set_music_start: shots.music.start and its shots_state,
+    music.start/end and its music_sec). Returns {"from", "to"} or None when
+    nothing moved."""
     from . import studio
     m = studio.load_master(data)
-    sh, mus = dict(m.get("shots") or {}), dict(m.get("music") or {})
-    cur = (sh.get("music") or {}).get("start")
+    cur = ((m.get("shots") or {}).get("music") or {}).get("start")
     if not isinstance(cur, (int, float)):
-        cur = mus.get("start")
+        cur = (m.get("music") or {}).get("start")
     if not isinstance(cur, (int, float)):
         return None
     to = resnap_start(float(cur), old_grid, new_grid)
     if to is None:
         return None
     to = round(to, 3)
-    if sh.get("music"):
-        sh["music"] = dict(sh["music"], start=to)
-        st = sh.get("state")
-        if isinstance(st, dict) and isinstance(st.get("shots_state"), str):
-            try:
-                ss = json.loads(st["shots_state"])
-                if isinstance(ss, dict) and isinstance(ss.get("music"), dict):
-                    ss["music"]["start"] = to
-                    sh["state"] = dict(st, shots_state=json.dumps(ss))
-            except ValueError:
-                pass
-        for k in ("saved", "rev"):
-            sh.pop(k, None)
-        studio.save_section(data, "shots", sh)
-    if mus:
-        if isinstance(mus.get("start"), (int, float)):
-            if isinstance(mus.get("end"), (int, float)):
-                mus["end"] = round(to + (mus["end"] - mus["start"]), 3)
-            mus["start"] = to
-        st = mus.get("state")
-        if isinstance(st, dict) and isinstance(st.get("music_sec"), str):
-            try:
-                ms = json.loads(st["music_sec"])
-                if isinstance(ms, dict):
-                    ms["start"] = to
-                    mus["state"] = dict(st, music_sec=json.dumps(ms))
-            except ValueError:
-                pass
-        for k in ("saved", "rev"):
-            mus.pop(k, None)
-        studio.save_section(data, "music", mus)
+    studio.set_music_start(data, to)
     return {"from": round(float(cur), 3), "to": to}
 
 
@@ -1380,6 +1350,9 @@ def _song_steps(data: Path, path: Path, pr: _Progress, proj: Path | None = None)
     adir = data / "audio"
     old = _read_json(adir / "song.json", {}) or {}
     same = old.get("file") == fpath and old.get("src") == src
+    # the same song for the regrid's start move: name and size, not mtime (a project copied
+    # without its file times was regridded but its start left 217 ms off the new downbeat)
+    same_song = old.get("file") == fpath and (old.get("src") or {}).get("size") == src["size"]
     pr.step("song", 4, f"song: {path.name}")
     full = adir / "full.mp3"
     if not same or not full.exists():
@@ -1401,7 +1374,7 @@ def _song_steps(data: Path, path: Path, pr: _Progress, proj: Path | None = None)
         # the same song regridded by a newer tracker: a music start snapped to the old
         # grid follows it (was left 217 ms before the new downbeat on ShalliTibba)
         moved = None
-        if same and old.get("grid") and old.get("beats_version") != BEATS_VERSION:
+        if same_song and old.get("grid") and old.get("beats_version") != BEATS_VERSION:
             moved = _move_music_start(data, old["grid"], song["grid"])
             if moved:
                 song["regrid"] = dict(moved, versions=[old.get("beats_version") or 1, BEATS_VERSION], made=_now())
