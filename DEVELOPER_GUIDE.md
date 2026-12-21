@@ -250,7 +250,7 @@ Studio (python -m reelmaker.studio serve, 127.0.0.1:8765)
 | `ffutil.py` | Holds the ffmpeg/ffprobe paths (`FFMPEG`, `FFPROBE`), plus `check_tools`, `run`, `probe` (memoised in `_PROBE_CACHE`), `MediaInfo`, `pcm_mono`, `probe_audio_duration`, `collect_media` and the extension tables. Not the only caller: `analyze`, `render`, `vfx`, `cli`, `meta`, `stabilise`, `studio` (`make_proxy` calls the literal `"ffmpeg"`), `studio_setup` and `lookgen` also run ffmpeg/ffprobe directly with `subprocess`. |
 | `cache.py` | Analysis pickles in `~/.cache/reelmaker/<sha1>.pkl` (`load`, `save`, `clear`, `CACHE_VERSION`) |
 | `analyze.py` | One streaming decode per clip: per-frame scalars, shots/cuts, subject, faces, horizon, scene colour, exposure statistics. `Candidate`, `candidates()` |
-| `beats.py` | Onset envelope, tempo, phase-locked beat grid, downbeats, sections (`BeatGrid`, `analyze_music`, `cut_plan`) |
+| `beats.py` | Onset envelope, tempo, beat grid fitted over the whole track (tempo segments when the song changes tempo), downbeats, per-beat band strengths, sections (`BeatGrid`, `analyze_music`, `cut_plan`, `BEATS_VERSION`) |
 | `compose.py` | Horizon and roll tracking (`HorizonTrack`, `track_horizon`), 9:16 crop placement (`crop_window`, `manual_window`) |
 | `faces.py` | Haar face detection (`FaceTrack`, `detect`). Optional. |
 | `meta.py` | Capture time, GPS, place grouping (`read_meta`, `group_places`) |
@@ -595,12 +595,58 @@ The full list is in `cli._parser()`; use `python -m reelmaker -h`.
 
 ### Music (`beats.analyze_music`)
 
-- Onset envelope: STFT at SR 22050, hop 512, then log1p(50|S|), positive flux, cleaned.
-- Tempo: autocorrelation over 60–190 BPM with harmonic reinforcement and a log-Gaussian prior at 118, folded into 78–182.
-- Phase: band-balanced envelope (`PHASE_BANDS`), centre of the best-offset plateau.
-- Downbeats: every 4th beat, at the strongest phase. Sections: the top 3% of the loudness gradient, at least 4 s apart.
+`BEATS_VERSION` = 2 (2026-12-21). Bump it whenever the grid a song gets changes: the Studio's song step makes
+`audio/song.json` again when its `beats_version` differs (9.4). The CLI analyses the song on every run (no cache).
+
+- **Envelopes** (`_envelopes`): STFT at SR 22050, hop 512 (43.07 frames/s), window 2048, log1p(50|S|), positive
+  flux, cleaned (`_clean`: 3-frame mean, 0.25 s median baseline subtracted, 99th percentile = 1). Frames are stamped
+  at the window centre (`FRAME_OFFSET`). Full band (`onset_env`, `hits.json`) and three bands `PHASE_BANDS`
+  0-200 / 200-2000 / 2000+ Hz (`BAND_NAMES` low, mid, high), each normalised on its own; their mean is the
+  band-balanced phase envelope (offbeat hats cannot pull the grid off the kicks).
+- **Octave** (`_estimate_bpm`): autocorrelation over 60-190 BPM with harmonic reinforcement and a log-Gaussian
+  prior at 118, folded into 78-182. It only picks the octave now; its period is ~0.3% off (below).
+- **Period** (`_fold_search`): the phase envelope is folded at trial periods within ±1.5% of that (coarse scan on
+  the envelope's peaks, then two 10x finer zooms on every frame above 0.02, then a parabola); the period whose fold
+  piles the onsets highest wins. Over a whole track a 0.27% error smears 1150 beats over 1.4 s, so the fold finds
+  the period to ~0.001 BPM.
+- **Phase** (`_phase`): the fold's peaks within half of the highest are candidates (beat, offbeat, 16ths); version 1's
+  rule picks among them (median pulse strength + 0.3 x mean, `_pulse_score`).
+- **Fit** (`_fit`): the sub-frame onset peak within ±P/6 of each beat (height ≥ `MIN_PEAK` 0.12), weighted least
+  squares of peak time against beat number, three passes dropping outliers (3 x MAD, at least 1.5 frames).
+- **Octave check**: if twice the tempo is ≤ 182 BPM and the kick band (low) is, by median, at least 0.6 as strong
+  half-way between the beats as on them, the tempo doubles (a 174 BPM four-to-the-floor came out 86.9 before).
+- **Tempo changes** (`_local_periods`, `_segments`): local tempo in 12 s windows every 3 s (autocorrelation, put in
+  the octave nearest the global tempo, then folded); runs of windows within 1.2% (`SEG_TOL`) of each other, at least
+  4 windows (`SEG_MIN`), are stretches. A stretch gets its own lattice (fold + fit over it) only if some stretch's
+  lattice hits at least 25 points more of its beats than the whole-track lattice (`_hit_rate`, `SEG_GAIN`);
+  a stretch at another tempo that gains nothing is dropped (the reel song's 228-240 s breakdown read ~106 BPM
+  in a few windows). Lattices are joined at the switch that puts the most onset strength under the beats
+  (`_stitch`). `BeatGrid.tempos` = `[(start s, bpm)]`, one entry for a steady song. `bpm` is the steady tempo,
+  or 60 / the median beat interval when it changes. Not handled: a slow drift of less than 1.2% per window
+  (live playing) gets the global lattice.
+- **Placement**: beats = frame / FPS + `FRAME_OFFSET` + `ATTACK_SHIFT` (0.010 s): the flux-peak stamp sat 10 ms
+  before the attack on the synthetic kicks (and 8-15 ms on the reel song against an independent reference). The
+  grid covers [0, duration); a beat up to 25 ms before 0 is put at 0.
+- **Downbeats** (`_bar_phase`): the accents narrow the choice: a backbeat (beats 2 and 4 both heavier than 1 and 3,
+  pair contrast ≥ 8%) leaves the two weak beats; one beat ≥ 3% heavier than the rest is the downbeat; otherwise all
+  four. Among those, the bars start where the song changes: per-beat loudness, the step from the two beats before
+  to the two after, steps under `STEP_DB` 2 dB and the track's tail ignored, squared and summed per beat of the bar;
+  a clear winner (≥ 1.3x) decides, else the heaviest accent. Version 1 took the heaviest beat, which on a backbeat is
+  beat 2 or 4: the reel song's drop at 90.03 s fell on the 2. `BeatGrid.bar_pos` (0-3, 0 = downbeat) per beat.
+- **Per-beat strengths** (`BeatGrid.beat_bands`, n x 3): each band's strongest onset within 50 ms (and a quarter
+  beat) of the beat, scaled by that band's 95th percentile over the beats, clipped to 0..1. Low ≈ kick/bass,
+  mid ≈ snare/clap/body, high ≈ hats/crash. For the Music page's beat view (song.json `grid.strength`, 9.4).
+- Sections: the top 3% of the loudness gradient, at least 4 s apart (unchanged; independent of the grid).
 - `power` per hop feeds `motion.drops`.
 - `cut_plan(grid, total, beats_per_cut, start)` produces the cut slots.
+- **Measured** (2026-12-21, harness in the scratchpad, see the `beat-grid` row of section 14): synthetic tracks
+  with known beats at 90-174 BPM, noise, pad, progressive-house offbeat hats and bass, a 4 s silent intro, swing,
+  a breakdown, a backbeat, a 9-minute track and three tempo changes: tempo within 0.003 BPM, every beat within
+  ≤ 2.7 ms (≤ 8.2 ms with claps dominating, 29 ms for the one beat at a tempo switch), 100% of true bar starts
+  on a downbeat. The reel song ("I Remember", 547.6 s): 128.000 BPM (was 128.343), phase against an independent
+  onset reference flat: drift −0.02 ms per 12 s (was a +31 ms per 12 s sawtooth, −229..+201 ms); the 12 s windows
+  led by the beat are within ±3.4 ms (full band, 34 of 45) / ±12.6 ms (kick band, 39 of 45); the 9 full-band
+  windows led by offbeats (no kick there) sit at exactly half a beat. CPU 0.73 s against 0.59 s for version 1 (decode not included).
 
 ---
 
@@ -748,11 +794,10 @@ switch off the style's colour filters.
   - `--transcribe` (faster-whisper; re-render);
   - `--track-text` (re-render).
 - Burned in with `subtitles=captions.ass:fontsdir=.`, with ffmpeg's cwd set to the ASS file's folder.
-- **Confirmed bug (by reading the code):** `cli._build_cues` calls `captions.beat_cues(lines, grid.beats if grid else None, plan.duration, ...)`,
-  and `beat_cues` uses those values directly as cue times. `grid.beats` is in track time, while the reel timeline starts
-  at the music start (the music input is opened at `-ss music_start`). With a non-zero music start (auto `music_offset`
-  or `--music-start`), multi-line caption cues are offset from the heard beats by the music start.
-  Fix: pass `grid.beats - start` (`_build_cues` would need the music start).
+- `_build_cues(..., music_start=)`: multi-line captions go to `beat_cues` with `grid.beats - music_start` (reel
+  time; the grid is track time). Until 2026-12-21 the track times were used as they were: with a music start of
+  40 s at 128 BPM every cue sat 156 ms off the heard beat (measured with a stubbed `write_ass`); now 0 ms. Like the
+  cuts, ramps and punch-ins, the cues ignore `--music-delay`.
 
 ---
 
@@ -1078,7 +1123,7 @@ Progress goes to `setup.json`. Subprocesses run at below-normal priority. Output
 | `analyse` | `clips.json` | worker subprocess (`_worker`, stdout `@@ {json}` lines). `cache.load(p,"")` and `pick_windows` (up to two 3 s windows); a photo gets one entry: `analyze_still`'s light label and its subject as `crop` (about 0.2 s a photo on ShalliTibba). Rescans first when `scan.json` was made with the other photos setting. Photo entries whose file the scan no longer lists (photos turned off, file gone) are removed; the **whole entry** goes to `scan.json` `retired_ids` (by loop name) and when the photo returns it gets back its id and `RESTORE` = start, end, dur, crop, kenburns, cat, appeal, subject, issues (older scans stored the id alone: `_retired_id` reads both); no id is ever reused for another clip. A photo skipped only for a missing decoder (`NO_DECODER`, e.g. setup run by a Python without pillow-heif) is **not** retired: its entry stays, with a warning naming the Python. Checked on a Mixed test project: hold 6.0 s, `kenburns` left, `crop.scale` 1.4 and a subject survived photos off and on; a HEIC entry survived a scan with the decoder patched out. `--quick` (`python -m reelmaker.studio_setup` CLI only; not reachable from `reelmaker.studio setup` or the API) runs in-process with no worker and uses `quick_windows` at 1/3 and 2/3. `step_analyse` runs `step_scan` itself when `scan.json` is missing. **Ids are stable** (picks reference them). Republished after every clip. Entry: `{id,file,clip,start,end,dur,hdr,vertical,lowres,light,when,trip,cat,appeal,subject,issues}`; a photo adds `still: true, crop: {x, y}, kenburns` (see "Catalogue entries" below) |
 | `loops` | `clips/<key>_<k>.mp4` | 270x480, 30 fps, crf 26. An entry's `turn`/`flip` (`entry_orient`) comes first in the chain (`_loop_filters(..., orient)`; a photo: `orient_image` after `open_upright`, before the crop) and joins `loop_sig` only when set, so only those loops are remade (checked on a copy of ShalliTibba: `turn: 270` on the 4 sideways clips' 8 entries and `flip: true` on IMG_4535 remade exactly those 9 of 92 loops in 16 s; a second run made 0). HDR via `tonemap_filters("hable")`; wide-gamut SDR (`scan.json` `wide_sdr`) via `gamut_filters(info)`. A loop is (re)made when it is missing **or** its `loop_sig` (file, start, end; a photo's crop and kenburns) differs from `loops.json`, so editing `start`/`end`/`crop`/`kenburns` in `clips.json` and running `loops` is enough. A **video** loop from before `loops.json` is adopted only when its frame count equals `round((end-start)*30)` **and** `loop_matches` (first and last frame against the source decoded at the same moments through the loop's filters, 54x96 grey, mean abs diff) is at most `ADOPT_MAE` 4.5 levels; photo loops are never adopted (remade, about 0.5 s each). Measured on the 55 ShalliTibba loops: right window 1.0-3.1, window moved 0.5 s 5.0-96 (median 32) except two near-static shots (screen recording, locked-off view) at 1.5-4.4, which look the same anyway. Repeating the review's case on a copy (IMG_9793_0 9.5-12.5 -> 2.0-5.0, same length; IMG_9794_0 -> 2.0-8.0) remade both and adopted the other 53 in 53 s, against about 2 min to remake all. So an agent can edit `clips.json` and run `--steps loops` even on a project with no `loops.json` yet. Entries whose window is not inside the clip are skipped with a reason. **Photo loops** (`make_still_loop`): Pillow opens the photo upright (`open_upright`: `exif_transpose`, mirrors too; HEIC via pillow-heif), crops the build's own window (`still_window` = `compose.manual_window` on `crop` at `crop.scale`, default 1), resizes it to 1080x1920, and `zoompan` plays `kb_motion` (the engine's `kb=` rule, vlog span) over `end-start` s; RGB->YUV with the bt709 matrix to match the tags. Measured on 5 ShalliTibba photos (EXIF 6, mirrored EXIF 2, two HEIC, a Lightroom crop): frame 0 against the upright window MAE 4.1-7.7 levels (stored orientation 37-62), mean RGB within 1.5 levels, about 0.5 s a photo |
 | `demos` | `fx/head_*.mp4`, `fx/xf_*.mp4`, `fx/mo_punch.mp4`, `fx/mo_ramp.mp4`, `fx/demos.json` | two good loops from different files (videos only: `_ranked_loops` leaves photos out, as do the pacing demos) |
-| `song` | `audio/full.mp3`, `audio/song.json`, `audio/hits.json`, `fx/pace_*.mp4` | `song_analysis`: beat grid, per-bar band dB, `bar_kinds` (drop/build/quiet/groove), drops, presets. `_set_master_song` saves `shots` (`music.file`, also inside `shots_state`) and `music` `{file, song}`: up to two history copies. The name is `studio.song_ref(proj, path)`: relative to the project folder for a file inside it (4.1). Skipped when the master names no song (`_song_file` reads `shots.music.file` or `music.file`; log "no song chosen yet: song step skipped"). `POST /api/song` runs `run_song` (steps `["song"]`). `pace_*.mp4` are rebuilt when the `fx/pace.json` key `{file,start,bpm}` changes |
+| `song` | `audio/full.mp3`, `audio/song.json`, `audio/hits.json`, `fx/pace_*.mp4` | `song_analysis`: beat grid, per-bar band dB, `bar_kinds` (drop/build/quiet/groove), drops, presets. **song.json** keys: `song`, `file`, `audio`, `beats_version` (`beats.BEATS_VERSION`; absent = 1), `bar` (240/bpm), `grid` {`beats`, `downbeats`, `bpm`, `duration`, and from version 2 `bar_pos` (0-3 per beat, 0 = downbeat), `strength` {`low`,`mid`,`high`: per beat, 0..1, 2 decimals}, `tempos` [[start s, bpm], ...]}, `kind`, `drops`, `drop_method`, `presets`, `duration`, `low`, `times`, `bands`, `src`, `made`. The analysis is reused only when the file, its size/mtime **and** `beats_version` match; a grid from an older tracker is made again (and the pacing demos with it, their key holds the bpm) the next time the song step runs: `POST /api/setup/run {"steps":["song"]}`, `python -m reelmaker.studio setup <project> --steps song`, or choosing the song again. Re-analysis never moves the master's music start or shot lengths: a section snapped to the old grid stays where it was. `_set_master_song` saves `shots` (`music.file`, also inside `shots_state`) and `music` `{file, song}`: up to two history copies. The name is `studio.song_ref(proj, path)`: relative to the project folder for a file inside it (4.1). Skipped when the master names no song (`_song_file` reads `shots.music.file` or `music.file`; log "no song chosen yet: song step skipped"). `POST /api/song` runs `run_song` (steps `["song"]`). `pace_*.mp4` are rebuilt when the `fx/pace.json` key `{file,start,bpm}` changes |
 
 **Catalogue entries** (`clips.json`, a list; written by `analyse`, and may be written by another tool, which then runs `loops`):
 
@@ -1750,6 +1795,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-20 | `dd10655` | **Ramped shots past their clip's end** (branch `studio-ramp-span`, worktree `reelmaker-ramp`). A Studio render of ShalliTibba failed after the analysis with `shot 12: IMG_4490.MOV needs 1.27s of source from 33.94s for a bounce ramp; the clip is 34.98s long`, and the page said only "Render failed". Cause: the Shots and Storyboard pages took a shot's source as `dur × speed` (1.00 s) whatever its ramp (1.27 s for bounce@0.26), so the filmstrip, drags, nudges, clip swaps and ramp toggles let a ramp run 0.23 s past the end; `reconcile_reel` guessed `× 1.5`. Fix, one ramp maths: `studio.js` `STUDIO.rampKeyframes/rampSpan/srcSpan/rampTail/maxIn/fitRamp` (bit-identical to `motion.keyframes`/`source_span` and `studio.src_span`/`ramp_tail` on 3000 random shots; `preview_fx.js` and `transitions.html` use it instead of their own copies), used by every span and clamp on both pages, ramp/hit/transition changes, clip swaps, `fitReel`, Apply and `reconcile_reel`; a placement the build would refuse is moved on load with a note. Engine: `motion.ramp_fit` (shared fit test), clearer error, `edit.ramp_shortfalls` + `studio.ramp_problems`: a build pre-check that stops before linking or analysing with the shot, the footage missing and the fix (agrees with `resolve_ramps` on 900 of 900 random shot lists; its suggested in-point builds and is tight to 1 ms). Camera cuts: a shot list's segments end at the file's end (`shot_end` = duration), so no Studio ramp is limited by a detected cut and the pages need no cut data. Render failures now carry an id and the pages show the reason in a toast once (and on a click on the chip). Tested on a scratch copy of ShalliTibba: before, the dry run failed in the engine; after, the pre-check failed in 1.7 s with the message above, the Shots page moved shot 12 to 33.69 s with a note, the render error toast showed the message, and the saved copy (with a crossfade into shot 13, in-point then 33.36 s) dry-ran clean. Not done: a real render (one ffmpeg at `-threads 4` is not reachable through the CLI's worker split). |
 | 12-20 | `df369e2` | **Ramp-span review fixes** (branch `studio-ramp-span`). (1) A hit-less ramp passed the pre-check and failed in the engine (V2 master: smash, in 33.997 s, `0.05s is missing`): `edit.ramp_shortfalls` now checks it at the hit the engine could pick that needs the most (`worst_hit`, 25-75% and 45%), and the message says the hit is unset; `STUDIO.fitRamp` writes a missing hit (45%) so the build plays what the pages checked (600/600 hit-less shot lists agree with the engine at every beat). (2) Storyboard `fitReel` grew the last shot without re-fitting the ramp before it, whose blend tail grows with the next shot's length (0.01 s past the clip): `rampFitsAt` checks both ramps, `refitAround` re-fits shot i-1. (3) The Shots page's load-time ramp fit stays in memory (Keep it link, or any edit, stores it), so Discard comes clean. (4) Hit slider, preset and next-shot blend changes fit from the in-point the user chose (`RAMP_ORIG`), so going back restores it. (5)/(6) Shots without a ramp keep the old clamp and warning thresholds; the Storyboard shrink path re-fits only ramped shots. (7) `rampTail`'s upper bound documented as deliberate (9.5). (8) The pre-check rounds the missing footage as the engine does. (9) `fitRamp` notes when moving a shot costs the blend into it its footage. Tested on a scratch copy (port 8913): Discard clean after load, slider/preset/blend return, storyboard grow fixed placement builds, saved fit dry-runs. |
 | 12-21 | (this commit) | **One-click launcher**: `launcher/` (`studio_launcher.ps1`, `install_shortcut.ps1`, `make_icon.py`, `reelmaker.ico`); `Reelmaker Studio.bat` runs the launcher. The Studio gains `GET /api/about` (`about()`, `code_stamp()`, `CODE_DIR`) and serves the icon as its favicon. The launcher updates main, opens a current Studio, restarts an idle out-of-date one (another checkout or older code), leaves a busy one alone, and starts the most recent project. See 2, Launching the Studio. |
+| 12-21 | (this commit) | **Beat grid fitted to the whole track** (branch `beat-grid`, worktree `reelmaker-beats`). Cause: the period came from the autocorrelation's peak lag (one lag ≈ 6 BPM at 43 frames/s) with a biased sub-lag parabola, so ShalliTibba's 128.000 BPM song got 128.343: a perfectly even grid drifting +31 ms per 12 s and wrapping (−229..+201 ms against an independent onset reference); in the reel section (84.2-121 s) it went from on the beat to ~0.2 s early. Fix (`beats.py`, `BEATS_VERSION` 2): fold search for the period, fold-peak phase, weighted least-squares fit of onset peaks to the lattice, octave doubling from the kick band, tempo stretches with their own lattices, downbeats from accents + section changes (version 1 put the backbeat on 1), `ATTACK_SHIFT` 10 ms, per-beat band strengths and `bar_pos`. song.json gains `beats_version`, `grid.bar_pos`, `grid.strength`, `grid.tempos`; stale grids are remade by the song step. Also fixed: `beat_cues` used track times (156 ms off at a 40 s music start; 0 ms now). Measured, old -> new: real song 128.3434 -> 128.0000 BPM, full-band 12 s windows on the beat 8 -> 34 of 45 (max 3.4 ms), drift −0.02 ms/12 s; synthetic controls (90, 100, 120, 128, 128.34, 140, 150, 174 BPM, clicks + noise, pad + noise, progressive house at 128 and 128.34, 4 s intro, swing, breakdown, backbeat, 9 min, three tempo changes): BPM error up to 0.52 (and 87 at 174, the octave) -> ≤ 0.003; max beat error 74-621 ms -> ≤ 8.2 ms (29 ms at a tempo switch); true bar starts on a downbeat 0-62% -> 100%. Real song: drops [47, 130] at 89.80/245.01 s -> [48, 130] at 90.03/243.78 s (the first now exactly on the drop; bar indices +1 because bar 0 now starts at 0.029 s), presets the same lengths, sections unchanged. CPU 0.59 -> 0.73 s (9-min song, decode excluded). Studio check on a sandbox copy (port 8931): the song step remade the stale song.json (16.7 s, pacing demos rebuilt), reused it on the next run (0.0 s); the Music page loads it with no console errors. ShalliTibba's Studio build does not depend on the grid (no ramps, punch off), so its plan is unchanged. **Rejected**: deciding tempo changes from the fit's residuals alone (missed 128 -> 124: an off-beat lattice loses its hits rather than showing residuals); accepting every 3-window tempo stretch (the reel song's breakdown read ~106 BPM). |
 
 ### Approaches tried and rejected (summary)
 
@@ -1778,7 +1824,6 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 8. Small loose ends:
    - `reelmaker_base_*.cube`, `reelmaker_shoulder_v4.cube` and `lut_<sha16>.cube` copies in the shot-cache root are never pruned.
    - Loops use `hable` while proxies use auto tone mapping.
-   - **Bug:** multi-line caption cues (`beat_cues`) are offset by the music start (confirmed by reading the code, 6.8).
    - Studio and CLI analysis pickles diverge without Vulkan (`tm=cpu`, 4.4).
    - The same-volume requirement for hard links is not checked at project creation (section 2).
    - Multi-place shot lists get one place card.
@@ -1807,7 +1852,16 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
       A file named like an orientation tag (`selfie@h.jpg`) is served as itself (`_names_a_file`), but if `selfie.jpg`
       is also mirrored both want `proxy/selfie@h.mp4`; the first one asked for wins. A turned clip is decoded, autorotated by ffmpeg and turned back
       (two full-frame transposes on 4K); `-noautorotate` with one combined transpose would be cheaper, not measured.
-11. **Ramps and blends, open points**:
+11. **Beat grid, open points** (branch `beat-grid`):
+    - Re-analysing ShalliTibba's song moves its grid: the reel's music start (84.187 s, snapped to the old grid) is now
+      217 ms before a beat (the downbeat at 84.403 s), and its 26 cuts are hand lengths in tenths of a second (median
+      143 ms off a beat on the new grid, 88 ms on the old). The user re-snaps on the Music page; nothing moves by itself.
+    - The pages take `D.bar` (240/bpm) as every bar's length (`barIdx`, nudges, length buttons); with `tempos` of more
+      than one entry that is only near. Snapping uses the real `beats`/`downbeats` arrays.
+    - `bar_kinds` puts the reel song's second drop at 243.78 s (bar 130), where the bass first crosses the threshold;
+      the section really changes at 240.03 s (crash, bass in; no kick until later). Version 1 said 245.01 s.
+    - A slow tempo drift under 1.2% per 12 s window (live playing) gets one lattice; not measured on real recordings.
+12. **Ramps and blends, open points**:
     - The engine sizes a named blend before it resolves ramps (`_blend` measures a ramped shot's spare footage from
       `in + dur × speed`), so a blend out of a ramped shot near its clip's end makes the build fail rather than
       shrink. The pages and the pre-check work around it (they keep the largest tail free); sizing the blend from the
@@ -1816,7 +1870,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
       clips.json's `dur` (3 decimals), the pre-check against `ffutil.probe` (the margin `SRC_MARGIN` 0.02 covers it).
     - Transitions page: the blend effects offered (`D.xf`) do not include `fade`, so "Apply" can never place a crossfade
       (only the Shots page can); not checked whether that is intended.
-12. **Check where the few >235 luma pixels come from** (halation/bloom or vignette after `EXIT_16`?) with a like-for-like shot list (see the `c576e26` row in section 14).
+13. **Check where the few >235 luma pixels come from** (halation/bloom or vignette after `EXIT_16`?) with a like-for-like shot list (see the `c576e26` row in section 14).
 
 ---
 

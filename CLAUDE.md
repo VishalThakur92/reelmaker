@@ -17,7 +17,7 @@ change the tool without the guide; if `git config core.hooksPath` is not
 |---|---|
 | `ffutil.py` | ffmpeg/ffprobe wrappers, media discovery, probe cache |
 | `analyze.py` | One streaming decode per clip → per-frame scalars, shots, scene colour |
-| `beats.py` | Onset envelope → tempo → phase-locked beat grid, downbeats, sections |
+| `beats.py` | Onset envelope → tempo octave → period/phase fitted over the whole track, downbeats, per-beat band strengths, sections |
 | `compose.py` | Horizon, camera roll, 9:16 crop placement |
 | `faces.py` | Haar face detection (optional; OpenCV 4.x) |
 | `meta.py` | EXIF/GPS/capture time, location grouping |

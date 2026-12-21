@@ -213,9 +213,12 @@ def _input_root(inputs: list[str]) -> Path | None:
 
 
 def _build_cues(args, plan, grid, workdir: Path,
-                extra: list | None = None, transcribe: bool = False) -> Path | None:
+                extra: list | None = None, transcribe: bool = False,
+                music_start: float = 0.0) -> Path | None:
     """Caption cues as an .ass file. `transcribe` reads speech from the rendered
-    reel at args.out, so only the call made after a render may set it."""
+    reel at args.out, so only the call made after a render may set it.
+    `music_start`: where in the track the reel's music begins (grid times are track
+    times; cues are reel times)."""
     cues: list[captions.Cue] = list(extra or [])
     hook_end = min(2.6, plan.duration * 0.22)
     if args.hook_dur:
@@ -244,7 +247,8 @@ def _build_cues(args, plan, grid, workdir: Path,
             if len(lines) > 1:
                 # Spread every line over the time after the hook (filtering
                 # afterwards dropped the lines that fell under it).
-                cues += captions.beat_cues(lines, grid.beats if grid else None,
+                # grid.beats are track times; the reel hears beat b at b - music_start
+                cues += captions.beat_cues(lines, grid.beats - music_start if grid else None,
                                            plan.duration, style="pop", start=start)
             else:
                 cues += captions.chunk_script(" ".join(lines), plan.duration, start=start)
@@ -794,7 +798,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     log("  sky replacement: no shot had a confident, in-frame horizon")
             extra = None
-            opts.ass_path = _build_cues(args, plan, grid, workdir)
+            opts.ass_path = _build_cues(args, plan, grid, workdir, music_start=start or 0.0)
             if args.preview:
                 log(f"rendering DRAFT {opts.out_w}x{opts.out_h} -> {out_path} "
                     f"(look and timing are final; sharpness is not)")
@@ -812,7 +816,8 @@ def main(argv: list[str] | None = None) -> int:
                     seed_xy=(seg.subject_x, seg.subject_y)))
                 if track:
                     extra = captions.tracked_cues(args.track_text, track)
-                    opts.ass_path = _build_cues(args, plan, grid, workdir, extra=extra)
+                    opts.ass_path = _build_cues(args, plan, grid, workdir, extra=extra,
+                                                music_start=start or 0.0)
                     log(f"  tracked '{args.track_text}' over {len(track)} frames")
                     render(plan, out_path, opts, verbose=not args.quiet)
                 else:
@@ -822,7 +827,7 @@ def main(argv: list[str] | None = None) -> int:
                 # Now the reel exists: transcribe it and render again with the
                 # cues (keeping any tracked text from above).
                 opts.ass_path = _build_cues(args, plan, grid, workdir, extra=extra,
-                                            transcribe=True)
+                                            transcribe=True, music_start=start or 0.0)
                 if opts.ass_path:
                     render(plan, out_path, opts, verbose=not args.quiet)
             log(f"done in {time.time() - t1:.1f}s -> {out_path.resolve()}")

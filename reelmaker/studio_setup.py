@@ -1172,10 +1172,17 @@ def song_analysis(path: Path) -> dict:
     bar = 240.0 / g.bpm if g.bpm else 2.0
     presets = song_presets(drops, kind, bar, len(low))
     grid = {"beats": [round(float(x), 4) for x in g.beats], "downbeats": [round(x, 4) for x in db],
-            "bpm": round(float(g.bpm), 4), "duration": round(float(g.duration), 3)}
+            "bpm": round(float(g.bpm), 4), "duration": round(float(g.duration), 3),
+            # beats_version 2: per beat, its place in the bar (0 = downbeat) and the onset
+            # strength (0..1) of each band at it; the tempo of each constant-tempo stretch
+            "bar_pos": [int(x) for x in g.bar_pos] if g.bar_pos is not None else [],
+            "strength": {nm: [round(float(v), 2) for v in g.beat_bands[:, k]] if g.beat_bands is not None else []
+                         for k, nm in enumerate(beats.BAND_NAMES)},
+            "tempos": [[float(t), float(b)] for t, b in g.tempos]}
     hits = {"t0": round(float(g.env_times[0]), 5) if g.env_times.size else 0.0,
             "step": 1.0 / beats.FPS, "v": [round(float(x), 4) for x in g.onset_env]}
-    return {"bar": round(bar, 5), "grid": grid, "kind": kind, "drops": drops, "drop_method": method,
+    return {"beats_version": beats.BEATS_VERSION, "bar": round(bar, 5), "grid": grid, "kind": kind,
+            "drops": drops, "drop_method": method,
             "presets": presets, "duration": grid["duration"],
             "low": [round(float(x), 1) for x in low], "times": [round(float(x), 3) for x in r[:, 0]] if len(r) else [],
             "bands": [[round(float(x), 1) for x in row[1:]] for row in r], "_hits": hits}
@@ -1282,7 +1289,9 @@ def _song_steps(data: Path, path: Path, pr: _Progress, proj: Path | None = None)
         _ffmpeg(["-i", str(path), "-vn", "-sn", "-map_metadata", "-1", "-ac", "2", "-ar", "44100",
                  "-c:a", "libmp3lame", "-b:a", "160k"], full)
     pr.tick(1, "song: audio/full.mp3 ready; analysing the beat")
-    if same and (adir / "hits.json").exists() and old.get("grid"):
+    # a grid made by an older beat tracker is made again (beats.BEATS_VERSION; none = 1)
+    from .beats import BEATS_VERSION
+    if same and (adir / "hits.json").exists() and old.get("grid") and old.get("beats_version") == BEATS_VERSION:
         song = old
     else:
         res = (list(_worker({"op": "song", "path": str(path)}, data)) or [None])[0]

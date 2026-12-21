@@ -34,8 +34,9 @@ the footage is. From that single pass it derives:
 - *scene light* — warm/cool balance, brightness and saturation, classified as golden
   hour, blue hour, overcast, daylight or night
 
-**2. Analyses the music** — spectral-flux onset envelope, tempo by autocorrelation with
-harmonic reinforcement, then a phase-locked beat grid, bar downbeats and section changes.
+**2. Analyses the music** — spectral-flux onset envelope, the tempo's octave by autocorrelation,
+then the exact period and phase fitted over the whole track (one grid, or one per stretch when the
+song changes tempo), bar downbeats from accents and section changes, per-beat kick/snare/hat strengths.
 
 **3. Builds an edit decision list** — slots along the beat grid per the style's rhythm,
 the strongest window placed first as the hook, slow motion on the heaviest beats, and
@@ -534,7 +535,8 @@ Measured against generated footage with known geometry, lighting and metadata:
 
 | Check | Result |
 |---|---|
-| Tempo on a 120 BPM reference | 119.82 BPM (0.15% error); beat phase within ~1 frame at 30 fps |
+| Tempo on synthetic tracks at 90–174 BPM (noise, pads, offbeat hats, swing, intro, tempo changes) | within 0.003 BPM; every beat within 2.7 ms (8.2 ms with loud claps); 100% of bar starts on a downbeat |
+| Tempo of a real 9-minute 128 BPM song | 128.000 BPM, grid flat against the onsets (drift −0.02 ms per 12 s) |
 | Rendered cuts vs detected beats | every cut within 0–11 ms |
 | Horizon detection | within 0.01 of true position (0.42 / 0.55 / 0.62) |
 | Horizon placed on thirds **in the output** | 0.329 / 0.660 / 0.674 against targets of 0.333 / 0.667 / 0.667 |
