@@ -164,13 +164,24 @@
     }
     return out;
   }
+  // A reversed shot plays its source [in, in + span] backwards: its first frame is the source's last, its last
+  // frame is `in`. So where a forward shot keeps `in` (it starts on the same frame), a reversed one moves it.
+  const isRev = (x, ctx) => !!x.reverse && !(ctx && ctx.still && ctx.still(x));
   // a shot's piece from `off` seconds into it, as its own shot: its content stays with the music
+  // (reversed: the later piece is the source's lower end, so it keeps `in`)
   function contFrom(x, off, ctx) {
     const y = clone(x);
-    if (ctx.still(y)) y.in = 0; else y.in = +((+x.in || 0) + off * (+x.speed || 1)).toFixed(3);
+    if (ctx.still(y)) y.in = 0; else if (!isRev(x, ctx)) y.in = +((+x.in || 0) + off * (+x.speed || 1)).toFixed(3);
     if (y.ramp) y.ramp = null; y.trans = "cut"; return y;
   }
-  function growBack(x, ext, ctx) { const y = clone(x); if (!ctx.still(y)) y.in = +Math.max(0, (+x.in || 0) - ext * (+x.speed || 1)).toFixed(3); return y; }
+  // a shot that starts `ext` earlier, its content staying with the music (reversed: the new frames are past the
+  // source's end, so `in` stays)
+  function growBack(x, ext, ctx) { const y = clone(x); if (!ctx.still(y) && !isRev(x, ctx)) y.in = +Math.max(0, (+x.in || 0) - ext * (+x.speed || 1)).toFixed(3); return y; }
+  // a shot's length set to d, on the same first frame (forward: `in` stays; reversed: `in` moves by the change)
+  function resize(x, d, ctx) {
+    if (isRev(x, ctx)) x.in = +Math.max(0, (+x.in || 0) + ((+x.dur || 0) - d) * (+x.speed || 1)).toFixed(3);
+    x.dur = d; return x;
+  }
   const CONTENT = ["file", "in", "x", "y", "scale", "speed", "zoom", "note", "fx", "kb", "turn", "flip", "reverse"];
   // Re-cut part [a, b) (song times) at `inner` cuts. The part's own shots (those starting in it) fill the new
   // slots in order, each keeping its clip and its centre; extra shots leave the reel; missing ones come
@@ -191,10 +202,12 @@
       else { B = T; lp.en = T; }
     }
     const L = before[before.length - 1];
+    // a shot from before the part keeps its start with the music: its tail is cut (or the one before it grows) to A
+    const tailTo = (o, en) => { resize(o.x, r4(en - o.st), ctx); o.en = en; };
     if (L && L.en > A + EPS) {
       if (L.en > B + EPS) after.unshift({ x: contFrom(L.x, B - L.st, ctx), st: B, en: L.en });
-      if (A - L.st >= MIN - 1e-6) L.en = A;
-      else { before.pop(); if (L.en <= B + EPS) part.unshift(L); const L2 = before[before.length - 1]; if (L2) L2.en = A; else A = 0; }
+      if (A - L.st >= MIN - 1e-6) tailTo(L, A);
+      else { before.pop(); if (L.en <= B + EPS) part.unshift(L); const L2 = before[before.length - 1]; if (L2) tailTo(L2, A); else A = 0; }
     }
     const ins = inner.map(t => r4(t - s0)).filter(p => p > A + MIN - 1e-6 && p < B - MIN + 1e-6).sort((x, y) => x - y);
     const S = [A]; for (const p of ins) if (p - S[S.length - 1] >= MIN - 1e-6) S.push(p);
@@ -235,28 +248,28 @@
     const sh = clone(shots), x = sh[k], d2 = r4(P[k + 1] - p);
     let y = ctx.pick ? ctx.pick(d2) : null, same = false;
     if (!y) { y = contFrom(x, p - P[k], ctx); same = true; }
-    y.dur = d2; y.trans = "cut"; x.dur = r4(p - P[k]);
+    y.dur = d2; y.trans = "cut"; resize(x, r4(p - P[k]), ctx);
     sh.splice(k + 1, 0, y);
     return { ok: true, shots: sh, k: k + 1, same };
   }
   // remove cut k (the start of shot k): the shot before grows over shot k, whose clip leaves the reel
-  function joinAt(shots, k) {
+  function joinAt(shots, k, ctx) {
     if (k < 1 || k >= shots.length) return { ok: false, why: "No cut there." };
-    const sh = clone(shots), P = positions(shots); sh[k - 1].dur = r4(P[k + 1] - P[k - 1]);
+    const sh = clone(shots), P = positions(shots); resize(sh[k - 1], r4(P[k + 1] - P[k - 1]), ctx);
     const [gone] = sh.splice(k, 1);
     return { ok: true, shots: sh, leaving: [gone.file] };
   }
-  // move cut k to reel position p: both shots keep their in-points (their tails grow or shrink)
-  function moveCut(shots, k, p) {
+  // move cut k to reel position p: both shots keep their first frame (their tails grow or shrink)
+  function moveCut(shots, k, p, ctx) {
     const P = positions(shots); if (k < 1 || k >= shots.length) return { ok: false, why: "No cut there." };
     const lo = P[k - 1] + MIN, hi = P[k + 1] - MIN;
     if (hi < lo) return { ok: false, why: "No room to move this cut." };
     const q = r4(Math.max(lo, Math.min(hi, p))), sh = clone(shots);
-    sh[k - 1].dur = r4(q - P[k - 1]); sh[k].dur = r4(P[k + 1] - q);
+    resize(sh[k - 1], r4(q - P[k - 1]), ctx); resize(sh[k], r4(P[k + 1] - q), ctx);
     return { ok: true, shots: sh, p: q, clamped: Math.abs(q - p) > 1e-4 };
   }
-  // the reel's shots at new cut positions (same count): every shot keeps its in-point
-  function retime(shots, cuts) { const P = positions(shots), Q = [0, ...cuts, P[P.length - 1]], sh = clone(shots); sh.forEach((x, i) => { x.dur = r4(Q[i + 1] - Q[i]); }); return sh; }
+  // the reel's shots at new cut positions (same count): every shot keeps its first frame
+  function retime(shots, cuts, ctx) { const P = positions(shots), Q = [0, ...cuts, P[P.length - 1]], sh = clone(shots); sh.forEach((x, i) => resize(x, r4(Q[i + 1] - Q[i]), ctx)); return sh; }
   // the delay from taps against known click times: median offset of the last 12 taps, refused when uneven
   function tapDelayFrom(taps, clicksAt, per) {
     const off = taps.map(t => { const i = nearest(clicksAt, t); return t - clicksAt[i]; }).filter(o => Math.abs(o) < per / 2).slice(-12);
@@ -267,7 +280,7 @@
     return { ok: true, delay: d, mad };
   }
   const PURE = { MIN, ON, TAP_TOL, TAP_GAP, KEY_GAP, r4, nearest, fracBeat, timeAt, positions, offBeat, reelBars, makeParts, partTimes,
-    PATTERNS, PAT_NAME, patternCuts, shortest, sameCuts, snapPlan, snapTargets, snapTaps, tapDelayFrom, fillPart, splitAt, joinAt, moveCut, retime };
+    PATTERNS, PAT_NAME, patternCuts, shortest, sameCuts, snapPlan, snapTargets, snapTaps, tapDelayFrom, fillPart, splitAt, joinAt, moveCut, retime, resize, contFrom, growBack };
   if (typeof module !== "undefined" && module.exports) { module.exports = PURE; return; }
 
   // ------------------------------------------------------------------ UI
@@ -296,7 +309,7 @@
 .bb-meter{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--tx-2)}
 .bb-meter b{color:var(--tx);font-weight:600}
 .bb-ticks{display:flex;gap:2px}.bb-ticks i{width:6px;height:12px;border:1px solid var(--line-3);border-radius:1px;cursor:pointer}
-.bb-ticks i.on{background:var(--ac);border-color:var(--ac)}.bb-ticks i.hl{outline:1px solid var(--tx);outline-offset:1px}
+.bb-ticks i.on{background:var(--ac);border-color:var(--ac)}.bb-ticks i.hf{background:linear-gradient(0deg,var(--ac) 50%,transparent 50%);border-color:var(--ac)}.bb-ticks i.hl{outline:1px solid var(--tx);outline-offset:1px}
 .bb-notes .gnote{margin:0 0 12px}
 .bb-take{display:flex;align-items:center;gap:10px;min-height:40px;border:1px solid var(--ac);border-radius:var(--r);padding:4px 6px 4px 12px;margin:0 0 12px;font-size:13px;color:var(--tx-2);background:var(--panel)}
 .bb-take b{color:var(--tx);font-weight:600}.bb-take span.t{flex:1}.bb-take label{display:flex;gap:5px;align-items:center;font-size:12px;color:var(--tx-2);cursor:pointer}
@@ -359,12 +372,15 @@
 .bb-cut.ghost{border-left:2px dashed var(--ac);opacity:.6}.bb-cut.gone{opacity:.25}
 .bb-cut.hl{box-shadow:0 0 0 4px var(--ac-soft)}
 .bb-ring{position:absolute;border:2px solid var(--ac);border-radius:50%;pointer-events:none}
+.bb-ring.hf{background:linear-gradient(90deg,var(--ac) 50%,var(--panel) 50%)}
+.bb-half{position:absolute;font:700 10px var(--font);font-style:normal;color:var(--ac-tx);background:var(--panel);padding:0 2px;border-radius:3px;line-height:12px;pointer-events:none}
+.bb-mv{position:absolute;top:2px;right:0;font-size:10px;font-style:normal;line-height:14px;color:var(--ac-tx);background:var(--panel);border:1px solid var(--ac);border-radius:4px;padding:0 4px;white-space:nowrap;pointer-events:none}
+.bb-row.call .bb-bars{padding-top:22px}
 .bb-dia{position:absolute;width:8px;height:8px;border:2px solid var(--ac);transform:rotate(45deg);background:var(--panel)}
 .bb-hit{position:absolute;width:12px;pointer-events:auto;cursor:ew-resize}.bb-dia.bb-hit{width:8px}
 .bb-end{position:absolute;width:0;border-left:2px solid var(--tx)}.bb-end span{position:absolute;top:-1px;left:4px;font-size:10px;color:var(--tx);white-space:nowrap;background:var(--panel);padding:0 2px}
 .bb-arrow{position:absolute;height:2px;background:var(--ac);opacity:.8}.bb-arrow::after{content:"";position:absolute;top:-3px;border:4px solid transparent}
 .bb-arrow.r::after{right:-6px;border-left-color:var(--ac)}.bb-arrow.l::after{left:-6px;border-right-color:var(--ac)}
-.bb-arrow span{position:absolute;top:-13px;left:0;font-size:10px;color:var(--mu);white-space:nowrap}
 .bb-tap{position:absolute;width:10px;height:10px;transform:rotate(45deg);pointer-events:auto}
 .bb-tap.on{background:var(--ac)}.bb-tap.ex{border:2px solid var(--ac);background:var(--panel)}.bb-tap.ig{background:var(--line-3)}
 .bb-ph{position:absolute;width:2px;background:var(--tx);pointer-events:none}
@@ -383,7 +399,7 @@
 `;
   let SB = null, active = false, M = null, selPart = null, selCut = null, hoverPrev = null, hoverTick = null;
   let undo = [], redo = [], snapHalf = false, drums = LS.get("beat_drums") === "1", clickOn = LS.get("beat_click") === "1";
-  let take = null, skipMeasure = false, userScrolled = false, autoScrolling = false, lastKey = -1, clicks = [], hoverShot = null, drag = null;
+  let take = null, skipMeasure = false, userScrolled = false, autoScrolling = false, lastKey = -Infinity, clicks = [], hoverShot = null, drag = null, dragged = false;
   const tapDelay = () => { const v = parseFloat(LS.get("beat_tap_delay")); return isFinite(v) ? v : null; };
   const $ = id => document.getElementById(id);
   const viewKey = "beat_view";
@@ -422,7 +438,9 @@
     if (exactIfOff) { const i = Math.max(0, Math.floor(fracBeat(M.BT, t) + 1e-9)), wb = where(M.BT[i]); return `bar ${wb.bar}, ${ms(t - M.BT[i])} ms after beat ${Math.round(wb.beat)}`; }
     return `bar ${w.bar}, beat ${w.beat.toFixed(1)}`;
   }
-  const partOf = t => { for (let k = 0; k < M.parts.length; k++) if (t >= M.parts[k].t0 - EPS && t < M.parts[k].t1 - EPS) return k; return M.parts.length - 1; };
+  // the part a time is in; -1 outside the reel (a tap before the start is in no part, not the last one)
+  const partOf = t => { for (let k = 0; k < M.parts.length; k++) if (t >= M.parts[k].t0 - EPS && t < M.parts[k].t1 - EPS) return k; return -1; };
+  const partAt = t => { const k = partOf(t); return k >= 0 ? k : t < M.s0 ? 0 : M.parts.length - 1; };   // for display only
   function partCuts(p) { return M.cuts.filter(t => t >= p.t0 - 0.005 && t < p.t1 - 0.005); }
   function patternFor(p, pat) { const inner = patternCuts(M.BT, M.bars, p, pat); return { inner, want: (p.t0 > M.s0 + EPS ? [p.t0] : []).concat(inner), min: shortest(p.t0, inner, p.t1) }; }
 
@@ -459,68 +477,94 @@
     return [...moved, ...[...new Set(notes)]];
   }
   function finish(res, before) { if (!res.ok) return res; res.notes = (res.notes || []).concat(fitAll(res.shots, before)); res.after = positions(res.shots).slice(1, -1).map(p => M.s0 + p); return res; }
+  // a refusal for want of clips: how many more the edit needs, and how many unused picks there are (counted before
+  // the attempt, which uses them up), and how many of those are long enough
+  function needTx(need, left, missing) {
+    const fit = need - missing;
+    return `Needs ${need} more clip${need === 1 ? "" : "s"}; you have ${left} unused in your picks${fit < Math.min(need, left) ? ` (${fit} long enough)` : ""}. Pick more in Clips, or choose a slower pattern.`;
+  }
+  const leaveTx = (files, past) => files.length ? ` · ${files.length > 1 ? "shots" : "the shot"} with ${files.join(", ")} ${past ? "left" : files.length > 1 ? "leave" : "leaves"} the reel` : "";
   function planPattern(k, pat) {
     const p = M.parts[k], R = SB.REEL, pf = patternFor(p, pat);
     if (pf.min < MIN - 1e-6) return { ok: false, why: `Shots would be ${pf.min.toFixed(2)} s, under the ${MIN} s minimum`, dis: true };
     if (!R.shots.length) return planEmpty(pat);
-    const before = clone(R.shots), c = ctx(), res = fillPart(before, M.s0, p.t0, p.t1, pf.inner, c);
-    if (!res.ok) return { ok: false, why: `Needs ${res.missing} more clip${res.missing > 1 ? "s" : ""}; ${c.left()} left in your picks. Pick more in Clips, or choose a slower pattern.`, bad: true };
-    res.text = `${p.name.replace(" + end", "")}: ${PAT_NAME[pat].toLowerCase()} · ${res.slots} shot${res.slots > 1 ? "s" : ""} (was ${res.was})` + (res.leaving.length ? ` · ${res.leaving.length > 1 ? "Shots" : "Shot"} with ${res.leaving.join(", ")} left the reel` : "") + (res.added ? ` · ${res.added} added from your picks` : "");
+    const before = clone(R.shots), c = ctx(), left = c.left(), res = fillPart(before, M.s0, p.t0, p.t1, pf.inner, c);
+    if (!res.ok) return { ok: false, why: needTx(res.need, left, res.missing), bad: true };
+    const head = `${p.name.replace(" + end", "")}: ${PAT_NAME[pat].toLowerCase()} · ${res.slots} shot${res.slots > 1 ? "s" : ""} (was ${res.was})`;
+    res.text = head + leaveTx(res.leaving, false) + (res.added ? ` · adds ${res.added} from your picks` : "");
+    res.done = head + leaveTx(res.leaving, true) + (res.added ? ` · ${res.added} added from your picks` : "");
     return finish(res, before);
   }
   // an empty reel: the pattern in every part builds the reel from the picks
   function planEmpty(pat) {
     let inner = [];
     for (const p of M.parts) { const pf = patternFor(p, pat); if (pf.min < MIN - 1e-6) return { ok: false, why: `Shots would be ${pf.min.toFixed(2)} s, under the ${MIN} s minimum`, dis: true }; inner = inner.concat(pf.want); }
-    const ts = [...inner.filter(t => t > M.s0 + MIN - 1e-6 && t < M.e - MIN + 1e-6), M.e], c = ctx(new Set()), sh = []; let prev = M.s0;
-    for (const t of ts) { const y = c.pick(r4(t - prev)); if (!y) return { ok: false, why: `Needs ${ts.length - sh.length} more clips; ${c.left()} left in your picks. Pick more in Clips, or choose a slower pattern.`, bad: true }; y.dur = r4(r4(t - M.s0) - r4(prev - M.s0)); sh.push(y); prev = t; }
-    return finish({ ok: true, shots: sh, leaving: [], text: `Built the reel from your picks: ${PAT_NAME[pat].toLowerCase()} · ${sh.length} shots` }, []);
+    const ts = [...inner.filter(t => t > M.s0 + MIN - 1e-6 && t < M.e - MIN + 1e-6), M.e], c = ctx(new Set()), left = c.left(), sh = []; let prev = M.s0, missing = 0;
+    for (const t of ts) { const y = c.pick(r4(t - prev)); if (!y) missing++; else { y.dur = r4(r4(t - M.s0) - r4(prev - M.s0)); sh.push(y); } prev = t; }
+    if (missing) return { ok: false, why: needTx(ts.length, left, missing), bad: true };
+    const tail = `${PAT_NAME[pat].toLowerCase()} · ${sh.length} shots`;
+    return finish({ ok: true, shots: sh, leaving: [], text: `Builds the reel from your picks: ${tail}`, done: `Built the reel from your picks: ${tail}` }, []);
   }
   function planSnap(half) {
     const R = SB.REEL; if (R.shots.length < 2) return { ok: false, why: "No cuts to snap." };
     const P = positions(R.shots), sp = snapPlan(P, snapTargets(M.BT, M.s0, M.T, half), MIN), before = clone(R.shots);
-    const res = { ok: true, shots: retime(before, sp.cuts), leaving: [], stays: sp.stays, collisions: sp.collisions };
+    const res = { ok: true, shots: retime(before, sp.cuts, ctx()), leaving: [], stays: sp.stays, collisions: sp.collisions };
     const mv = sp.cuts.map((c, k) => c - P[k + 1]), moved = mv.filter(v => Math.abs(v) > 0.001).map(Math.abs).sort((a, b) => a - b);
     res.moves = sp.cuts.map((c, k) => ({ from: M.s0 + P[k + 1], to: M.s0 + c })).filter(m => Math.abs(m.to - m.from) > 0.001);
-    res.text = moved.length ? `Snap ${moved.length} cut${moved.length > 1 ? "s" : ""} to the ${half ? "½ beat" : "beat"}: median move ${ms(moved.length % 2 ? moved[(moved.length - 1) / 2] : (moved[moved.length / 2 - 1] + moved[moved.length / 2]) / 2)} ms, up to ${ms(moved[moved.length - 1])} ms` : `Every cut is already on the ${half ? "½ beat" : "beat"}.`;
-    if (sp.stays.length) res.text += ` · ${sp.stays.map(k => `Cut ${k + 1} stays: no room`).join(", ")}`;
+    const to = half ? "½ beat" : "beat", n = moved.length, tail = n ? ` ${n} cut${n > 1 ? "s" : ""} to the ${to}: median move ${ms(n % 2 ? moved[(n - 1) / 2] : (moved[n / 2 - 1] + moved[n / 2]) / 2)} ms, up to ${ms(moved[n - 1])} ms` : "";
+    res.text = n ? "Snaps" + tail : `Every cut is already on the ${to}.`; res.done = n ? "Snapped" + tail : res.text;
+    if (sp.stays.length) { const st = ` · ${sp.stays.map(k => `Cut ${k + 1} stays: no room`).join(", ")}`; res.text += st; res.done += st; }
     return finish(res, before);
   }
   function planSplit(t) { const before = clone(SB.REEL.shots), c = ctx(), res = splitAt(before, M.s0, t, c); if (!res.ok) return res;
-    const y = res.shots[res.k]; res.text = res.same ? `New cut at ${whereTx(t)} · no unused picks left, so shot ${res.k + 1} continues ${y.file}` : `New cut at ${whereTx(t)} · new shot from ${y.file} · drag a clip from Your clips onto it to change`;
+    const y = res.shots[res.k], tail = res.same ? `no unused picks left, so shot ${res.k + 1} continues ${y.file}` : `new shot from ${y.file} · drag a clip from Your clips onto it to change`;
+    res.text = `Adds a cut at ${whereTx(t)} · ${tail}`; res.done = `New cut at ${whereTx(t)} · ${tail}`;
     res.leaving = []; res.sel = res.k; return finish(res, before); }
-  function planJoin(k) { const before = clone(SB.REEL.shots), res = joinAt(before, k); if (!res.ok) return res;
-    res.text = `Cut ${k} removed (${whereTx(M.cuts[k - 1])}) · shot ${k} grows over shot ${k + 1}; ${res.leaving[0]} goes back to Your clips`; return finish(res, before); }
-  function planMove(k, t) { const before = clone(SB.REEL.shots), res = moveCut(before, k, r4(t - M.s0)); if (!res.ok) return res;
-    res.text = `Cut ${k} to ${whereTx(M.s0 + res.p)}` + (res.clamped ? ` (as far as it goes: shots stay ${MIN} s or longer)` : ""); res.sel = k; return finish(res, before); }
+  function planJoin(k) { const before = clone(SB.REEL.shots), res = joinAt(before, k, ctx()); if (!res.ok) return res;
+    const at = whereTx(M.cuts[k - 1]);
+    res.text = `Removes cut ${k} (${at}) · shot ${k} grows over shot ${k + 1}; ${res.leaving[0]} goes back to Your clips`;
+    res.done = `Cut ${k} removed (${at}) · shot ${k} grew over shot ${k + 1}; ${res.leaving[0]} went back to Your clips`; return finish(res, before); }
+  function planMove(k, t) { const before = clone(SB.REEL.shots), res = moveCut(before, k, r4(t - M.s0), ctx()); if (!res.ok) return res;
+    const tail = `${whereTx(M.s0 + res.p)}` + (res.clamped ? ` (as far as it goes: shots stay ${MIN} s or longer)` : "");
+    res.text = `Moves cut ${k} to ${tail}`; res.done = `Cut ${k} moved to ${tail}`; res.sel = k; return finish(res, before); }
   function planTake() {
     if (!take) return { ok: false, why: "No taps." };
-    const kept = tapsOf(take).filter(x => !x.ignored); if (!kept.length) return { ok: false, why: "No taps to use." };
+    const u = takeUse(take); if (!u.kept.length) return { ok: false, why: "No taps to use." };
     const R = SB.REEL; if (!R.shots.length) return { ok: false, why: "The reel has no shots yet: pick a pattern first." };
-    const ks = [...new Set(kept.map(x => partOf(x.t)))], before = clone(R.shots), c = ctx();
-    let sh = before, was = 0, now = 0, leaving = [], notes = [];
-    for (const k of ks) { const p = M.parts[k], ts = kept.map(x => x.t).filter(t => t >= p.t0 - 1e-6 && t < p.t1);
-      const res = fillPart(sh, M.s0, p.t0, p.t1, ts, c);
-      if (!res.ok) return { ok: false, why: `Needs ${res.missing} more clips; ${c.left()} left in your picks.`, bad: true };
-      sh = res.shots; was += res.was; now += res.slots; leaving = leaving.concat(res.leaving); notes = notes.concat(res.notes); }
-    const bars = ks.map(k => `${M.parts[k].a + 1}–${M.parts[k].b}`).join(", ");
-    return finish({ ok: true, shots: sh, leaving, notes, text: `Taps used in bars ${bars} · ${now} shots (was ${was})` + (leaving.length ? ` · ${leaving.join(", ")} left the reel` : "") }, before);
+    const before = clone(R.shots), c = ctx(), left = c.left();
+    let sh = before, was = 0, now = 0, leaving = [], notes = [], need = 0, missing = 0;
+    for (const q of u.per) { const p = M.parts[q.k], res = fillPart(sh, M.s0, p.t0, p.t1, q.inner, c);
+      if (!res.ok) { need += res.need; missing += res.missing; continue; }
+      need += res.added; sh = res.shots; was += res.was; now += res.slots; leaving = leaving.concat(res.leaving); notes = notes.concat(res.notes); }
+    if (missing) return { ok: false, why: needTx(need, left, missing).replace(", or choose a slower pattern", ", or tap fewer cuts"), bad: true };
+    const bars = u.per.map(q => `${M.parts[q.k].a + 1}–${M.parts[q.k].b}`).join(", "), head = ` · ${now} shots (was ${was})`;
+    return finish({ ok: true, shots: sh, leaving, notes, text: `Uses the taps in bars ${bars}${head}${leaveTx(leaving, false)}`, done: `Taps used in bars ${bars}${head}${leaveTx(leaving, true)}` }, before);
   }
+  // Undo holds the reel's shots only. Board edits never change the reel's length or its music, and a Song section
+  // edit (start, length, preset) clears the stack (pageEdit), so a shot list is always restored under the start it
+  // was made for.
   function apply(res, label) {
     if (!res || !res.ok) { if (res && res.why) say(res.why, true); return false; }
     const R = SB.REEL;
-    undo.push({ shots: JSON.stringify(R.shots), music: JSON.stringify(R.music), sel: selCut }); if (undo.length > 30) undo.shift(); redo = [];
-    R.shots = res.shots; selCut = res.sel != null ? res.sel : null; hoverPrev = null;
+    pushUndo(); R.shots = res.shots; selCut = res.sel != null ? res.sel : null; hoverPrev = null;
     SB.storeReel(); SB.load(); SB.render();
-    const t = [res.text || label, ...(res.notes || [])].filter(Boolean).join(" · ");
+    const t = [res.done || res.text || label, ...(res.notes || [])].filter(Boolean).join(" · ");
     toast(Q(t), true); say(t);
     return true;
   }
+  function pushUndo() { undo.push({ shots: JSON.stringify(SB.REEL.shots), sel: selCut }); if (undo.length > 30) undo.shift(); redo = []; }
   function restore(from, to) {
     if (!from.length) return; const R = SB.REEL, s = from.pop();
-    to.push({ shots: JSON.stringify(R.shots), music: JSON.stringify(R.music), sel: selCut });
-    R.shots = JSON.parse(s.shots); R.music = JSON.parse(s.music); selCut = s.sel; hoverPrev = null;
+    to.push({ shots: JSON.stringify(R.shots), sel: selCut });
+    R.shots = JSON.parse(s.shots); selCut = s.sel; hoverPrev = null;
     SB.storeReel(); SB.load(); SB.render(); const w = from === undo ? "Undone" : "Redone"; toast(w); say(w);
+  }
+  // the page changed the reel outside the board: "shots" (a tray clip or a Reel strip move: the shots change, the
+  // length does not) goes on the undo stack; "section" (start, length, a preset) clears it and drops a take,
+  // whose times belong to the old section
+  function pageEdit(kind) {
+    if (kind === "shots") { if (SB) pushUndo(); return; }   // the page renders next
+    undo = []; redo = []; if (take) { take = null; if (SB && SB.playing) SB.stopAll(); }
   }
 
   // ---- status, toasts, tooltip
@@ -548,7 +592,7 @@
 <button class="btn" id="bbSnap"></button><span class="bb-hint" id="bbSnapH"></span>
 <span class="sep"></span>${M.st ? `<button class="btn${drums ? " on" : ""}" id="bbDrums" title="Kick, clap and hat lanes under the dots (D). The clap row also picks up vocals and synths.">Drums</button>` : ""}<button class="btn${clickOn ? " on" : ""}" id="bbClick" title="A click on every beat while playing, louder on 1">Click</button>
 <div class="bb-meter" id="bbMeter"></div>`;
-    $("bbPlay").onclick = playToggle; $("bbTapB").onclick = () => tapKey(null, true);
+    $("bbPlay").onclick = playToggle; $("bbTapB").onclick = () => tapKey(null);
     $("bbUndo").onclick = () => restore(undo, redo); $("bbRedo").onclick = () => restore(redo, undo);
     t.querySelectorAll("[data-h]").forEach(b => b.onclick = () => { snapHalf = b.dataset.h === "1"; render(); });
     const sn = $("bbSnap"), pl = planSnap(snapHalf), n = pl.ok ? (pl.moves || []).length : 0;
@@ -557,13 +601,14 @@
     sn.onmouseenter = () => preview(pl); sn.onmouseleave = () => preview(null); sn.onclick = () => apply(planSnap(snapHalf));
     if ($("bbDrums")) $("bbDrums").onclick = () => { drums = !drums; LS.set("beat_drums", drums ? "1" : "0"); render(); };
     $("bbClick").onclick = () => { clickOn = !clickOn; LS.set("beat_click", clickOn ? "1" : "0"); if (SB.playing) scheduleClicks(); render(); };
+    renderMeter(hoverPrev ? hoverPrev.after : null);   // the toolbar holds the meter: Play/Stop redraw only the toolbar
   }
   function renderMeter(after) {
     const el = $("bbMeter"); if (!el) return; const cuts = after || M.cuts;
     if (!M.R.shots.length || !M.cuts.length) { el.innerHTML = ""; return; }
     const on = cuts.map(onBeatT), n = on.filter(Boolean).length, half = cuts.filter((t, i) => !on[i] && halfOff(t) <= ON).length, now = M.cuts.filter(onBeatT).length;
     const w = M.guess ? "Near a beat" : "On the beat";
-    el.innerHTML = `<span>${w} ${after ? `${now} → ` : ""}<b>${n}</b> of ${cuts.length}${half ? ` <span class="bb-hint">· ${half} on a ½ beat</span>` : ""}</span><span class="bb-ticks">${on.map((o, i) => `<i data-k="${i + 1}" class="${o ? "on" : ""}" title="Cut ${i + 1}: ${whereTx(cuts[i], true)}"></i>`).join("")}</span>`;
+    el.innerHTML = `<span>${w} ${after ? `${now} → ` : ""}<b>${n}</b> of ${cuts.length}${half ? ` <span class="bb-hint">· ${half} on a ½ beat</span>` : ""}</span><span class="bb-ticks">${on.map((o, i) => `<i data-k="${i + 1}" class="${o ? "on" : halfOff(cuts[i]) <= ON ? "hf" : ""}" title="Cut ${i + 1}: ${whereTx(cuts[i], true)}${!o && halfOff(cuts[i]) <= ON ? " (a ½ beat)" : ""}"></i>`).join("")}</span>`;
     el.querySelectorAll("i[data-k]").forEach(i => { const k = +i.dataset.k;
       i.onmouseenter = () => { hoverTick = k; renderMarks(hoverPrev); }; i.onmouseleave = () => { hoverTick = null; renderMarks(hoverPrev); };
       i.onclick = () => { selCut = k; render(); const c = document.querySelector(`.bb-cut[data-k="${k}"]`); if (c) c.closest(".bb-bar").scrollIntoView({ block: "center", behavior: "smooth" }); }; });
@@ -572,17 +617,40 @@
     const out = [];
     if (M.guess) out.push(`<div class="gnote">${STUDIO.icon("alert")}<span><b>This song has no clear beat;</b> the dots are a guess. Check cuts by ear.</span></div>`);
     if (!M.st) out.push(`<div class="gnote">${STUDIO.icon("music")}<span>This song was analysed by an older beat tracker, so the dots cannot show how hard each beat hits.</span><button class="btn" id="bbRegrid">Re-analyse the song</button></div>`);
+    if (regridErr) out.push(`<div class="gnote">${STUDIO.icon("alert")}<span class="bad">Re-analysing failed: ${Q(regridErr)}</span><button class="btn" id="bbRechoose">Choose the song again</button></div>`);
     if (take) out.push(takeBar());
     $("bbNotes").innerHTML = out.join("");
-    if ($("bbRegrid")) $("bbRegrid").onclick = async () => { try { await fetch("/api/setup/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steps: ["song"] }) }); toast("Re-analysing the song; the page reloads when it is done."); setTimeout(function w() { fetch("/api/setup", { cache: "no-store" }).then(r => r.json()).then(j => { if (j && j.state === "running") setTimeout(w, 1500); else { STUDIO.navigating = true; location.reload(); } }); }, 1500); } catch (e) { say("Could not start the analysis: " + e.message, true); } };
+    if ($("bbRegrid")) $("bbRegrid").onclick = regrid;
+    if ($("bbRechoose")) $("bbRechoose").onclick = () => { if (window.sbChooser) window.sbChooser(SB.D, "The song file this reel was analysed from could not be read. Choose it again (or another song): it is analysed with the current beat tracker."); };
     if (take) wireTake();
+  }
+  // Re-analyse the song (a song.json from an older tracker): run the song step, reload when it has finished, and
+  // say why when it fails (the old note shows when the server could not regrid on open, often a missing song file)
+  let regridErr = null;
+  async function regrid() {
+    const b = $("bbRegrid"); if (b) b.disabled = true; regridErr = null;
+    const get = () => fetch("/api/setup", { cache: "no-store" }).then(r => r.json());
+    const fail = m => { regridErr = String(m || "the analysis failed"); renderNotes(); say("Could not re-analyse the song: " + regridErr, true); };
+    try {
+      const was = await get().catch(() => null), prev = was && was.finished;
+      const r = await fetch("/api/setup/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steps: ["song"] }) });
+      if (!r.ok) { let j = null; try { j = await r.json(); } catch (e) {} fail((j && (j.error || j.message)) || "HTTP " + r.status); return; }
+      toast("Re-analysing the song; the page reloads when it is done.");
+      let n = 0;
+      const w = async () => { let j = null; try { j = await get(); } catch (e) {}
+        if (j && j.state === "running") { setTimeout(w, 1500); return; }
+        if (j && j.state === "error") { fail(j.error || j.message); return; }
+        if ((j && j.finished && j.finished !== prev) || ++n >= 10) { STUDIO.navigating = true; location.reload(); return; }
+        setTimeout(w, 1000); };
+      setTimeout(w, 1000);
+    } catch (e) { fail(e.message); }
   }
   function renderCounter(pl) {
     const p = pl || null, el = $("bbCount");
     const j = p ? p.j : -1, bar = M.bars[Math.max(0, j)] || M.bars[0], n = bar ? Math.min(7, bar.n) : 4;
     let line;
     if (p && p.ready) line = `<b>Get ready</b> · ${M.parts[take.part] ? M.parts[take.part].name : "the section"}`;
-    else if (p) line = `Playing · <b>bar ${j + 1}</b> of ${M.bars.length} · ${Q(M.parts[partOf(p.t)].name)}`;
+    else if (p) line = `Playing · <b>bar ${j + 1}</b> of ${M.bars.length} · ${Q(M.parts[partAt(p.t)].name)}`;
     else line = `Bar 1 of ${M.bars.length}` + (selPart != null ? ` · ${Q(M.parts[selPart].name)} selected` : "");
     el.innerHTML = `<div class="l">${line}</div><div class="bb-cs">${Array.from({ length: n }, (_, i) => `<i class="${p && p.beat === i ? (p.ready ? "ready" : "on") : ""}">${i + 1}</i>`).join("")}</div>
 <div class="bb-sq">${M.bars.map((b, k) => `<i class="${k === j ? "on" : ""}" style="background:${kcolVar((M.D.kind || [])[b.si])}" title="bar ${k + 1}"></i>`).join("")}</div>`;
@@ -623,12 +691,15 @@
 <div class="meta">${allDis ? `<span>Too fast for patterns here; tap it or click beats</span><br>` : ""}${R.shots.length ? `${own ? "Your own cuts · " : ""}${nsh} shot${nsh === 1 ? "" : "s"} · ${lens}` : "no shots yet"}${endTx}</div></div>`;
       const boxes = [];
       for (let j = p.a; j < p.b; j++) boxes.push(barHtml(j));
-      return `<div class="bb-row" data-p="${k}">${card}<div class="bb-bars" style="max-width:${pr * 168 - 8}px">${boxes.join("")}</div></div>`;
+      let call = false; for (let j = p.a; j < p.b; j++) if (hasCall(j)) call = true;
+      return `<div class="bb-row${call ? " call" : ""}" data-p="${k}">${card}<div class="bb-bars" style="max-width:${pr * 168 - 8}px">${boxes.join("")}</div></div>`;
     });
     g.innerHTML = head + rows.join("");
     wireGrid(g);
     loadThumbs();
   }
+  // "No cut on the drop": a drop bar with no cut within 40 ms of its downbeat (the row makes room above it)
+  function hasCall(j) { const b = M.bars[j]; return !!M.R.shots.length && M.drops.some(t => Math.abs(t - b.t0) < 0.01) && !M.cuts.some(c => Math.abs(c - b.t0) <= ON); }
   function barHtml(j) {
     const b = M.bars[j], BT = M.BT, W = b.n * 40, drop = M.drops.find(t => Math.abs(t - b.t0) < 0.01) != null;
     const dots = [], nums = [], dr = [];
@@ -642,9 +713,12 @@
       if (drums && M.st && !out) [M.st.low[k], M.st.mid[k], M.st.high[k]].forEach((v, q) => dr.push(`<i style="left:${x - 7 + q * 5}px;height:${Math.max(1, 10 * (v || 0)).toFixed(1)}px"></i>`));
       if ((snapHalf || M.cuts.some(c => halfOff(c) <= ON && Math.abs(fracBeat(BT, c) - (k + 0.5)) < 0.1)) && t + 0.01 < M.e && BT[k + 1] !== undefined) dots.push(`<i class="bb-hd" style="left:${x + 18.5}px"></i>`);
     }
-    const x0 = Math.max(0, Math.min(W, xIn(j, M.s0))), x1 = Math.max(0, Math.min(W, xIn(j, M.e)));
+    // hatched: the cells of the beats before the reel's start (the beats that get no dot, so a reel starting on
+    // beat 1 hatches nothing) and the time after its end
+    let pre = 0; while (pre < b.n && BT[b.b0 + pre] !== undefined && BT[b.b0 + pre] < M.s0 - 0.02) pre++;
+    const x0 = 40 * pre, x1 = Math.max(0, Math.min(W, xIn(j, M.e)));
     const hatch = (x0 > 0.5 ? `<i class="bb-hatch" style="left:0;width:${x0}px"></i>` : "") + (x1 < W - 0.5 ? `<i class="bb-hatch" style="left:${x1}px;width:${W - x1}px"></i>` : "");
-    const call = drop && !M.cuts.some(c => Math.abs(c - b.t0) <= ON) && M.R.shots.length ? `<span class="bb-call">No cut on the drop · <button data-cuthere="${b.t0}">Cut here</button></span>` : "";
+    const call = hasCall(j) ? `<span class="bb-call">No cut on the drop · <button data-cuthere="${b.t0}">Cut here</button></span>` : "";
     const isStart = M.parts.some(p => p.a === j);
     const x = j > 0 ? `<span class="x" data-split="${j}" title="${isStart ? "Join this part with the one before" : "Start a new part at this bar"}">${isStart ? "Join with previous" : "✂ Split here"}</span>` : "";
     return `<div class="bb-bar${drop ? " bb-drop" : ""}" data-j="${j}" style="width:${W}px">${call}<div class="bb-lab${drop ? " bb-ldrop" : ""}"><span class="l">bar ${j + 1}${drop ? " · DROP" : ""}</span>${x}</div>
@@ -686,7 +760,7 @@
       const cls = `bb-cut${on || hf ? "" : " off"}${selCut === k ? " sel" : ""}${hoverTick === k ? " hl" : ""}${pv && pv.moves && pv.moves.some(m => Math.abs(m.from - t) < 1e-4) || gone.has(k) ? " gone" : ""}`;
       add(j, `<i class="${cls}" data-k="${k}" style="left:${x - 1}px;top:${on || hf ? dotC : dotsTop + 4}px;height:${stripBot - (on || hf ? dotC : dotsTop + 4)}px"></i>`);
       if (on) { const bi = nearest(M.BT, t), jb = boxOf(M.BT[bi]), d = dotSize(bi) + 6; add(jb, `<i class="bb-ring" style="left:${xIn(jb, M.BT[bi]) - d / 2}px;top:${dotC - d / 2}px;width:${d}px;height:${d}px"></i>`); }
-      else if (hf) add(j, `<i class="bb-ring" style="left:${x - 6}px;top:${dotC - 6}px;width:12px;height:12px"></i>`);
+      else if (hf) add(j, `<i class="bb-ring hf" style="left:${x - 7}px;top:${dotC - 7}px;width:14px;height:14px"></i><i class="bb-half" style="left:${x + 6}px;top:${dotC - 19}px">½</i>`);
       else add(j, `<i class="bb-dia bb-hit" data-k="${k}" title="Cut ${k} · ${whereTx(t, true)} · drag to move, click to select" style="left:${x - 4}px;top:${dotsTop + 1}px"></i>`);
       // below the dots: a dot itself adds or removes its cut, so the cut's own handle starts under the dot row
       add(j, `<i class="bb-hit" data-k="${k}" title="Cut ${k} · ${whereTx(t, true)} · drag to move, click to select" style="left:${x - 6}px;top:${dotsTop + 40}px;height:${stripBot - dotsTop - 40}px"></i>`);
@@ -695,12 +769,16 @@
     if (pv && pv.after) {
       const before = new Set(M.cuts.map(t => t.toFixed(4)));
       pv.after.forEach(t => { if (before.has(t.toFixed(4))) return; const j = boxOf(t), x = xIn(j, t); add(j, `<i class="bb-cut ghost" style="left:${x - 1}px;top:${dotC}px;height:${stripBot - dotC}px"></i>`); });
+      const big = {};   // per box, the largest move: its label goes in the bar's label row, so labels never collide
       (pv.moves || []).forEach(m => { const j = boxOf(m.to), xa = xIn(j, m.from), xb = xIn(j, m.to), l = Math.max(0, Math.min(xa, xb)), w = Math.abs(xb - xa), d = m.to - m.from;
-        if (w > 2) add(j, `<i class="bb-arrow ${d > 0 ? "r" : "l"}" style="left:${l}px;width:${w}px;top:${dotsTop + 5}px"><span>${ms(Math.abs(d))} ms ${d > 0 ? "later" : "earlier"}</span></i>`); });
+        if (w > 2) add(j, `<i class="bb-arrow ${d > 0 ? "r" : "l"}" style="left:${l}px;width:${w}px;top:${dotsTop + 5}px"></i>`);
+        if (!big[j] || Math.abs(d) > Math.abs(big[j].d)) big[j] = { d, n: (big[j] ? big[j].n : 0) + 1 }; else big[j].n++; });
+      Object.keys(big).forEach(j => { const b = big[j], v = ms(Math.abs(b.d)), dir = b.d > 0 ? "later" : "earlier";
+        add(j, `<i class="bb-mv">${b.n > 1 ? `${b.n} cuts, up to ${v} ms` : `${v} ms ${dir}`}</i>`); });
       if (pv.after.length !== M.cuts.length || (pv.moves && pv.moves.length)) M.cuts.forEach((t, i) => { if (!pv.after.some(a => Math.abs(a - t) < 1e-4)) { const el = document.querySelector(`.bb-cut[data-k="${i + 1}"]`); if (el) el.classList.add("gone"); } });
     }
     if (take) tapsOf(take).forEach(x => { const j = boxOf(x.t), xx = xIn(j, x.t), lab = document.querySelector(`.bb-bar[data-j="${j}"] .bb-lab`); if (lab) lab.classList.add("taps");
-      add(j, `<i class="bb-tap ${x.ignored ? "ig" : x.on ? "on" : "ex"}" style="left:${xx - 5}px;top:${dotsTop - 17}px" title="${x.ignored ? "too close to the tap before" : x.on ? "on the beat" : `${ms(Math.abs(x.off))} ms ${x.off > 0 ? "after" : "before"} the beat`}"></i>`); });
+      add(j, `<i class="bb-tap ${x.why ? "ig" : x.on ? "on" : "ex"}" style="left:${xx - 5}px;top:${dotsTop - 17}px" title="${x.why ? Q(x.why) : x.on ? "on the beat" : `${ms(Math.abs(x.off))} ms ${x.off > 0 ? "after" : "before"} the beat`}"></i>`); });
     wireMarks();
   }
   function preview(pv) { hoverPrev = pv && pv.ok ? pv : null; renderMarks(hoverPrev); renderMeter(hoverPrev ? hoverPrev.after : null);
@@ -740,7 +818,7 @@
       b.onclick = () => { selPart = k; apply(planPattern(k, pat)); };
     });
     g.querySelectorAll("[data-tap]").forEach(b => b.onclick = () => { selPart = +b.dataset.tap; startTake(selPart); });
-    g.querySelectorAll("[data-end]").forEach(a => a.onclick = () => { const t = +a.dataset.end; SB.setLen(t - M.s0, true); undo = []; redo = []; toast(`The reel now ends on the beat at ${fmt2(t)}`); });   // a section edit, like Song section's End buttons (not on the board's undo)
+    g.querySelectorAll("[data-end]").forEach(a => a.onclick = () => { const t = +a.dataset.end; SB.setLen(t - M.s0, true); toast(`The reel now ends on the beat at ${fmt2(t)}`); });   // a section edit, like Song section's End buttons (not on the board's undo)
     g.querySelectorAll("[data-cuthere]").forEach(b => b.onclick = e => { e.stopPropagation(); apply(planSplit(+b.dataset.cuthere)); });
     g.querySelectorAll("[data-split]").forEach(x => x.onclick = e => { e.stopPropagation(); splitJoin(+x.dataset.split); });
     g.querySelectorAll(".bb-dot").forEach(d => {
@@ -752,7 +830,7 @@
       d.onmousemove = e => { const el = $("bbTip"); if (el) { el.style.left = Math.min(innerWidth - el.offsetWidth - 8, e.clientX + 12) + "px"; el.style.top = (e.clientY + 16) + "px"; } };
       d.onmouseleave = () => { tip(); preview(null); };
       d.onpointerdown = e => { const c = M.cuts.findIndex(c => Math.abs(c - t) <= ON); if (c >= 0) startDrag(e, c + 1, d); };
-      d.onclick = () => { if (drag && drag.moved) return; tip(); const c = M.cuts.findIndex(c => Math.abs(c - t) <= ON); apply(c >= 0 ? planJoin(c + 1) : planSplit(t)); };
+      d.onclick = () => { if (dragged || (drag && drag.moved)) return; tip(); const c = M.cuts.findIndex(c => Math.abs(c - t) <= ON); apply(c >= 0 ? planJoin(c + 1) : planSplit(t)); };
     });
     g.querySelectorAll(".bb-sh").forEach(s => {
       const k = +s.dataset.k;
@@ -765,7 +843,7 @@
   function wireMarks() {
     document.querySelectorAll(".bb-hit").forEach(h => { const k = +h.dataset.k;
       h.onpointerdown = e => startDrag(e, k, h);
-      h.onclick = () => { if (drag && drag.moved) return; selCut = selCut === k ? null : k; renderMarks(hoverPrev); say(selCut ? `Cut ${k} selected · ← → move it a beat (Shift ½ beat, Alt 10 ms) · Delete removes it` : ""); };
+      h.onclick = () => { if (dragged || (drag && drag.moved)) return; selCut = selCut === k ? null : k; renderMarks(hoverPrev); say(selCut ? `Cut ${k} selected · ← → move it a beat (Shift ½ beat, Alt 10 ms) · Delete removes it` : ""); };
     });
   }
   function startDrag(e, k, el) {
@@ -779,10 +857,13 @@
       t = Math.max(lo, Math.min(hi, t)); drag.cuts[k - 1] = t; drag.t = t;
       tip(ev, `${whereTx(t)}${ev.altKey ? "" : " · Alt: move freely"}`); renderMarks(null); renderMeter(drag.cuts);
     };
+    // a drag ends in a click on whatever is under the pointer (the dot it started on removes its cut on click):
+    // the click after a drag is swallowed (dragClick, a capture listener), whether or not the drag moved the cut
     const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); tip();
-      const d = drag; setTimeout(() => { drag = null; }, 0);
-      if (d && d.moved && d.t != null && Math.abs(d.t - d.t0) > 1e-4) { drag = null; apply(planMove(k, d.t)); }
-      else if (d && d.moved) { drag = null; renderMarks(hoverPrev); renderMeter(); } };
+      const d = drag; drag = null;
+      if (d && d.moved) { dragged = true; setTimeout(() => { dragged = false; }, 0); }
+      if (d && d.moved && d.t != null && Math.abs(d.t - d.t0) > 1e-4) apply(planMove(k, d.t));
+      else if (d && d.moved) { renderMarks(hoverPrev); renderMeter(); } };
     addEventListener("pointermove", mv); addEventListener("pointerup", up);
   }
   function setParts(starts) {
@@ -815,10 +896,10 @@
     if (!active || !M) return;
     const BT = M.BT, bi = nearest(BT, p), b = BT[bi] <= p + 0.01 ? bi : bi - 1;
     const j = Math.max(0, Math.min(M.bars.length - 1, boxOf(Math.max(p, M.s0 - 0.001)))), bar = M.bars[j];
-    const ready = take && take.running && take.part != null && p < take.from - 0.01;
+    const ready = take && take.running && p < take.go - 0.01;
     const beatIn = Math.max(0, Math.min(bar.n - 1, b - bar.b0));
     if (b !== lastBeat || j !== lastJ) {
-      renderCounter({ j, beat: p >= M.s0 - 0.5 * M.beat || ready ? (ready ? ((b - nearest(BT, take.from)) % 4 + 4) % 4 : beatIn) : -1, t: Math.max(p, M.s0), ready });
+      renderCounter({ j, beat: p >= M.s0 - 0.5 * M.beat || ready ? (ready ? ((b - nearest(BT, take.go)) % 4 + 4) % 4 : beatIn) : -1, t: Math.max(p, M.s0), ready });
       document.querySelectorAll(".bb-bar.now").forEach(e => e.classList.remove("now"));
       const be = document.querySelector(`.bb-bar[data-j="${j}"]`); if (be && p >= M.s0 - 0.05) be.classList.add("now");
       if (!reduceMotion()) { const d = document.querySelector(`.bb-dot[data-b="${b}"]`); if (d) { d.classList.add("beat"); setTimeout(() => d.classList.remove("beat"), 100); } }
@@ -834,7 +915,7 @@
   function onPlay() { userScrolled = false; lastBeat = -1; lastJ = -1; scheduleClicks(); if (active) renderTools(); }
   function onStop() { clicks.forEach(o => { try { o.stop(); } catch (e) {} }); clicks = []; const ph = $("bbPh"); if (ph) ph.remove();
     document.querySelectorAll(".bb-bar.now").forEach(e => e.classList.remove("now"));
-    if (take && take.running) { take.running = false; if (active) { renderNotes(); renderMarks(hoverPrev); } }
+    if (take && take.running) { take.running = false; take.stopped = Math.min(take.to, SB.pos()); if (active) { renderNotes(); renderMarks(hoverPrev); } }
     if (active && M) { renderCounter(); renderTools(); pvText(); } }
   function beep(at, one, gain) {
     const AC = SB.AC, o = AC.createOscillator(), g = AC.createGain();
@@ -846,42 +927,97 @@
     clicks.forEach(o => { try { o.stop(); } catch (e) {} }); clicks = [];
     if (!SB.playing || !M) return;
     const AC = SB.AC, t0 = SB.t0ctx, now = AC.currentTime, until = SB.stopAt != null ? SB.stopAt : SB.pos() + 60, bp = M.G.bar_pos || [];
-    const countIn = take && take.running && take.part != null ? take.from : -Infinity;
+    const countIn = take && take.running ? take.go : -Infinity;
     for (let i = 0; i < M.BT.length; i++) { const t = M.BT[i], at = t0 + t; if (at < now + 0.005 || t > until + 0.01) continue;
       if (clickOn || t < countIn - 0.01) beep(at, bp[i] === 0, 0.35); if (clicks.length > 400) break; }
   }
   function playToggle() { if (SB.playing) { SB.stopAll(); return; } take = take && !take.running && take.taps.length ? take : null; SB.playFrom(M.s0, "shots", M.e); }
 
   // ---- tap to cut
-  function tapsOf(tk) { return snapTaps(tk.taps, M.BT, { snap: tk.snap }); }
-  function startTake(k) {
-    if (tapDelay() == null && !skipMeasure) { measure(true, () => startTake(k)); return; }
-    hoverPlay(null);
-    let from, to, part = k;
-    if (k == null && SB.playing) { from = SB.pos(); to = M.e; part = null; take = { part, from, to, taps: [], snap: take ? take.snap !== false : true, running: true }; render(); return; }
-    if (k == null) { from = M.s0; to = M.e; } else { from = M.parts[k].t0; to = M.parts[k].t1; }
-    take = { part: k == null ? -1 : k, from, to, taps: [], snap: take ? take.snap !== false : true, running: false };
+  // A take: {part (k; -1 the whole section; null started on the fly), from, to (the range it re-cuts: the part's or
+  // the section's, or from where T was pressed), go (where recording starts: from, or where a paused take resumes),
+  // taps (song times, the tap delay taken off), snap, running, stopped (where it was stopped)}.
+  // Within 80 ms of a beat a tap goes onto it. A tap outside [from, to), or under 0.4 s from its part's start or end
+  // (both cuts already), is drawn but not used, with the reason; it never re-cuts another part.
+  function tapsOf(tk) {
+    const x = snapTaps(tk.taps, M.BT, { snap: tk.snap }), whole = !(tk.part >= 0), P0 = whole ? null : M.parts[tk.part];
+    for (const y of x) {
+      if (y.ignored) { y.why = "too close to the tap before"; continue; }
+      if (y.t < tk.from - 1e-6) y.out = whole && tk.from <= M.s0 + EPS ? "before the reel starts" : P0 && Math.abs(tk.from - P0.t0) < EPS ? "before the part starts" : "before the take started";
+      else if (y.t > tk.to - EPS) y.out = whole ? "at or after the reel's end" : "at or after the part's end";
+      else {
+        const k = whole ? partOf(y.t) : tk.part, p = M.parts[k];
+        if (!p) y.out = "outside the reel";
+        else if (y.t < p.t0 + MIN - 1e-6) y.out = Math.abs(y.t - p.t0) < EPS ? (k === 0 ? "on the reel's start" : "on the part's first beat, a cut already") : `under ${MIN} s after the part's start`;
+        else if (y.t > p.t1 - MIN + 1e-6) y.out = `under ${MIN} s before the ${k === M.parts.length - 1 ? "reel's" : "part's"} end`;
+        else y.k = k;
+      }
+      if (y.out) y.why = "not used: " + y.out;
+    }
+    return x;
+  }
+  // what a take re-cuts: per part with a kept tap, its cuts inside the take's range go and the taps come in; its
+  // cuts outside the range (before a take started on the fly) stay
+  function takeUse(tk) {
+    const x = tapsOf(tk), kept = x.filter(y => !y.ignored && !y.out), ks = [...new Set(kept.map(y => y.k))].sort((a, b) => a - b);
+    const per = ks.map(k => {
+      const p = M.parts[k], lo = Math.max(p.t0, tk.from), hi = Math.min(p.t1, tk.to), own = partCuts(p).filter(t => t > p.t0 + 0.005), inr = t => t >= lo - 0.005 && t < hi - 0.005;
+      return { k, inner: [...own.filter(t => !inr(t)), ...kept.filter(y => y.k === k).map(y => y.t)].sort((a, b) => a - b), repl: own.filter(inr).length };
+    });
+    return { x, kept, ks, per, repl: per.reduce((n, q) => n + q.repl, 0), out: x.filter(y => y.out) };
+  }
+  // fly: T while the music plays: record from here (to the selected part's end, or from its start if it is still to
+  // come; else to the reel's end). Otherwise play the part (or the section) with a bar of count-in.
+  function startTake(k, fly) {
+    if (tapDelay() == null && !skipMeasure) { measure(true, () => startTake(k, fly && SB.playing)); return; }
+    hoverPlay(null); lastKey = -Infinity;
+    const snap = take ? take.snap !== false : true;
+    if (fly && SB.playing) {
+      const now = SB.pos(), p = k != null ? M.parts[k] : null;
+      if (p && now < p.t1 - MIN) { const from = Math.max(p.t0, now); take = { part: k, from, go: from, to: p.t1, taps: [], snap, running: true }; }
+      else take = { part: null, from: now, go: now, to: M.e, taps: [], snap, running: true };
+      scheduleClicks(); render(); return;
+    }
+    const from = k == null ? M.s0 : M.parts[k].t0, to = k == null ? M.e : M.parts[k].t1;
+    take = { part: k == null ? -1 : k, from, go: from, to, taps: [], snap, running: false };
     run(from - 4 * M.beat, to);   // a bar of count-in, with clicks
   }
-  // play for a take: playFrom stops what plays first (onStop), so the take runs from here on
-  function run(t, until) { SB.playFrom(t, "shots", until); take.running = true; scheduleClicks(); render(); }
-  function tapKey(e, button) {
-    if (!SB.playing) { startTake(selPart); return; }
-    if (!take || !take.running) { startTake(null); return; }
-    const now = SB.pos();
+  // play for a take: playFrom stops what plays first (onStop), so the take runs from here on. The key-bounce guard
+  // starts afresh: it works on the wall clock, which (unlike the song position) never goes back on a retake.
+  function run(t, until) { SB.playFrom(t, "shots", until); take.running = true; take.stopped = null; lastKey = -Infinity; scheduleClicks(); render(); }
+  const tapsN = n => `${n} tap${n === 1 ? "" : "s"}`;
+  function heldTake() { const m = `This take has ${tapsN(take.taps.length)}: Use taps, Retake (R) or Discard it before a new take`; toast(Q(m)); say(m); }
+  // T on a paused take carries on from where it stopped (a bar of run-up); its taps stay
+  function resumeTake() {
+    if (take.stopped == null || take.stopped >= take.to - 0.05) { heldTake(); return; }
+    const at = Math.max(take.from, take.stopped); take.go = at;
+    run(at - 4 * M.beat, take.to);
+    toast(Q(`Take resumed from ${whereTx(at)}: your ${tapsN(take.taps.length)} stay · R starts it over`));
+  }
+  function tapKey(e) {
     if (e && e.repeat) return;
-    if (now - lastKey < KEY_GAP) return; lastKey = now;
+    if (!SB.playing) { if (take && take.taps.length) resumeTake(); else startTake(selPart); return; }
+    if (!take || (!take.running && !take.taps.length)) { startTake(selPart, true); return; }
+    const now = SB.pos();
+    if (!take.running) {   // a paused take while the section plays again (Space): carry on from where it stopped, never replace it
+      if (take.stopped == null || take.stopped >= take.to - 0.05 || now >= take.to - 0.05) { heldTake(); return; }
+      take.running = true; take.go = Math.max(take.from, take.stopped, now); take.stopped = null; lastKey = -Infinity; scheduleClicks(); render();
+      say(`Recording again from ${whereTx(take.go)} · the ${tapsN(take.taps.length)} before stay`);
+    }
+    const wall = performance.now(); if (wall - lastKey < KEY_GAP * 1000) return; lastKey = wall;
     const t = now - (tapDelay() || 0);
-    if (t < take.from - 0.25 || t > take.to + 0.05) return;
+    if (t < take.go - 0.25 || t > take.to + 0.05) return;
     take.taps.push(t); renderMarks(hoverPrev); renderNotes();
   }
   function takeBar() {
-    const x = tapsOf(take), kept = x.filter(y => !y.ignored), on = kept.filter(y => y.on), ex = kept.filter(y => !y.on), ig = x.filter(y => y.ignored);
-    const ks = [...new Set(kept.map(y => partOf(y.t)))], rng = ks.length ? `bars ${M.parts[Math.min(...ks)].a + 1}–${M.parts[Math.max(...ks)].b}` : "";
-    const repl = ks.reduce((n, k) => n + partCuts(M.parts[k]).filter(t => t > M.parts[k].t0 + 0.005).length, 0);
+    const u = takeUse(take), x = u.x, kept = u.kept, on = kept.filter(y => y.on), ex = kept.filter(y => !y.on), ig = x.filter(y => y.ignored);
+    const rng = u.ks.length ? `bars ${M.parts[u.ks[0]].a + 1}–${M.parts[u.ks[u.ks.length - 1]].b}` : "";
     const exTx = ex.length ? ` (${ex.slice(0, 2).map(y => whereTx(y.raw, true)).join("; ")}${ex.length > 2 ? "; …" : ""})` : "";
-    const state = take.running ? (SB.pos() < take.from ? "<b>Get ready</b> · " : "<b>Recording</b> · ") : "";
-    return `<div class="bb-take" id="bbTake"><span class="t">${state}${kept.length ? `<b>${kept.length} tap${kept.length > 1 ? "s" : ""}</b> in ${rng} → replace ${repl} cut${repl === 1 ? "" : "s"} · ${on.length} on a beat, ${ex.length} exact${exTx}${ig.length ? ` · ${ig.length} too close` : ""}` : `Tap <kbd>T</kbd> (or click the preview) on each cut you want while the music plays${take.part != null && take.part >= 0 ? ` · ${Q(M.parts[take.part].name)}, bars ${M.parts[take.part].a + 1}–${M.parts[take.part].b}` : ""}`}</span>
+    const outTx = u.out.length ? ` · <span class="bad">${u.out.length} not used: ${Q(u.out[0].out)}${u.out.length > 1 ? "; …" : ""}</span>` : "";
+    const paused = !take.running && take.taps.length && take.stopped != null && take.stopped < take.to - 0.05;
+    const state = take.running ? (SB.pos() < take.go ? "<b>Get ready</b> · " : "<b>Recording</b> · ") : paused ? `<b>Paused</b> at ${whereTx(take.stopped)} · <kbd>T</kbd> carries on · ` : "";
+    const where = take.part != null && take.part >= 0 ? ` · ${Q(M.parts[take.part].name)}, bars ${M.parts[take.part].a + 1}–${M.parts[take.part].b}` : "";
+    return `<div class="bb-take" id="bbTake"><span class="t">${state}${kept.length ? `<b>${tapsN(kept.length)}</b> in ${rng} → replace ${u.repl} cut${u.repl === 1 ? "" : "s"} · ${on.length} on a beat, ${ex.length} exact${exTx}${ig.length ? ` · ${ig.length} too close` : ""}${outTx}` : `Tap <kbd>T</kbd> (or click the preview) on each cut you want while the music plays${where}${outTx}`}</span>
 <label title="Taps within 80 ms of a beat go onto it"><input type="checkbox" id="bbTSnap"${take.snap !== false ? " checked" : ""}>Snap to beats</label>
 <button class="btn" id="bbRetake">Retake <kbd>R</kbd></button><button class="btn" id="bbTDis">Discard</button><button class="btn primary" id="bbTUse"${kept.length && !take.running ? "" : " disabled"}>Use taps</button></div>`;
   }
@@ -891,7 +1027,7 @@
     const u = $("bbTUse"); u.onmouseenter = () => preview(planTake()); u.onmouseleave = () => preview(null);
     u.onclick = () => { const pl = planTake(); if (apply(pl)) { take = null; render(); } };
   }
-  function retake() { if (!take) return; take.taps = []; if (SB.playing) SB.stopAll(); run(take.from - 4 * M.beat, take.to); }
+  function retake() { if (!take) return; take.taps = []; take.go = take.from; if (SB.playing) SB.stopAll(); run(take.from - 4 * M.beat, take.to); }
 
   // ---- tap delay: 16 clicks at the song's tempo; the delay is the median of (tap - click) over the last 12
   function measure(first, then) {
@@ -961,17 +1097,18 @@
     const sw = document.createElement("div"); sw.id = "bbSw"; sw.innerHTML = `<button data-v="sec">Song section</button><button data-v="cut">Count &amp; cut</button>`; tools.appendChild(sw);
     sw.querySelectorAll("button").forEach(b => b.onclick = () => setView(b.dataset.v));
     const cv = document.createElement("div"); cv.id = "cutView"; cv.hidden = true;
-    cv.innerHTML = `<div class="help" hidden><b>Count &amp; cut.</b> Each dot is a beat: count along, 1 2 3 4, one box per bar. A bigger, darker dot is a harder hit. The pictures under the dots are your shots, and each accent line is a cut: solid with a ring when it is on the beat, dashed with a diamond when it is off it.<br>
-<b>Pattern</b>: one click per part of the song puts its cuts every beat, every 2 beats, every bar, every 2 bars, or speeds up (build-up). Hover first to see the result. <b>Click a dot</b> to cut on that beat, or click a dot with a cut to remove it; <b>drag a cut</b> along the beats. <b>Snap</b> moves every cut onto its nearest beat. <b>Tap</b>: play a part and tap <kbd>T</kbd> on each cut you want.<br>
+    cv.innerHTML = `<div class="help" hidden><b>Count &amp; cut.</b> Each dot is a beat: count along, 1 2 3 4, one box per bar. A bigger, darker dot is a harder hit. The pictures under the dots are your shots, and each accent line is a cut: solid with a ring when it is on the beat, solid with a half-filled ring and <b>½</b> on a half beat (between two dots), dashed with a diamond when it is off the beat. The meter counts only the cuts on the beat; its half-filled ticks are the half-beat cuts.<br>
+<b>Pattern</b>: one click per part of the song puts its cuts every beat, every 2 beats, every bar, every 2 bars, or speeds up (build-up). Hover first to see the result. <b>Click a dot</b> to cut on that beat, or click a dot with a cut to remove it; <b>drag a cut</b> along the beats. <b>Snap</b> moves every cut onto its nearest beat. <b>Tap</b>: play a part and tap <kbd>T</kbd> on each cut you want (<kbd>Space</kbd> pauses, <kbd>T</kbd> carries on, <kbd>R</kbd> starts over); a tap outside the part is shown grey and not used.<br>
 <b>Keys</b>: <kbd>Space</kbd> play/stop &middot; <kbd>R</kbd> play with run-up (Retake during a take) &middot; <kbd>T</kbd> tap &middot; <kbd>&uarr;</kbd><kbd>&darr;</kbd> select a part &middot; <kbd>1</kbd>&ndash;<kbd>6</kbd> its pattern (6 taps it) &middot; <kbd>S</kbd> snap to the beat, <kbd>Shift</kbd>+<kbd>S</kbd> to the ½ beat &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> move the selected cut a beat (<kbd>Shift</kbd> ½ beat, <kbd>Alt</kbd> 10 ms) &middot; <kbd>Delete</kbd> remove it &middot; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo, <kbd>Ctrl</kbd>+<kbd>Y</kbd> redo &middot; <kbd>D</kbd> drum lanes &middot; <kbd>Esc</kbd> stop, deselect</div>
 <div class="bb-tools" id="bbTools"></div><div class="bb-notes" id="bbNotes"></div>
 <div class="bb-main"><div class="bb-left"><div class="bb-count" id="bbCount"></div><div class="bb-pv" id="bbPv"><div class="ov" id="bbPvT"></div></div><div class="bb-delay" id="bbDelay"></div></div>
 <div class="bb-grid" id="bbGrid"></div></div>`;
     const reelH = [...document.querySelectorAll("#sbbody > h2")].find(h => /Reel/.test(h.textContent));
     document.getElementById("sbbody").insertBefore(cv, reelH);
-    $("bbPv").onclick = () => { if (take && take.running) tapKey(null, true); };
+    $("bbPv").onclick = () => { if (take && take.running) tapKey(null); };
     if (sessionStorage.getItem("studio_help") === "1") cv.querySelectorAll(".help").forEach(h => h.hidden = false);
     addEventListener("keydown", onKey);
+    addEventListener("click", e => { if (dragged) { dragged = false; e.stopPropagation(); e.preventDefault(); } }, true);   // dragClick
     addEventListener("wheel", () => { if (SB.playing) userScrolled = true; }, { passive: true });
     addEventListener("resize", () => { if (active) { clearTimeout(mount.rz); mount.rz = setTimeout(render, 120); } });
     addEventListener("studio-theme", () => { if (active) render(); });
@@ -984,6 +1121,6 @@
     if (n < m.cuts.length) toast(`The music slid under your cuts: ${n} of ${m.cuts.length} now on the beat.`, false, ["Snap them", () => { setView("cut"); apply(planSnap(false)); }]);
   }
   function external() { undo = []; redo = []; take = null; }
-  root.BB = { mount, render: () => render(), tick, onPlay, onStop, active: () => active, slid, external, PURE,
-    _test: { tapAt: t => { if (!take) return false; take.taps.push(t); renderMarks(hoverPrev); renderNotes(); return true; }, take: () => take, plan: { pattern: planPattern, snap: planSnap, split: planSplit, join: planJoin, move: planMove, take: planTake }, apply, model: () => M, undo: () => restore(undo, redo), redo: () => restore(redo, undo), startTake: k => startTake(k), setTake: o => { take = o; render(); }, view: setView } };
+  root.BB = { mount, render: () => render(), tick, onPlay, onStop, active: () => active, slid, external, pageEdit, PURE,
+    _test: { tapAt: t => { if (!take) return false; take.taps.push(t); renderMarks(hoverPrev); renderNotes(); return true; }, take: () => take, plan: { pattern: planPattern, snap: planSnap, split: planSplit, join: planJoin, move: planMove, take: planTake }, apply, model: () => M, undo: () => restore(undo, redo), redo: () => restore(redo, undo), startTake: k => startTake(k), setTake: o => { if (o && o.go == null) o.go = o.from; take = o; render(); }, view: setView } };
 })(typeof window !== "undefined" ? window : globalThis);

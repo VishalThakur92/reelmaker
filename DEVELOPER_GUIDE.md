@@ -1261,7 +1261,10 @@ Shared files:
 **Count & cut (the beat board, `beatboard.js`, Music page).** For a non-musician: see the beats, choose which beats get
 a cut, and know each cut is on the beat. Built to the design review in `scratchpad/beats/design/SPEC.md` (Counting won 47
 against Timeline 44 and Sequencer 38). Needs a BEATS_VERSION 3 song.json (`grid.strength`, `bar_pos`, `tempos`, `confidence`);
-an older one gets 18 px dots, no Drums, and a "Re-analyse the song" button (`POST /api/setup/run {"steps":["song"]}`).
+an older one gets 18 px dots, no Drums, and a "Re-analyse the song" button (`POST /api/setup/run {"steps":["song"]}`; the
+page polls `/api/setup` and reloads when the step has finished; when it fails, as it does when the song file is missing,
+which is exactly when the server could not regrid on open, the note shows the setup error and a "Choose the song again"
+button that opens `sbChooser`).
 - **Wiring.** `beatboard.js` (in `WEB_FILES`) defines `window.BB`; the end of the `#sbmain` script sets `window.SB`, the one
   object the board reads the page through (`REEL`, `S`, `CAT`, `PICKED`, `playing`, `mode`, `stopAt`, `t0ctx` are getters, since
   another tab's edit replaces them; plus `starts`, `total`, `fitShot`, `refitAround`, `rampFitsAt`, `storeReel`, `playFrom`,
@@ -1269,7 +1272,10 @@ an older one gets 18 px dots, no Drums, and a "Re-analyse the song" button (`POS
   `selectShot(k)`), then calls `BB.mount(SB)`. Hooks in the page: `render()` ends with `BB.render()`; `tick()` calls
   `BB.tick(pos)` while the board is shown (and skips the hidden waveforms); `playFrom` calls `BB.onPlay()`, `stopAll`
   `BB.onStop()`; the page's keydown handler returns while `BB.active()`; `studioRefresh("shots_state")` calls `BB.external()`
-  (clears the board's undo, which would otherwise overwrite another tab's edit). While Count & cut is shown, the page's `#cv`
+  (clears the board's undo, which would otherwise overwrite another tab's edit). The page's own reel edits call
+  `BB.pageEdit(kind)`: `useClip` and `moveShot` (tray swap, Reel strip move) pass `"shots"` (pushed on the board's undo
+  stack first, so Ctrl+Z undoes them too); `setStart` (when the start moved), `setLen` and the preset buttons pass
+  `"section"` (clears undo/redo and drops a take, whose times belong to the old section). While Count & cut is shown, the page's `#cv`
   reel canvas moves into the board's 270x480 preview and `.top .pv` is hidden; Song section puts it back.
 - **Pure half** (top of the file; node loads it as a module, `require("beatboard.js")`): `reelBars` (the bar holding the start,
   a start within 20 ms after a downbeat is on it, to the bar holding the end; each bar's beats from the grid, so 3- or 5-beat
@@ -1281,8 +1287,18 @@ an older one gets 18 px dots, no Drums, and a "Re-analyse the song" button (`POS
   target or one leaving a shot under 0.4 s moves the cut to the next target; if that runs into the next cut it stays and is
   reported; the reel's start and end never move), `snapTaps` (within `TAP_TOL` 80 ms onto the beat, else exact; one under
   `TAP_GAP` 0.4 s after the last kept tap is ignored), `tapDelayFrom` (median of tap − click over the last 12 taps; refused
-  when the median absolute deviation is over 35 ms), and the edits `fillPart`, `splitAt`, `joinAt`, `moveCut`, `retime`.
-  Positions are reel times rounded to 0.1 ms, so durations are exact differences and the total never drifts.
+  when the median absolute deviation is over 35 ms), and the edits `fillPart`, `splitAt`, `joinAt`, `moveCut`, `retime`
+  (with `contFrom`, `growBack`, `resize`). Positions are reel times rounded to 0.1 ms, so durations are exact differences
+  and the total never drifts.
+- **Reversed shots** (`reverse: true`; the preview plays source `in + (dur − u)·speed`, render.py renders forwards and
+  flips): the first frame is the source's last (`in + span`), the last frame is `in`. So every edit that keeps a forward
+  shot's `in` moves a reversed one's: `resize(x, d)` sets a length on the same first frame (`in += (dur − d)·speed`; used by
+  `splitAt`'s earlier piece, `joinAt`, `moveCut`, `retime`, and a shot from before a part cut or grown to its start in
+  `fillPart`); `contFrom` (the piece after a cut) keeps `in`; `growBack` (a shot starting earlier) keeps `in`. Checked in
+  node (`rev2.js`): reversed shots (speed 1 to 1.5) through every edit show the same source frame at 410 of 410
+  sampled reel times (the code before: 410 wrong, e.g. a 1.5 s jump after a pattern; split with no picks left swapped the
+  halves); forward shots 0 of 410 changed either way. 80 random board edits with every third shot reversed: 0 shots past
+  a clip's end, length unchanged.
 - **Edit rules** (`fillPart`, used by patterns and taps): the part's own shots (those starting in it) fill the new slots in
   order, each keeping its clip and centre (as `moveShot`'s `_mid`); extra shots leave the reel (their clips go back to the
   tray); missing ones are the next unused picks in `PICKED` order (`note: "added by pattern"`; photos through
@@ -1292,28 +1308,56 @@ an older one gets 18 px dots, no Drums, and a "Re-analyse the song" button (`POS
   Click a dot: cut there (`splitAt`: the piece after takes the next unused pick, or continues the same clip). Click a dot with
   a cut: remove it (`joinAt`: the shot before grows). Drag a cut's handle (the line under the dots, or the diamond of an
   off-beat cut): along beats, half beats with ½ beat on, Alt freely, never closer than 0.4 s to its neighbours; both shots keep
-  their in-points (`moveCut`). Snap keeps every in-point (`retime`). After every edit the page's own `fitShot` runs on the
+  their first frame (`moveCut`; a forward shot's in-point). Snap keeps every first frame (`retime`). The click that ends a
+  drag is swallowed (a capture listener while `dragged` is set, cleared after the event): a cut dragged by its dot and
+  dropped back on the same beat used to be removed by the dot's click handler (27 shots became 26). After every edit the page's own `fitShot` runs on the
   shots it touched (a shot only moved along is left as it was, so split + join is byte-identical) and `refitAround` re-fits a
   ramp before it; what they say ("Shot 24 needs 0.11 s more footage, so its in-point moves earlier", "Shot 22 now starts at
   11.78 s ...") is in the hover preview and the toast. A blend on a shot under 2 × the style's blend gets a note. A pattern
-  that needs more picks than are left is refused on hover ("Needs N more clips; M left in your picks ...").
-- **One model**: hovering a chip, Snap, a dot or Use taps draws the result (ghost cuts, arrows with "194 ms earlier", the
-  meter's after count, the bottom bar's text); a click applies it through `storeReel()` (the reel is unsaved like any edit;
-  Save and Discard as before); `Ctrl+Z` / `Ctrl+Y` (and ↶ ↷) walk an in-memory stack of 30 `{shots, music}` copies.
-  "End on the beat" (last part, when the reel ends more than 40 ms after a beat) calls `setLen`, a section edit, not on
-  that stack. With an empty reel a chip builds the whole reel from the picks in that pattern.
+  that needs more picks than are left is refused on hover ("Needs 11 more clips; you have 9 unused in your picks", plus
+  "(K long enough)" when some unused picks are too short; the unused count is taken before the attempt, which used them
+  up and always said 0).
+- **One model**: hovering a chip, Snap, a dot or Use taps draws the result (ghost cuts, arrows, the meter's after count,
+  the bottom bar's text) in the present tense ("Removes cut 12 ...", "... leaves the reel", `res.text`); a click applies it
+  through `storeReel()` (the reel is unsaved like any edit; Save and Discard as before) and the toast says what was done
+  ("Cut 12 removed ...", `res.done`). `Ctrl+Z` / `Ctrl+Y` (and ↶ ↷) walk an in-memory stack of 30 `{shots}` copies: shots
+  only, never `music` (restoring an old `music.start` after a Song section edit left the reel's start 84.404 under a section
+  at 85.342, and the board measured against a start the build would not use). Board edits never change the reel's length;
+  the page's section edits clear the stack (`pageEdit`, above), tray swaps and Reel strip moves are pushed on it.
+  "End on the beat" (last part, when the reel ends more than 40 ms after a beat) calls `setLen`, a section edit. With an
+  empty reel a chip builds the whole reel from the picks in that pattern.
 - **Tap to cut**: a part's Tap chip, `6`, or `T` with a part selected plays from one bar before it (count-in: "Get ready",
-  clicks on 1-2-3-4 even with Click off) to its end; `T` while playing with no part takes the rest of the section. Each `T`
-  (key repeat and presses under 120 ms apart dropped) records `pos()` − the tap delay. The take bar: "7 taps in bars 12–15 →
-  replace 6 cuts · 6 on a beat, 1 exact (bar 14, 240 ms after beat 3)", Snap to beats (off keeps every tap exact), Retake (R),
-  Discard, Use taps (replaces the cuts inside each part that got a tap, part boundaries stay cuts). Measure: 16 clicks at the
-  song's BPM.
+  clicks on 1-2-3-4 even with Click off) to its end. `T` while the music plays starts a take on the fly: from there to the
+  selected part's end (from its start if it is still to come), else to the reel's end. A take is `{part, from, to, go,
+  taps, snap, running, stopped}`: `[from, to)` is the range it re-cuts, `go` where recording starts. Each `T` records
+  `pos()` − the tap delay; key repeat and presses under 120 ms apart are dropped, timed on `performance.now()` (it used the
+  song position, which goes back on a Retake, so every tap after one was dropped until playback passed the last take's
+  final tap: 0 of 4 recorded, now 4 of 4). **Only the take's own range counts**: a tap before `from`, at or after `to`
+  (a tap within 80 ms of the part's end snaps onto the next part's downbeat), or under 0.4 s from its part's start or end
+  is drawn grey and listed ("2 not used: before the part starts; …"), never used; a part take uses its own part only, and
+  `partOf` returns −1 outside the reel (it returned the last part, so a tap 150 ms before a whole-section take re-cut the
+  last part from 5 cuts to 1, and a tap 150 ms early in a part take re-cut the part before it). Within the range, Use taps
+  replaces each tapped part's cuts inside `[from, to)` (cuts before an on-the-fly take's start stay; part boundaries stay
+  cuts). **Pause and carry on**: `Space` pauses a take (`stopped`, "Paused at bar 5, beat 4.3 · T carries on"); `T` then
+  plays again from one bar before the stop and records from there (`go`), its taps kept; `T` while the section plays
+  again (Space) carries on the paused take too. A finished take (or one with no pause point) is never replaced by `T`: "This
+  take has 4 taps: Use taps, Retake (R) or Discard it before a new take". The take bar: "7 taps in bars 12–15 → replace 6
+  cuts · 6 on a beat, 1 exact (bar 14, 240 ms after beat 3)", Snap to beats (off keeps every tap exact), Retake (R), Discard,
+  Use taps. Measure: 16 clicks at the song's BPM.
 - **Drawing**: one row per part, 4 cells of 40 px per bar (a 3-beat bar is 120 px), up to 5 bars a row (fewer when narrower);
   a cell's centre is its beat, so a box shows from half a beat before its downbeat to half a beat before the next. Dot size
   12 + 16·s px and opacity .30 + .60·s, s = max(low, mid, high) / its 95th percentile over the reel's beats; no hue. Cut on
-  the beat (40 ms): solid accent line from the dot's centre and a ring; on a half beat: solid line and a small ring; off:
-  dashed line and a hollow diamond. Selected: 3 px with a halo. The reel's end: a `--tx` line "end 2:01.25"; beats outside the
-  reel hatched. "No cut on the drop · Cut here" over a drop bar without a cut within 40 ms. Playing: the counter's beat fills
+  the beat (40 ms): solid accent line from the dot's centre and a ring; on a half beat (between two dots): solid line, a
+  half-filled 14 px ring and a "½" badge (it was drawn like an on-beat cut, while the meter left it out of "On the beat");
+  the meter's ticks: filled on the beat, half-filled on a half beat, empty off. Off: dashed line and a hollow diamond.
+  Selected: 3 px with a halo. The reel's end: a `--tx` line "end 2:01.25". Hatched: the cells of the beats before the reel's
+  start (the beats with no dot, so a reel starting on a downbeat hatches nothing; it hatched the half cell before beat 1) and
+  the time after its end. Snap's preview: an arrow per moving cut and one label per bar, in the bar's label row ("189 ms
+  earlier", or "2 cuts, up to 208 ms"), so labels never meet (measured on the real reel in light mode: 18 labels, 0 overlaps
+  with each other or the bar labels; they collided at bars 1–2, 6–7, 13–15). "No cut on the drop · Cut here" over a drop bar
+  without a cut within 40 ms; its row gets 22 px above the bars (`.bb-row.call`), so at 1100 px the callout clears the part
+  card folded above (call top 532.5 px, card bottom 525.5). The meter lives in the toolbar, and `renderTools` redraws it
+  (Play/Stop redraw only the toolbar and emptied it until the next full render). Playing: the counter's beat fills
   the accent, the current bar is outlined, a `--tx` playhead runs through the dots and strip (requestAnimationFrame, from
   `pos()`), beat dots pulse unless `prefers-reduced-motion`, the page follows the playing row until the user scrolls.
   Clicks are oscillators scheduled on the audio clock at `t0ctx + beat`. Under 1200 px the part card folds into a line
@@ -1322,7 +1366,8 @@ an older one gets 18 px dots, no Drums, and a "Re-analyse the song" button (`POS
   unsaved; checked: setting `beat_tap_delay` on a fresh page leaves `STUDIO.dirty()` `[]`): sessionStorage `beat_view`
   (`sec`/`cut`; default Count & cut when the reel has shots), localStorage `beat_tap_delay` (seconds), `beat_drums`,
   `beat_click`, `beat_parts` (`{"<song file>|<start, 2 dp>": [first bar of each part]}` from Split here / Join with previous).
-- **Keys** (Count & cut only; the `?` help lists them): Space play/stop · R run-up (Retake in a take) · T tap · ↑ ↓ part ·
+- **Keys** (Count & cut only; the `?` help lists them): Space play/stop (pauses a take) · R run-up (Retake in a take) · T tap
+  (carries on a paused take) · ↑ ↓ part ·
   1–6 its pattern (6 taps it) · S snap to the beat, Shift+S to the half beat · ← → the selected cut a beat (Shift half,
   Alt 10 ms) · Delete removes it · Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z · D drums · Esc stop, cancel a drag, deselect. The start and
   end arrows of Song section do not work here (moving the start would slide the music under the cuts).
@@ -1787,7 +1832,10 @@ record the numbers in the commit body.
    (`shot_lines` -> `edit.parse_shots(text=)` -> `build_shot_plan` + `resolve_ramps` on cached analyses); and compare
    `studio.ramp_problems` with the engine's verdict on random shot lists (9.5 and 6.6 give the last numbers).
    **Beat board** (after touching `beatboard.js` or the grid): `require` the file in node and check its pure functions on
-   the song and the reel (14 gives the numbers: on the beat now, Snap, patterns on the drop, taps); then, after a Save on a
+   the song and the reel (14 gives the numbers: on the beat now, Snap, patterns on the drop, taps), and every edit on a
+   reversed and a forward shot (the source frame at each reel time where the shot still plays must not change); in a
+   browser, taps just outside a part (150 ms early, 30 ms before its end) must leave the other parts' cuts alone, and a
+   Retake must record its taps; then, after a Save on a
    sandbox copy, plan the build in process (`studio.prepare_build(..., dry=True, prune=False)`, `cli.build_shot_plan`
    captured) and check every cut's first frame (`render.frame_spans`) is within half a frame of its beat at 30 and 60 fps.
 2. **Synthetic controls with known properties**: a known tempo, a horizon or tilt, EXIF, flash+beep clips for sync, a clip whose luma encodes its frame index (ramps and reverse), a grid (punch-ins), flat colour (dissolve), a locked-off clip with synthetic shake (stabilisation), BT.2020-tagged clips, colour charts. Keep a synthetic control alongside real footage; they fail differently.
@@ -1920,6 +1968,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-21 | `16a3d92` | **Beat grid fitted to the whole track** (branch `beat-grid`, worktree `reelmaker-beats`). Cause: the period came from the autocorrelation's peak lag (one lag ≈ 6 BPM at 43 frames/s) with a biased sub-lag parabola, so ShalliTibba's 128.000 BPM song got 128.343: a perfectly even grid drifting +31 ms per 12 s and wrapping (−229..+201 ms against an independent onset reference); in the reel section (84.2-121 s) it went from on the beat to ~0.2 s early. Fix (`beats.py`, `BEATS_VERSION` 2): fold search for the period, fold-peak phase, weighted least-squares fit of onset peaks to the lattice, octave doubling from the kick band, tempo stretches with their own lattices, downbeats from accents + section changes (version 1 put the backbeat on 1), `ATTACK_SHIFT` 10 ms, per-beat band strengths and `bar_pos`. song.json gains `beats_version`, `grid.bar_pos`, `grid.strength`, `grid.tempos`; stale grids are remade by the song step. Also fixed: `beat_cues` used track times (156 ms off at a 40 s music start; 0 ms now). Measured, old -> new: real song 128.3434 -> 128.0000 BPM, full-band 12 s windows on the beat 8 -> 34 of 45 (max 3.4 ms), drift −0.02 ms/12 s; synthetic controls (90, 100, 120, 128, 128.34, 140, 150, 174 BPM, clicks + noise, pad + noise, progressive house at 128 and 128.34, 4 s intro, swing, breakdown, backbeat, 9 min, three tempo changes): BPM error up to 0.52 (and 87 at 174, the octave) -> ≤ 0.003; max beat error 74-621 ms -> ≤ 8.2 ms (29 ms at a tempo switch); true bar starts on a downbeat 0-62% -> 100%. Real song: drops [47, 130] at 89.80/245.01 s -> [48, 130] at 90.03/243.78 s (the first now exactly on the drop; bar indices +1 because bar 0 now starts at 0.029 s), presets the same lengths, sections unchanged. CPU 0.59 -> 0.73 s (9-min song, decode excluded). Studio check on a sandbox copy (port 8931): the song step remade the stale song.json (16.7 s, pacing demos rebuilt), reused it on the next run (0.0 s); the Music page loads it with no console errors. ShalliTibba's Studio build does not depend on the grid (no ramps, punch off), so its plan is unchanged. **Rejected**: deciding tempo changes from the fit's residuals alone (missed 128 -> 124: an off-beat lattice loses its hits rather than showing residuals); accepting every 3-window tempo stretch (the reel song's breakdown read ~106 BPM). |
 | 12-22 | `e34ef88` | **Beat-grid review fixes, `BEATS_VERSION` 3** (branch `beat-grid`). Verified review findings, each re-measured on 70 synthetic controls (three generators, two kick designs) and the reel song. (1) Downbeats: version 2 took every strong pair for a backbeat, so kick-led 1+3 (pop/rock with a soft snare) and half-time got bar 1 on the 2 or 4: `_bar_phase` now asks the bands (kick-led pair -> bars start on it; snare-led -> on the other pair); pop 1+3 with 9 dB sections, rock 1.2/0.15, half-time (two generators): 0% -> 100% of bar starts. (2) Stale grids: opening a project whose song.json is from an older tracker runs the song step (`refresh_stale_song`), `/api/setup` reports `stale`, and a music start snapped to the old grid moves with it (`_move_music_start`, song.json `regrid`, a note on the Music page): on a copy of ShalliTibba (port 8933) the job ran on open (6 s), 84.187 -> 84.404 s in `shots`, `shots_state`, `music`, `music_sec`; the page showed the note, `STUDIO.dirty()` stayed `[]`, no console errors, dark and light. (3) Songs under 78 BPM came out double: halving check in `_octave`; 60/66/72/77 BPM (two generators) 2x -> 1x, downbeats 0 -> 100%. (4) Drum and bass 172/174 and a 170 break came out half with the grid on the snares: doubling on drum hits over 3 of 4 bar places, also a quarter period off; 50% -> 100% of beats, downbeats 0 -> 100%. (5) Tempo ramps: `_repair`/`_follow` (Ellis DP seeded by the 12 s tempos, spliced in only where clearly better); ritardandos 29-85% -> 99.2-100% within 20 ms (max 122-246 -> 9.6-20.4 ms), accelerando 83 -> 99.3% (229 -> 35 ms), ±2% drift 28 -> 100% (237 -> 19.5 ms). (6) Lanes: presence from band power and the kick's share taken out of the mid lane; kick-only track lanes 0.93/0.94/0.93 -> 0.93/0.08/0.00 (beats with hats ≥ 0.5: 98% -> 0%); house backbeat mid lane on 1,3 vs 2,4: 0.28/0.66 -> 0.01/0.63. (7) `ATTACK_SHIFT` claims softened to within 8.5 ms (the other kick design sits +4 to +8 ms; constant, under a frame). (8) `grid.confidence`: pad, noise, silence 0.0; beat controls 0.99-1.0; the page greys a guessed grid. (9) `bar_kinds` drop step rule: ShalliTibba's second drop bar 130 (243.78 s) -> 128 (240.03 s); third preset starts at bar 122. Real song: grid identical to version 2 (1169 beats, 0.0 ms), first drop 90.03 s, drops [48, 130] -> [48, 128], CPU 0.83 -> 1.14 s. All 20 builder controls unchanged (tempo, beats, downbeats). **Rejected**: looser follow rules (25-point gain or 0.5-frame-closer alone) took the reel song's breakdown for 119 BPM and moved 28 beats at 211-224 s; a tempo-moves test against the global period missed stair-stepped drifts; subtracting the kick's share from the high lane would erase hats played with the kick. |
 | 12-22 | `5f8e605` | **Count & cut: the beat board on the Music page** (branch `beat-grid`, worktree `reelmaker-beats`). The user: "a better visualization of the beats ... so that I'm able to decide, over which beats, what the beat pattern is"; before it, "the switch is not happening at the right beat": the reel's 26 hand-length cuts sat a median 103 ms off the beat (3 of 26 within 40 ms), and the drop at 1:30.03 fell 0.52 s into shot 5. New `studio_web/beatboard.js` (in `WEB_FILES`) and a view switch on the Music page, **Song section | Count & cut** (9.5): 1-2-3-4 dots per bar sized by how hard the beat hits, one row per part of the song, the shots under them, each cut drawn on or off the beat, an "On the beat N of M" meter; one-click patterns per part (every beat / 2 beats / bar / 2 bars / build-up), Snap to the beat or half beat, click a beat to cut or uncut, drag cuts, Tap to cut with a count-in and a measured tap delay, hover previews, undo. `#secinfo` now counts on the beat from the grid (was hits on `hits.json`: 7 of 26 against the board's 3 of 26). Measured on a scratch copy of ShalliTibba (start 84.404, 27 shots; ports 8940-8942, headless Edge over CDP) and in node on the pure functions: **Snap to beat** 26 of 26 cuts on a grid beat (0.0 ms after rounding), median move 103 ms, max 219, 0 collisions, shortest shot 0.9375 s, total unchanged, shot 24 needs 0.11 s more footage (its in-point moves earlier, said in the preview); **½ beat** median 65 ms, max 113, 0 collisions (17 on beats, 9 on half beats). **The drop on Every 2** 8 shots of 0.9375 s, every cut 0.0 ms off a beat, 3 added from the picks, shots outside the part unchanged, the drop callout gone. All 25 part × pattern combinations: 21 applied, every cut in the part 0.0 ms off a beat, 0 shots past their clip's end (`in + STUDIO.srcNeed` against the clip), undo byte-identical each time; 4 refused on hover (every beat in a 4-bar part needs more picks than are left: "Needs N more clips; M left in your picks"). With smash/bounce/rush ramps on shots 9, 15, 22: 23 edits applied, 0 past a clip's end; shot 22's smash at its latest in-point: removing the cut after it moves it 12.18 -> 11.78 s with the page's note, a pattern that removes its cut drops the ramp with a note. **Direct edits**: a click on a beat and a click again is byte-identical; a drag lands cut 1 exactly on bar 2 beat 1 with both in-points unchanged; arrows stop 0.4 s from the next cut, Shift ½ beat, Alt 10 ms. **Taps** (node, 69 ms delay, 22 ms jitter): 6 of 7 on a beat, 1 exact (bar 14, 240 ms after beat 3); the same taps 80 ms late and uncalibrated: 2 of 7. Browser: a real `T` press recorded `pos()` − 69 ms inside the measured window, a second within 120 ms was dropped; Use taps put 6 cuts on beats (0.0 ms) and kept the exact one at its time; with Snap off, three taps kept to 0.0 ms. **Build**: after Snap + Every 2 on the drop + Build-up in bars 12–15 and a Save on the copy (34 shots), the dry run's plan (captured in process) has every segment exactly the master's length and all 33 cuts' first frames within half a frame of their beat: max 16.37 ms at 30 fps (half frame 16.67), 8.03 ms at 60 fps (8.33). **Controls** (synthetic, `song_analysis` on the wav): 174 BPM: Every beat disabled in all 7 parts ("Shots would be 0.34 s"), Snap 26 of 26; 100 -> 140 BPM at 40.2 s: 21 bars, every one 4 dots and 160 px, the part across the change titled "100 → 140 BPM", grid within 1.6 ms of the truth, Snap 26 of 26. Opening the page writes no section key (`STUDIO.dirty()` `[]`); `beat_tap_delay` and the other `beat_*` keys leave it `[]`; Discard comes back clean and `master.json` is byte-identical (SHA-256) before and after; an empty reel built by Every bar: 20 shots, 19 of 19 cuts on the beat; Song section's keys and buttons unchanged (→ moves the start 0.05 s there, nothing in Count & cut). Light mode: faintest dot 2.03:1 on its box (dark 2.65), the cut ring 3.73:1 (dark 8.81). Screenshots dark and light at 1440x900, 1280 and 1100 wide. No console errors. Not done: taps by a person's hand (only one real key press, in headless Edge), a real render. |
+| 12-22 | (this commit) | **Count & cut review fixes** (branch `beat-grid`). Verified findings, each re-tested on a scratch copy of ShalliTibba (start 84.187, 27 shots; ports 8948-8949, headless Edge over CDP with real key events) and a synthetic 174 BPM control copy, and in node. (1) **Retake dropped every tap**: the 120 ms key-bounce guard compared the song position with the last tap and was never reset, so after a Retake (or a take on an earlier part) the gap was negative: 0 of 4 taps; now on `performance.now()` and reset per take: 4 of 4 (control: 3 of 3). (2) **A tap just outside a part re-cut another part**: `partOf` sent a time before the reel to the last part and the take window reached 250 ms back; a part take now uses its own part, `partOf` is −1 outside the reel, and a tap outside `[from, to)` or under 0.4 s from its part's start or end is drawn grey with its reason ("1 not used: before the part starts"). Measured: a part take with a tap 150 ms early left the part before it at 5 cuts (was 5 → 1); a last tap 30 ms before the part's end left the next part at 6 (was 6 → 1); a whole-section take with a tap 150 ms before the start left the last part at 5 (was 5 → 1); control: 7 parts, only the tapped part's cuts change. (3) **Undo restored `music`** across Song section edits it never recorded (reel start 84.404 under a section at 85.342; total 36.85 s under a 38.725 s section): undo holds shots only; `setStart`, `setLen` and the presets clear it (`BB.pageEdit("section")`), tray swaps and Reel strip moves go on it (`"shots"`); Ctrl+Z after a start move or a preset changes nothing, reel/section/board start all equal (78.7787 after the preset); move + Ctrl+Z, swap + Ctrl+Z byte-identical. (4) **Dropping a dragged cut back on its beat removed it** (27 → 26 shots): the click after a drag is swallowed; 27 → 27, a real one-beat drag moves the cut exactly 1.000 beat, the next click on a beat still cuts (27 → 28). (5) **The meter vanished on Play** (`renderTools` emptied it): "On the beat 5 of 26 · 6 on a ½ beat" before, while playing and after Stop. (6) **Reversed shots** did not keep their content with the music through patterns, Cut here, beat clicks (`contFrom`/`growBack` assumed forward playback): `resize` keeps a reversed shot's first frame, `contFrom`/`growBack` keep its `in`; node: 0 of 410 sampled frames moved (was 410 of 410), forward unchanged; 80 random edits with 8 reversed shots: 0 past a clip's end. (7) **"Needs N more clips; 0 left"** counted after the attempt used the picks: "Needs 11 more clips; you have 9 unused in your picks" (29 picks, 20 in the reel); an empty reel: "Needs 39 more clips; you have 29 unused". (8) **Pause, play, T threw the take away**: `T` carries on a paused take from where it stopped (its 3 taps and part kept: `{part 1, taps 3, go 92.434}`), a finished take is never replaced ("This take has 4 taps: Use taps, Retake (R) or Discard it ..."), `T` on the fly keeps the selected part. (9) **Re-analyse the song failed silently** (it reloaded on any state but running): the setup error shows ("song file not found: ...") with "Choose the song again" (opens `sbChooser`). (10) Clarity: half-beat cuts get a half-filled ring and "½" (meter ticks half-filled); Snap labels one per bar in the label row (0 overlaps of 18, were colliding); the hatch covers only beats before the start (none for a downbeat start, 80 px for a start on beat 3); the drop callout's row makes room (no overlap with the folded card at 1100 px); previews in the present tense ("Removes cut 12 ...", "... leaves the reel"), toasts in the past. Unchanged: the pure checks on the song (node, same numbers as before for forward shots), Snap 26 of 26 on the beat, Save/Discard clean (`STUDIO.dirty()` `[]`, master SHA-256 restored), no console errors (a 500 on `/api/look_auto` only on the copy with no song file). Screenshots dark and light (Snap hover) at 1440x900, 1100 dark. |
 
 ### Approaches tried and rejected (summary)
 
@@ -1997,7 +2046,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
     - Transitions page: the blend effects offered (`D.xf`) do not include `fade`, so "Apply" can never place a crossfade
       (only the Shots page can); not checked whether that is intended.
 13. **Check where the few >235 luma pixels come from** (halation/bloom or vignette after `EXIT_16`?) with a like-for-like shot list (see the `c576e26` row in section 14).
-14. **Count & cut, by hand.** Tap to cut was measured with simulated tap times and one real key press in headless Edge; try a take by hand (with Measure) and check the 80 ms window and the 120 ms key-bounce rule feel right. When the picks run out a pattern is refused; reusing another window of a clip already in the reel is the obvious next step. Parts the user split or joined are kept per song and start (`beat_parts`), so moving the start forgets them.
+14. **Count & cut, by hand.** Tap to cut was measured with simulated tap times and key presses sent to headless Edge (takes, a Retake, a pause and carry-on), not by a person's hand; try a take by hand (with Measure) and check the 80 ms window and the 120 ms key-bounce rule feel right. When the picks run out a pattern is refused; reusing another window of a clip already in the reel is the obvious next step. Parts the user split or joined are kept per song and start (`beat_parts`), so moving the start forgets them.
 
 ---
 

@@ -328,7 +328,7 @@ function rampFitsAt(i,d){const sh=REEL.shots,x=sh[i],was=x.dur;x.dur=+d.toFixed(
 // after shot i's length changed: re-fit the ramps it touches (its own unless self is false, and the one
 // before it, whose blend tail grows with this shot's length) and collect what to say
 function refitAround(i,notes,self=true){const sh=REEL.shots;for(const k of self?[i,i-1]:[i-1]){if(k<0||!sh[k].ramp)continue;const f=fitShot(sh[k],k);if(f.note)notes.push(f.note)}}
-function useClip(i,it){const x=REEL.shots[i],c=clipOf(it.file);const sp=span(x),was=x.file;
+function useClip(i,it){if(window.BB)BB.pageEdit("shots");const x=REEL.shots[i],c=clipOf(it.file);const sp=span(x),was=x.file;
  if(it.still){Object.assign(x,STUDIO.stillShot(STUDIO.asStill({file:it.file},it,CAT)))}
  else{let inn=Math.max(0,Math.min((c?c.dur:it.dur)-sp-0.05,it.start+Math.max(0,((it.end-it.start)-sp)/2)));
   Object.assign(x,{file:it.file,in:+inn.toFixed(3),x:STUDIO.isVertical(it,CAT)?null:0.5,scale:null,y:null});delete x.kb}
@@ -357,7 +357,7 @@ function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.ma
 function onBeat(g){const i=nearest(BT,g);return i>=0&&Math.abs(BT[i]-g)<=0.04}
 let trayFilter="all";var dnd=null;
 const CONTENT=["file","in","x","y","scale","speed","zoom","note","fx","kb","turn","flip"];   // what travels with a clip; cut times, transitions and ramps stay with the music
-function moveShot(from,to){const sh=REEL.shots,cont=sh.map(x=>{const o={};CONTENT.forEach(k=>o[k]=x[k]);o._mid=x.in+span(x)/2;return o});
+function moveShot(from,to){if(window.BB)BB.pageEdit("shots");const sh=REEL.shots,cont=sh.map(x=>{const o={};CONTENT.forEach(k=>o[k]=x[k]);o._mid=x.in+span(x)/2;return o});
  const [m]=cont.splice(from,1);cont.splice(to,0,m);
  const slowed=[],notes=[];cont.forEach((o,i)=>{const x=sh[i],c=clipOf(o.file);CONTENT.forEach(k=>x[k]=o[k]);const sp=span(x),cd=c?c.dur:o._mid*2;   // the slot's ramp, on this clip
   x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;for(const k of ["kb","turn","flip"])if(o[k]===undefined)delete x[k]});
@@ -411,8 +411,8 @@ function drawDt(){const dpr=sizeC(dt),g=dt.getContext("2d"),W=dt.width,H=dt.heig
 function drawWaves(){drawOv();drawDt()}
 window.addEventListener("resize",drawWaves);
 // ---------- interaction
-function setStart(t,raw){stopAll();const was=S.start;S.start=Math.max(0,Math.min(G.duration-S.len,raw?Math.round(t*1000)/1000:snap(t)));cursor=S.start;REEL.music.start=+S.start.toFixed(3);storeReel();save();load();render();if(window.BB&&Math.abs(was-S.start)>0.0005)BB.slid()}
-function setLen(L,raw){stopAll();const e=raw?Math.round((S.start+L)*1000)/1000:snap(S.start+L);S.len=Math.max(4,Math.min(40,Math.min(G.duration,e)-S.start));S.len=Math.round(S.len*1000)/1000;fitReel(S.len);syncLen();save();load();render()}
+function setStart(t,raw){stopAll();const was=S.start;S.start=Math.max(0,Math.min(G.duration-S.len,raw?Math.round(t*1000)/1000:snap(t)));cursor=S.start;REEL.music.start=+S.start.toFixed(3);storeReel();save();load();render();if(window.BB&&Math.abs(was-S.start)>0.0005){BB.pageEdit("section");BB.slid()}}
+function setLen(L,raw){stopAll();if(window.BB)BB.pageEdit("section");const e=raw?Math.round((S.start+L)*1000)/1000:snap(S.start+L);S.len=Math.max(4,Math.min(40,Math.min(G.duration,e)-S.start));S.len=Math.round(S.len*1000)/1000;fitReel(S.len);syncLen();save();load();render()}
 function setBars(n){setLen(n*D.bar,true)}
 function syncLen(){if(REEL.shots.length)S.len=+total().toFixed(3)}   // with no shots (no picks yet) the section keeps its length
 let drag=null;
@@ -458,7 +458,7 @@ document.addEventListener("keydown",e=>{if(window.BB&&BB.active())return;const t
  else if(k=="p"||k=="P"){playing?stopAll():playFrom(cursor,"song")}
  else if(k==","||k=="."){const d=(k==","?-1:1)*(e.shiftKey?D.bar:0.1);cursor=Math.max(0,(playing?pos():cursor)+d);playing?playFrom(cursor,mode=="song"?"song":mode,stopAt):(drawWaves(),uiTimes())}});
 function render(){
- document.getElementById("presets").innerHTML=D.presets.map(p=>{const t=DB[p.start];return `<button class="btn ${Math.abs(t-S.start)<0.01&&Math.abs(p.bars*D.bar-S.len)<0.01?"on":""}" onclick="stopAll();S.start=${t};REEL.music.start=${t};S.len=${Math.min(40,p.bars*D.bar).toFixed(3)};fitReel(S.len);syncLen();storeReel();save();load();render()">${p.label}</button>`}).join(" ");
+ document.getElementById("presets").innerHTML=D.presets.map(p=>{const t=DB[p.start];return `<button class="btn ${Math.abs(t-S.start)<0.01&&Math.abs(p.bars*D.bar-S.len)<0.01?"on":""}" onclick="stopAll();if(window.BB)BB.pageEdit('section');S.start=${t};REEL.music.start=${t};S.len=${Math.min(40,p.bars*D.bar).toFixed(3)};fitReel(S.len);syncLen();storeReel();save();load();render()">${p.label}</button>`}).join(" ");
  document.querySelectorAll("[data-s]").forEach(b=>b.classList.toggle("on",b.dataset.s==S.snap));
  document.querySelectorAll("[data-z]").forEach(b=>b.classList.toggle("on",b.dataset.z==zoom));
  document.querySelectorAll("[data-len]").forEach(b=>b.classList.toggle("on",Math.abs(+b.dataset.len*D.bar-S.len)<0.01));
