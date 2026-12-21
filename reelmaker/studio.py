@@ -1594,6 +1594,50 @@ def _pid_alive(pid) -> bool:
 
 
 SETUP_STALE = 15 * 60          # a "running" setup.json untouched this long, with no job here, has stopped
+_grid_seen: dict = {}            # song.json path -> (mtime_ns, size, stale)
+
+
+def song_grid_stale(data: Path) -> bool:
+    """Is audio/song.json's beat grid from an older beat tracker (beats.BEATS_VERSION)?
+    Such a grid is served until the song step runs again (a drifted grid looked
+    'done' in the Studio); cached by the file's mtime and size."""
+    f = data / "audio" / "song.json"
+    try:
+        stt = f.stat()
+    except OSError:
+        return False
+    key = (stt.st_mtime_ns, stt.st_size)
+    hit = _grid_seen.get(f)
+    if hit and hit[:2] == key:
+        return hit[2]
+    try:
+        from .beats import BEATS_VERSION
+    except Exception:                               # numpy/scipy missing: nothing to compare
+        return False
+    song = _read_json(f)
+    stale = isinstance(song, dict) and bool(song.get("grid")) and song.get("beats_version") != BEATS_VERSION
+    _grid_seen[f] = key + (stale,)
+    return stale
+
+
+def refresh_stale_song(info: dict) -> bool:
+    """Opening a project whose song grid is stale remakes it (the song step, in the
+    background): the pages then show the setup running, and a music start snapped
+    to the old grid moves with it (studio_setup._move_music_start). True if started."""
+    data = info["data"]
+    if Studio.setup_running(data) or not song_grid_stale(data):
+        return False
+    song = _read_json(data / "audio" / "song.json") or {}
+    f = song_path(info["dir"], song.get("file"))
+    if not (f and f.is_file()):
+        return False
+    try:
+        start_job(info, "song analysis", "run_song", str(f.resolve()))
+    except (ValueError, RuntimeError) as e:
+        print(f"could not remake the beat grid of {info['dir']}: {e}", file=sys.stderr)
+        return False
+    print(f"{info['dir'].name}: the song's beat grid is from an older beat tracker; remaking it")
+    return True
 
 
 def setup_status(data: Path) -> dict:
@@ -1622,6 +1666,8 @@ def setup_status(data: Path) -> dict:
         if job or gone or age > SETUP_STALE:
             st.update(state="error", error="setup stopped before it finished",
                       message="setup stopped before it finished (was the Studio closed?): run it again")
+    # steps whose output an older reelmaker made: the song grid (beats_version)
+    st["stale"] = ["song"] if song_grid_stale(data) else []
     return st
 
 
@@ -2480,6 +2526,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(409, {"error": f"{cur['name']} is still rendering ({busy}): "
                                                  "wait for it or cancel it first"})
             Studio.activate(info)
+            refresh_stale_song(info)
             return self._json(200, dict(project_public(info), ok=True))
         # new
         if busy:
@@ -2583,6 +2630,7 @@ def serve(root: Path | None, port: int, open_browser: bool) -> int:
         return 0
     if info is not None:
         Studio.activate(info)
+        refresh_stale_song(info)
     _run_server(httpd, port, open_browser)
     return 0
 

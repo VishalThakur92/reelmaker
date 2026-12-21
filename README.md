@@ -35,8 +35,9 @@ the footage is. From that single pass it derives:
   hour, blue hour, overcast, daylight or night
 
 **2. Analyses the music** — spectral-flux onset envelope, the tempo's octave by autocorrelation,
-then the exact period and phase fitted over the whole track (one grid, or one per stretch when the
-song changes tempo), bar downbeats from accents and section changes, per-beat kick/snare/hat strengths.
+then the exact period and phase fitted over the whole track (one grid, one per stretch when the
+song changes tempo, a beat tracker where it speeds up or slows down), bar downbeats from which band
+leads the accents and from section changes, per-beat kick/snare/hat strengths and how sure the grid is.
 
 **3. Builds an edit decision list** — slots along the beat grid per the style's rhythm,
 the strongest window placed first as the hook, slow motion on the heaviest beats, and
@@ -535,7 +536,9 @@ Measured against generated footage with known geometry, lighting and metadata:
 
 | Check | Result |
 |---|---|
-| Tempo on synthetic tracks at 90–174 BPM (noise, pads, offbeat hats, swing, intro, tempo changes) | within 0.003 BPM; every beat within 2.7 ms (8.2 ms with loud claps); 100% of bar starts on a downbeat |
+| Tempo on 70 synthetic tracks at 60–178 BPM (two kick designs; noise, pads, offbeat hats, swing, intros, backbeat, kick on 1 and 3, half-time, drum and bass, breakbeats, tempo jumps) | steady tracks within 0.003 BPM; every beat within 8.5 ms of the true onset; 100% of bar starts on a downbeat (equal hits with no section change carry no bar) |
+| Tempo ramps (two ritardandos, an accelerando, a ±2% drift) | 99.2–100% of beats within 20 ms (one beat 35 ms where the accelerando starts) |
+| No beat (a pad, noise, silence) | grid confidence 0, shown as a guess on the Music page |
 | Tempo of a real 9-minute 128 BPM song | 128.000 BPM, grid flat against the onsets (drift −0.02 ms per 12 s) |
 | Rendered cuts vs detected beats | every cut within 0–11 ms |
 | Horizon detection | within 0.01 of true position (0.42 / 0.55 / 0.62) |
@@ -580,8 +583,9 @@ python -m pip install -r requirements.txt
   Haar cascades are also scale-sensitive and frontal-biased. Since this build is tuned for
   scenery, faces only act as a framing anchor — but if you start appearing in shot, test
   `--compose auto` on your own footage before trusting it.
-- Tempo detection assumes a steady beat. Rubato, live recordings and tempo changes will
-  drift; `--music-start` with a shorter `-d` is the workaround.
+- Tempo following is measured on synthetic ramps and drift, not on live recordings; free
+  rubato may still drift (`--music-start` with a shorter `-d` is the workaround). A 70 BPM
+  song with kick on 1 and 3 and snare on 2 and 4 reads as 140 BPM half-time.
 - Loudness lands within about 1 dB of −14 LUFS, not exactly on it: `loudnorm` runs
   single-pass here. Instagram re-normalises anyway.
 - Horizon detection keys on the strongest horizontal edge. Dense forest, interiors and

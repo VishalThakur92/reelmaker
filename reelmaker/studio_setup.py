@@ -1084,16 +1084,42 @@ def _band_db(x: np.ndarray, sr: int, lo: float, hi: float) -> float:
     return 20 * np.log10(v)
 
 
-def bar_kinds(low: np.ndarray) -> tuple[list[str], list[int]]:
+DROP_STEP_DB = (4.0, 10.0, 12.0)   # full band, high band (a crash), bass: a step this big starts the drop early
+DROP_FULL_DB = 4.0                 # ... in a bar whose bass is within this of the drop bar's (loud for most of it)
+
+
+def bar_kinds(low: np.ndarray, rms: np.ndarray | None = None,
+              high: np.ndarray | None = None) -> tuple[list[str], list[int]]:
     """make_storyboard.py's rule on the per-bar bass level, with its fixed dB
     thresholds (5, 1, -3 on 'En Malare', whose loud bars sit at 7.5 dB, the
-    90th percentile) made relative to the song's own loud level."""
+    90th percentile) made relative to the song's own loud level.
+
+    A drop is the bar where the bass crosses the 'hit' level after a dip. The
+    music can change before that: on the reel song the second section comes in
+    at 240.03 s (bar 128: crash +14 dB, whole mix +7.8 dB, bass +31 dB out of
+    the dip) but the bass reaches the hit level only at bar 130 (243.78 s). So
+    when rms (full band) and high (2-5.5 kHz) per bar are given, the drop moves
+    to the earliest of the two bars before it that comes out of a dip with a
+    step of DROP_STEP_DB (full band or high band, and bass) over the bar before,
+    and whose bass is within DROP_FULL_DB of the drop bar's (a bar where the
+    music returns only for its last beat, -6 dB, keeps the drop on the next)."""
     n = len(low)
     if n == 0:
         return [], []
     ref = float(np.percentile(low, 90))
     hit, quiet, dip = ref - 2.5, ref - 6.5, ref - 10.5
     drops = [i for i in range(4, n) if low[i] >= hit and low[i - 1] < hit and low[i - 4:i].min() <= dip]
+    if rms is not None and high is not None and len(rms) == n and len(high) == n:
+        moved = []
+        for i in drops:
+            for j in range(max(1, i - 2), i):
+                if (low[j - 1] <= dip and low[j] >= low[i] - DROP_FULL_DB and low[j] - low[j - 1] >= DROP_STEP_DB[2]
+                        and (rms[j] - rms[j - 1] >= DROP_STEP_DB[0] or high[j] - high[j - 1] >= DROP_STEP_DB[1])):
+                    i = j
+                    break
+            if not moved or i > moved[-1]:
+                moved.append(i)
+        drops = moved
     return _kinds(low, drops, quiet, dip), drops
 
 
@@ -1159,7 +1185,7 @@ def song_analysis(path: Path) -> dict:
         rows.append((a, rms, _band_db(seg, sr, 30, 150), _band_db(seg, sr, 150, 2000), _band_db(seg, sr, 2000, 5500)))
     r = np.array(rows) if rows else np.zeros((0, 5))
     low = r[:, 2] if len(r) else np.zeros(0)
-    kind, drops = bar_kinds(low)
+    kind, drops = bar_kinds(low, r[:, 1] if len(r) else None, r[:, 4] if len(r) else None)
     method = "bass"
     if not drops and len(low):
         # no bass drop: reelmaker's loudness-and-attack drops, as bar indices
@@ -1178,7 +1204,9 @@ def song_analysis(path: Path) -> dict:
             "bar_pos": [int(x) for x in g.bar_pos] if g.bar_pos is not None else [],
             "strength": {nm: [round(float(v), 2) for v in g.beat_bands[:, k]] if g.beat_bands is not None else []
                          for k, nm in enumerate(beats.BAND_NAMES)},
-            "tempos": [[float(t), float(b)] for t, b in g.tempos]}
+            "tempos": [[float(t), float(b)] for t, b in g.tempos],
+            # beats_version 3: how sure the grid is, 0..1 (under beats.CONFIDENT: no clear beat)
+            "confidence": round(float(g.confidence or 0.0), 3)}
     hits = {"t0": round(float(g.env_times[0]), 5) if g.env_times.size else 0.0,
             "step": 1.0 / beats.FPS, "v": [round(float(x), 4) for x in g.onset_env]}
     return {"beats_version": beats.BEATS_VERSION, "bar": round(bar, 5), "grid": grid, "kind": kind,
@@ -1270,6 +1298,75 @@ def _set_master_song(data: Path, path: str, stem: str) -> None:
         studio.save_section(data, "music", mus)
 
 
+SNAP_TOL = 0.02     # s: a music start this close to a beat of the old grid was snapped to it
+
+
+def resnap_start(t: float, old_grid: dict, new_grid: dict) -> float | None:
+    """Where a music start snapped to an older beat grid goes on the new one:
+    on an old downbeat -> the nearest new downbeat; on an old beat -> the nearest
+    new beat; anywhere else (placed by hand) -> None, it stays."""
+    def near(arr, x):
+        a = np.asarray(arr or [], dtype=np.float64)
+        return float(a[int(np.argmin(np.abs(a - x)))]) if a.size else None
+    for key in ("downbeats", "beats"):
+        o = near(old_grid.get(key), t)
+        if o is not None and abs(o - t) <= SNAP_TOL:
+            n = near(new_grid.get(key), t)
+            return n if n is not None and abs(n - t) > 0.0005 else None
+    return None
+
+
+def _move_music_start(data: Path, old_grid: dict, new_grid: dict) -> dict | None:
+    """The beat tracker changed (beats_version): a music start that sat on the
+    old grid moves to the same place on the new one, in every copy the master
+    keeps (shots.music.start and its shots_state, music.start/end and its
+    music_sec). Returns {"from", "to"} or None when nothing moved."""
+    from . import studio
+    m = studio.load_master(data)
+    sh, mus = dict(m.get("shots") or {}), dict(m.get("music") or {})
+    cur = (sh.get("music") or {}).get("start")
+    if not isinstance(cur, (int, float)):
+        cur = mus.get("start")
+    if not isinstance(cur, (int, float)):
+        return None
+    to = resnap_start(float(cur), old_grid, new_grid)
+    if to is None:
+        return None
+    to = round(to, 3)
+    if sh.get("music"):
+        sh["music"] = dict(sh["music"], start=to)
+        st = sh.get("state")
+        if isinstance(st, dict) and isinstance(st.get("shots_state"), str):
+            try:
+                ss = json.loads(st["shots_state"])
+                if isinstance(ss, dict) and isinstance(ss.get("music"), dict):
+                    ss["music"]["start"] = to
+                    sh["state"] = dict(st, shots_state=json.dumps(ss))
+            except ValueError:
+                pass
+        for k in ("saved", "rev"):
+            sh.pop(k, None)
+        studio.save_section(data, "shots", sh)
+    if mus:
+        if isinstance(mus.get("start"), (int, float)):
+            if isinstance(mus.get("end"), (int, float)):
+                mus["end"] = round(to + (mus["end"] - mus["start"]), 3)
+            mus["start"] = to
+        st = mus.get("state")
+        if isinstance(st, dict) and isinstance(st.get("music_sec"), str):
+            try:
+                ms = json.loads(st["music_sec"])
+                if isinstance(ms, dict):
+                    ms["start"] = to
+                    mus["state"] = dict(st, music_sec=json.dumps(ms))
+            except ValueError:
+                pass
+        for k in ("saved", "rev"):
+            mus.pop(k, None)
+        studio.save_section(data, "music", mus)
+    return {"from": round(float(cur), 3), "to": to}
+
+
 def _song_steps(data: Path, path: Path, pr: _Progress, proj: Path | None = None) -> dict:
     from . import studio
     path = Path(path).expanduser()
@@ -1301,7 +1398,17 @@ def _song_steps(data: Path, path: Path, pr: _Progress, proj: Path | None = None)
         _write_json(adir / "hits.json", hits, indent=None)
         song = {"song": path.stem, "file": fpath, "audio": "audio/full.mp3", **res, "src": src,
                 "made": _now()}
+        # the same song regridded by a newer tracker: a music start snapped to the old
+        # grid follows it (was left 217 ms before the new downbeat on ShalliTibba)
+        moved = None
+        if same and old.get("grid") and old.get("beats_version") != BEATS_VERSION:
+            moved = _move_music_start(data, old["grid"], song["grid"])
+            if moved:
+                song["regrid"] = dict(moved, versions=[old.get("beats_version") or 1, BEATS_VERSION], made=_now())
         _write_json(adir / "song.json", song, indent=None)
+        if moved:
+            pr.tick(2, f"song: beat grid remade; the reel's music start moved from {moved['from']:.3f} s "
+                       f"to {moved['to']:.3f} s to stay on the beat")
     pr.tick(2, f"song: {song['grid']['bpm']:.1f} BPM, {len(song['kind'])} bars, drops at bars {song['drops']}")
     # pacing demos (redone when the song or its first preset changes)
     fx = data / "fx"

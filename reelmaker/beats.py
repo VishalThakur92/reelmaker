@@ -3,8 +3,9 @@
 Spectral-flux onset envelope -> autocorrelation tempo (the octave) -> the period
 and phase fitted over the whole track (epoch folding, then a least-squares fit
 of the onset peaks to a beat lattice) -> one steady grid, or one lattice per
-constant-tempo stretch when the song really changes tempo.
-Pure numpy/scipy so there is no librosa dependency.
+constant-tempo stretch when the song really changes tempo, with a beat tracker's
+beats where the tempo moves gradually -> downbeats, per-beat band strengths and
+a confidence. Pure numpy/scipy so there is no librosa dependency.
 """
 from __future__ import annotations
 
@@ -28,7 +29,10 @@ FRAME_OFFSET = (NPERSEG / 2) / SR
 # audio/song.json "beats_version") are recomputed by the song step.
 # 1: autocorrelation tempo + one phase lock (until 2026-12-21).
 # 2: whole-track period/phase fit, tempo segments, per-beat band strengths.
-BEATS_VERSION = 2
+# 3: downbeats by band (kick-led 1+3 and half-time), octave halving below 78 BPM,
+#    drum and bass doubling, tempo ramps followed, lanes on a shared scale,
+#    confidence (2026-12-22).
+BEATS_VERSION = 3
 
 
 @dataclass
@@ -47,6 +51,8 @@ class BeatGrid:
     beat_bands: np.ndarray | None = None
     # 0..3 per beat: its place in the bar, 0 = downbeat
     bar_pos: np.ndarray | None = None
+    # 0..1: share of the beats with an onset on them (CONFIDENT and up: a real beat)
+    confidence: float | None = None
 
     def level_db(self, a: float, b: float) -> float | None:
         """Loudness of the track between a and b seconds, in dB."""
@@ -97,24 +103,33 @@ def _clean(flux: np.ndarray) -> np.ndarray:
     return np.clip(env / peak, 0.0, 1.0)
 
 
-def _envelopes(pcm: np.ndarray):
-    """(full-band envelope, frame times, (3, n) per-band envelopes), each 0..1."""
+def _envelopes(pcm: np.ndarray, power: bool = False):
+    """(full-band envelope, frame times, (3, n) per-band envelopes), each 0..1.
+
+    power=True also returns (3, n): each band's rise in linear power per frame,
+    on one scale for all bands (for telling a band that is there from one that
+    is not: _clean scales every band to its own loudest onsets)."""
     if pcm.size < HOP * 4:
-        return np.zeros(0), np.zeros(0), np.zeros((len(BAND_NAMES), 0))
+        z = (np.zeros(0), np.zeros(0), np.zeros((len(BAND_NAMES), 0)))
+        return z + (np.zeros((len(BAND_NAMES), 0)),) if power else z
     _, _, spec = signal.stft(
         pcm, fs=SR, nperseg=NPERSEG, noverlap=NPERSEG - HOP,
         window="hann", boundary=None, padded=False,
     )
     mag = np.abs(spec)
+    pw = mag ** 2 if power else None
     # Log-compress: perceptually closer, and stops one loud bass note dominating.
     mag = np.log1p(mag * 50.0)
     flux = np.maximum(np.diff(mag, axis=1, prepend=mag[:, :1]), 0.0)
     env = _clean(flux.sum(axis=0))
     times = np.arange(env.size) / FPS + FRAME_OFFSET
     freqs = np.fft.rfftfreq(NPERSEG, 1 / SR)
-    per = np.array([_clean(flux[(freqs >= lo) & (freqs < hi)].sum(axis=0))
-                    for lo, hi in zip(PHASE_BANDS[:-1], PHASE_BANDS[1:])])
-    return env, times, per
+    sel = [(freqs >= lo) & (freqs < hi) for lo, hi in zip(PHASE_BANDS[:-1], PHASE_BANDS[1:])]
+    per = np.array([_clean(flux[m].sum(axis=0)) for m in sel])
+    if not power:
+        return env, times, per
+    rise = np.array([np.maximum(np.diff(e, prepend=e[:1]), 0.0) for e in (pw[m].sum(axis=0) for m in sel)])
+    return env, times, per, rise
 
 
 def onset_envelope(pcm: np.ndarray, *, bands: bool = False):
@@ -435,28 +450,70 @@ def _stitch(x: np.ndarray, a: np.ndarray, b: np.ndarray, lo: float, hi: float):
     return np.r_[a[a <= cut_a], nb], (float(nb[0]) if nb.size else hi)
 
 
-def _track(env: np.ndarray, x: np.ndarray, low: np.ndarray, bpm0: float):
+def _at(v: np.ndarray, frames: np.ndarray) -> np.ndarray:
+    i = np.round(frames).astype(int)
+    return v[i[(i >= 0) & (i < v.size)]]
+
+
+DOUBLE_REL = 0.6     # a doubled pulse needs hits this strong (against the grid's own beats) ...
+DOUBLE_CLASSES = 3   # ... on this many of the four places of its bar
+HALF_MIN_BPM = 60.0  # the slowest tempo the halving check may give
+HALF_REL = 0.25      # every other beat this weak (kick and snare/body) against the rest: half the tempo
+
+
+def _octave(x: np.ndarray, per: np.ndarray, p: float, phi: float, n: int):
+    """(period, phase) after the octave checks, or None when the fitted tempo stands.
+
+    Doubling: the coarse tempo halves fast tracks (the autocorrelation's prior
+    favours ~118). Version 2 doubled only when kicks sat half-way between the
+    beats; drum and bass (kick on 1 and 3&, snare on 2 and 4 at 172) came out 86
+    with the grid on the snares. Now a drum (kick or snare/body band) hit on at
+    least three of the four places of the doubled bar doubles it, trying the
+    grid's own phase and a quarter period off (a 170 BPM break locked to its
+    off-beat kicks at 85).
+    Halving: the fold range is 78-182 BPM, so a 72 BPM song came out 144 with
+    every other beat empty. Kicks on every other beat only, and neither kick nor
+    snare on the beats between, halve it (not when the result is under 60 BPM).
+    A kick on 1 with a snare on 3 (half-time) keeps its tempo: its beats 2 and 4
+    hold no kick but the snare beat holds no kick either.
+    """
+    drum = _padded(np.maximum(per[0], per[1]))
+    beats = _lattice(phi, p, 0, n)
+    if beats.size < 16:
+        return None
+    ref = float(np.median(_at(drum, beats)))
+    if 120.0 * FPS / p <= 182.0 and ref > 0.1:
+        for off in (0.0, p / 4):
+            b2 = _lattice((phi + off) % (p / 2), p / 2, 0, n)
+            q = [float(np.percentile(_at(drum, b2[c::4]), 25)) if b2[c::4].size else 0.0 for c in range(4)]
+            if sum(v >= DOUBLE_REL * ref for v in q) >= DOUBLE_CLASSES:
+                return p / 2, (phi + off) % (p / 2)
+    if 30.0 * FPS / p >= HALF_MIN_BPM:
+        low, mid = _padded(per[0]), _padded(per[1])
+        lo_c = [float(np.median(_at(low, beats[c::4]))) for c in range(4)]
+        md_c = [float(np.median(_at(mid, beats[c::4]))) for c in range(4)]
+        for par in (0, 1):
+            on, off = [par, par + 2], [1 - par, 3 - par]
+            kick = min(lo_c[c] for c in on)
+            if kick >= 0.3 and max(max(lo_c[c], md_c[c]) for c in off) <= HALF_REL * kick:
+                return 2 * p, float(beats[par]) % (2 * p)
+    return None
+
+
+def _track(env: np.ndarray, x: np.ndarray, per: np.ndarray, bpm0: float):
     """Beat frames and [(start frame, period)] for the whole track."""
     n = x.size
     p, _ = _fold_search(x, 60.0 * FPS / bpm0)
     phi = _phase(x, p, 0, n)
     p, phi, beats, *_ = _fit(x, p, phi, 0, n)
-    # Octave check: the coarse tempo halves a four-to-the-floor track above
-    # ~160 BPM (the autocorrelation's prior favours ~118). Kicks just as strong
-    # half-way between the beats mean the pulse is twice as fast.
-    if 120.0 * FPS / p <= 182.0:
-        lp = _padded(low)
-        on = _lattice(phi, p, 0, n)
-        mid = on + p / 2
-        idx_on, idx_mid = np.round(on).astype(int), np.round(mid).astype(int)
-        idx_on, idx_mid = idx_on[idx_on < n], idx_mid[idx_mid < n]
-        m_on, m_mid = float(np.median(lp[idx_on])), float(np.median(lp[idx_mid]))
-        if m_on > 0.1 and m_mid >= 0.6 * m_on:
-            p, phi, beats, *_ = _fit(x, p / 2, phi, 0, n)
+    oc = _octave(x, per, p, phi, n)
+    if oc is not None:
+        p, phi, beats, *_ = _fit(x, oc[0], oc[1], 0, n)
     # Does the tempo change? Local tempo in 12 s windows, grouped into stretches
     # of one tempo. (A test on the fit's residuals missed a 128 -> 124 change:
     # a lattice off the beat loses its hits rather than showing a residual.)
-    segs = _segments(_local_periods(env, x, 60.0 * FPS / p))
+    wins = _local_periods(env, x, 60.0 * FPS / p)
+    segs = _segments(wins)
     # one lattice per stretch of steady tempo, kept only where it finds clearly
     # more of the beats than the whole-track lattice (a 12 s breakdown of the
     # reel song read as ~106 BPM in three windows; the 128 lattice still hits there)
@@ -476,14 +533,167 @@ def _track(env: np.ndarray, x: np.ndarray, low: np.ndarray, bpm0: float):
             continue        # same tempo as the stretch before: one lattice is enough
         parts.append((ps, ph, core))
     if not gain or len(parts) < 2:
-        return beats, [(float(beats[0]) if beats.size else 0.0, p)]
-    W2 = LOCAL_WIN * FPS / 2
-    out = _lattice(parts[0][1], parts[0][0], 0, n)
-    starts = [(float(out[0]) if out.size else 0.0, parts[0][0])]
-    for (pa, fa, ca), (pb, fb, cb) in zip(parts, parts[1:]):
-        out, cut = _stitch(x, out, _lattice(fb, pb, 0, n), ca[1] - W2, cb[0] + W2)
-        starts.append((cut, pb))
-    return out, starts
+        out, starts = beats, [(float(beats[0]) if beats.size else 0.0, p)]
+    else:
+        W2 = LOCAL_WIN * FPS / 2
+        out = _lattice(parts[0][1], parts[0][0], 0, n)
+        starts = [(float(out[0]) if out.size else 0.0, parts[0][0])]
+        for (pa, fa, ca), (pb, fb, cb) in zip(parts, parts[1:]):
+            out, cut = _stitch(x, out, _lattice(fb, pb, 0, n), ca[1] - W2, cb[0] + W2)
+            starts.append((cut, pb))
+    return _repair(x, out, starts, wins)
+
+
+# --------------------------------------------------------------------------
+# Gradual tempo changes (a ritardando, an accelerando, live drift)
+#
+# Lattices are constant tempos: a 120 -> 90 BPM slow-down over the last 25 s
+# came out up to 246 ms off, a whole song easing 128 -> 110 as six stair steps
+# (29.5% of beats within 20 ms). Where the grid misses beats in a 12 s window
+# that has a clear pulse (or its beats sit off their onsets), a dynamic-
+# programming tracker (Ellis 2007) seeded by the local tempos follows the
+# onsets; its beats replace the grid only in runs where the two disagree and
+# the tracker is clearly better there: an onset on 80% of its beats, and 25
+# points more of the beats hit than the grid, or as many hit and its beats
+# 17 ms closer to their onsets. (Looser rules took the reel song's steady 128
+# for 119 BPM over its 244-262 s breakdown, where a free tracker finds synth
+# notes the grid does not, and chased its claps 18 ms off the kicks.) Not when it is the
+# same number of beats a steady half beat away (an off-beat stretch, not a
+# tempo change; a drift moves away from the grid and back).
+# --------------------------------------------------------------------------
+
+FOLLOW_TIGHT = 100.0   # penalty weight on log(interval / local period)^2 (Ellis's tightness)
+FOLLOW_GATE = 0.75     # a clear-pulse window where the grid hits fewer of its beats than this ...
+FOLLOW_RUN = 4         # ... and runs of at least this many grid beats off the tracker's
+FOLLOW_OFF = 0.5       # frames (12 ms): off the tracker's beat, or the onsets, by more than this
+FOLLOW_HIT = 0.8       # the tracker must find an onset on this share of its beats in the run ...
+FOLLOW_CLOSER = 0.75   # ... and hit 25 points more of them, or sit this many frames (17 ms) closer to them
+
+
+def _hits(x: np.ndarray, beats: np.ndarray, p: float):
+    """(hit, live) per beat: an onset peak >= MIN_PEAK within 1.5 frames; a real onset within +-p/2."""
+    if beats.size == 0:
+        return np.zeros(0, bool), np.zeros(0, bool)
+    pos, val = _peaks_near(x, beats, p / 6.0)
+    cell = ndimage.maximum_filter1d(x, size=max(3, int(p) | 1), mode="nearest")
+    live = cell[np.clip(np.round(beats).astype(int), 0, x.size - 1)] >= MIN_PEAK
+    hit = (val >= MIN_PEAK) & (np.abs(np.nan_to_num(pos - beats, nan=9.0)) <= 1.5)
+    return hit, live
+
+
+def _follow(x: np.ndarray, tp: np.ndarray) -> np.ndarray:
+    """Beat frames by dynamic programming: onset strength minus FOLLOW_TIGHT x
+    log(interval / tp)^2 per step, tp the local period (frames) at each frame.
+    The frames are then moved to the sub-frame onset peak within a sixth of a
+    beat, and smoothed by a weighted quadratic over 9 beats."""
+    n = x.size
+    sc = x.astype(np.float64).copy()
+    back = np.full(n, -1, dtype=np.int64)
+    for t in range(n):
+        P = tp[t]
+        lo, hi = max(0, int(t - 2 * P)), int(t - 0.5 * P)
+        if hi <= lo:
+            continue
+        tau = np.arange(lo, hi + 1)
+        c = sc[tau] - FOLLOW_TIGHT * np.log((t - tau) / P) ** 2
+        j = int(np.argmax(c))
+        sc[t] += c[j]
+        back[t] = tau[j]
+    w = max(1, int(tp[-1]))
+    t = n - w + int(np.argmax(sc[n - w:]))
+    path = [t]
+    while back[t] >= 0:
+        t = int(back[t])
+        path.append(t)
+    d = np.array(path[::-1], dtype=np.float64)
+    if d.size < 8:
+        return d
+    pos, val = _peaks_near(x, d, float(np.median(np.diff(d))) / 6.0)
+    ok = np.isfinite(pos) & (val >= MIN_PEAK)
+    y = np.where(ok, pos, d)
+    wt = np.where(ok, val, 0.02)
+    k = np.arange(d.size, dtype=np.float64)
+    out = y.copy()
+    for i in range(d.size):
+        a, e = max(0, i - 4), min(d.size, i + 5)
+        if e - a >= 5:
+            cf = np.polyfit(k[a:e] - i, y[a:e], 2, w=np.sqrt(wt[a:e]))
+            out[i] = cf[-1]
+    return out
+
+
+def _resid(x: np.ndarray, beats: np.ndarray, p: float) -> float:
+    """Median distance (frames) from each beat to its onset peak, over the beats that have one."""
+    pos, val = _peaks_near(x, beats, p / 6.0)
+    r = np.abs(pos - beats)[np.isfinite(pos) & (val >= MIN_PEAK)]
+    return float(np.median(r)) if r.size else np.inf
+
+
+def _repair(x: np.ndarray, g: np.ndarray, starts: list, wins: list):
+    """Grid g (frames) with the tracker's beats in the runs where the tempo
+    moves and the grid loses the beat. Returns (beats, starts)."""
+    if g.size < 16 or not wins:
+        return g, starts
+    p = float(np.median(np.diff(g)))
+    weak = False
+    for a, e, _ in wins:
+        b = g[(g >= a) & (g < e)]
+        hit, live = _hits(x, b, p)
+        if live.sum() >= 8 and (hit[live].mean() < FOLLOW_GATE or _resid(x, b, p) > FOLLOW_OFF):
+            weak = True
+            break
+    if not weak:
+        return g, starts
+    cen = np.array([(a + e) / 2 for a, e, _ in wins])
+    tp = np.interp(np.arange(x.size), cen, np.array([w[2] for w in wins]))
+    d = _follow(x, tp)
+    if d.size < 16:
+        return g, starts
+    j = np.clip(np.searchsorted(d, g), 1, d.size - 1)
+    agree = np.minimum(np.abs(g - d[j - 1]), np.abs(g - d[j])) <= FOLLOW_OFF
+    out, new_starts, i = [], [], 0
+    while i < g.size:
+        if agree[i]:
+            out.append(g[i])
+            i += 1
+            continue
+        i1 = i
+        while i1 < g.size and not agree[i1]:
+            i1 += 1
+        run = g[i:i1]
+        lo = g[i - 1] if i > 0 else -np.inf
+        hi = g[i1] if i1 < g.size else np.inf
+        dd = d[(d > lo + 1.5) & (d < hi - 1.5)]
+        take = False
+        if run.size >= FOLLOW_RUN and dd.size >= FOLLOW_RUN:
+            hg, lg = _hits(x, run, p)
+            hd, ld = _hits(x, dd, p)
+            rg = hg[lg].mean() if lg.any() else 0.0
+            rd = hd[ld].mean() if ld.any() else 0.0
+            better = hd[ld].sum() >= FOLLOW_RUN and rd >= FOLLOW_HIT and (rd - rg >= SEG_GAIN or (
+                run.size >= 2 * FOLLOW_RUN and rd >= rg and _resid(x, dd, p) <= _resid(x, run, p) - FOLLOW_CLOSER))
+            # the same number of beats half a beat away is the off-beat, not a tempo change
+            k = np.clip(np.searchsorted(run, dd), 1, run.size - 1)
+            off = np.minimum(np.abs(dd - run[k - 1]), np.abs(dd - run[k]))
+            offbeat = (abs(dd.size - run.size) <= 1 and float(np.median(off)) >= p / 4
+                       and float(np.percentile(off, 90) - np.percentile(off, 10)) < p / 8)
+            take = better and not offbeat
+        if take:
+            out.extend(dd.tolist())
+            new_starts.append((float(dd[0]), float(np.median(np.diff(dd)))))
+            if i1 < g.size:
+                new_starts.append((float(g[i1]), p))
+        else:
+            out.extend(run.tolist())
+        i = i1
+    if not new_starts:
+        return g, starts
+    st: list = []
+    for t, q in sorted(starts + new_starts, key=lambda v: v[0]):
+        if st and abs(q / st[-1][1] - 1) <= SEG_TOL:
+            continue        # the same tempo as the entry before
+        st.append((t, q))
+    return np.array(out), st
 
 
 # Where the grid sits on a hit. The fold and the fit find the peak of the flux
@@ -497,30 +707,47 @@ STEP_DB = 2.0        # loudness step (dB, two beats against two) that counts as 
 
 
 def _bar_phase(beats: np.ndarray, frames: np.ndarray, times: np.ndarray, env: np.ndarray,
-               power: np.ndarray) -> int:
+               power: np.ndarray, bands: np.ndarray | None = None) -> int:
     """Which beat (0-3) of the grid starts the bars.
+
+    bands: (n_beats, 3) low / mid / high onset strength at each beat (each band
+    scaled to its own loud hits).
 
     Version 1 took the beat with the heaviest hits. On a backbeat (clap or snare
     on 2 and 4, most pop and house) that is beat 2 or 4: the reel song's drop at
-    90.03 s landed on the second beat of a bar. Now: the accents only narrow the
-    choice (a backbeat leaves its two weak beats; one clearly heavy beat is
-    itself), and among those the bars start where the song changes, as sections
-    do (on the reel song every loudness step of 3 dB or more, at 60, 67.5, 75, 82.5,
-    90, 210 ... 240 s, fell on one beat of the four).
+    90.03 s landed on the second beat of a bar. Version 2 then took any strong
+    pair as the backbeat and left only the weak pair, which put kick-led music
+    (kick on 1 and 3 with a soft snare, half-time with the kick on 1 and the
+    snare on 3) a beat off on every bar. Now the bands say whose pair it is:
+    a pair led by the snare/body band with no more kick than the other pair is
+    the backbeat (the bars start on the other pair); a pair with clearly more
+    kick is itself where bars start. Among the candidates the bars start where
+    the song changes, as sections do (on the reel song every loudness step of
+    3 dB or more, at 60, 67.5, 75, 82.5, 90, 210 ... 240 s, fell on one beat of
+    the four); with no clear change, the heaviest kick, then the heaviest hit.
     """
     if beats.size < 8:
         return 0
     acc = np.array([float(np.mean(np.interp(beats[k::4], times, env))) for k in range(4)])
+    if bands is not None and bands.shape[0] == beats.size:
+        low = np.array([float(np.mean(bands[k::4, 0])) for k in range(4)])
+        mid = np.array([float(np.mean(bands[k::4, 1])) for k in range(4)])
+    else:
+        low = mid = acc
     pair = np.array([acc[[0, 2]].mean(), acc[[1, 3]].mean()])
     s = int(np.argmax(pair))
     strong, weak = [(0, 2), (1, 3)][s], [(1, 3), (0, 2)][s]
-    srt = np.sort(acc)
+    cands = [0, 1, 2, 3]
     if min(acc[list(strong)]) > max(acc[list(weak)]) and (pair[s] - pair[1 - s]) / (pair.sum() + 1e-9) >= 0.08:
-        cands = list(weak)                       # backbeat: the bar starts on a weak beat
-    elif srt[3] >= 1.03 * srt[2]:
-        return int(np.argmax(acc))               # one beat clearly heaviest
-    else:
-        cands = [0, 1, 2, 3]
+        lo_s, lo_w = low[list(strong)].mean(), low[list(weak)].mean()
+        if lo_s >= 1.25 * lo_w + 0.02:
+            cands = list(strong)                 # kick-led: the bar starts on the strong pair
+        elif lo_s <= 1.1 * lo_w + 0.02 and mid[list(strong)].mean() > mid[list(weak)].mean():
+            cands = list(weak)                   # snare/clap backbeat: the bar starts on a weak beat
+    if len(cands) == 4:
+        srt = np.sort(acc)
+        if srt[3] >= 1.03 * srt[2]:
+            return int(np.argmax(acc))           # no pair structure: one beat clearly heaviest
     # loudness (dB) of each beat, and how much it steps over two beats
     c = np.r_[0.0, np.cumsum(power)]
     f = np.clip(np.round(frames).astype(int), 0, power.size)
@@ -540,27 +767,94 @@ def _bar_phase(beats: np.ndarray, frames: np.ndarray, times: np.ndarray, env: np
     sc = sorted(score[cands], reverse=True)
     if len(sc) > 1 and sc[0] > 0 and sc[0] >= 1.3 * sc[1]:
         return int(cands[int(np.argmax(score[cands]))])
+    lc = sorted(low[cands], reverse=True)
+    if len(lc) > 1 and lc[0] >= 1.03 * lc[1] + 0.01:
+        return int(cands[int(np.argmax(low[cands]))])   # one beat with clearly the heaviest kick
     return int(cands[int(np.argmax(acc[cands]))])
+
+
+PRESENCE_DB = (-40.0, -25.0)   # a band's onsets this far under the loudest band's: absent .. fully there
+
+
+def _lanes(raw: np.ndarray, rise: np.ndarray, idx: np.ndarray, half: int) -> np.ndarray:
+    """(n_beats, 3) per-beat band strengths 0..1 for the beat view (song.json grid.strength).
+
+    raw: each band's onset at each beat, scaled to that band's own loud hits, so a
+    band that is nearly silent read as full strength (a kick-only track had hats
+    of 0.92 on every beat). Two corrections:
+    - presence: each band's rise in power at the beats (95th percentile), in dB
+      under the loudest band's; at PRESENCE_DB[0] or less the lane is 0, from
+      PRESENCE_DB[1] it is untouched (a kick-only track: hats -58 dB).
+    - the mid lane loses the part the kick explains: c x low, c the lower
+      quartile of mid/low on beats with a clear kick (a kick's own body reaches
+      past 200 Hz: -18 dB on the reviewer's kick, the mid lane read 0.93).
+      The high lane keeps its own: hats played with the kick are common.
+    """
+    if raw.size == 0:
+        return np.zeros((0, len(BAND_NAMES)))
+    ref = np.percentile(raw, 95, axis=0)
+    bb = raw / np.where(ref > 1e-6, ref, 1.0)
+    rmx = ndimage.maximum_filter1d(rise, size=2 * half + 1, axis=1, mode="nearest")[:, idx]
+    lvl = np.percentile(rmx, 95, axis=1)
+    db = 10 * np.log10(np.maximum(lvl, 1e-30) / max(float(lvl.max()), 1e-30))
+    pres = np.clip((db - PRESENCE_DB[0]) / (PRESENCE_DB[1] - PRESENCE_DB[0]), 0.0, 1.0)
+    l, m = bb[:, 0], bb[:, 1]
+    kick = l >= 0.5
+    if kick.sum() >= 8:
+        # c follows the song (a section 9 dB louder changed it): the lower quartile
+        # over the clear kicks among the 32 beats around each beat
+        r = np.where(kick, m / np.maximum(l, 1e-6), np.nan)
+        c = np.array([np.nanpercentile(w, 25) if np.isfinite(w).sum() >= 4 else np.nan
+                      for w in (r[max(0, i - 16):i + 17] for i in range(r.size))])
+        c = np.minimum(np.where(np.isfinite(c), c, float(np.nanpercentile(r, 25))), 1.0)
+        mr = np.maximum(m - c * l, 0.0)
+        bb[:, 1] = mr / max(float(np.percentile(mr, 95)), 0.3 * float(np.percentile(m, 95)), 1e-6)
+    return np.clip(bb * pres[None, :], 0.0, 1.0)
+
+
+CONFIDENT = 0.5   # below this the grid is a guess (song.json grid.confidence; the pages grey it)
+
+
+def _confidence(x: np.ndarray, frames: np.ndarray) -> float:
+    """0..1: does the grid sit on a beat? A track with no beat still gets a grid
+    (the fold always has a highest peak): a 40 s pad got 93.9 BPM, silence 99.4.
+
+    hits: share of beats with an onset peak (>= MIN_PEAK) within 1.5 frames;
+    contrast: mean onset strength on the beats against a quarter, half and
+    three quarters of a beat off them. confidence = min(1, hits / 0.5) x
+    clip((contrast - 1.5) / 1.5, 0, 1). Measured: noise and a pad 1.2 contrast
+    (0), silence 0 hits; every beat control 3.9 or more, hits 0.49-0.99 (half-
+    time: the 2 and 4 carry no drum); the reel song 4.7 and 0.85."""
+    if frames.size < 4:
+        return 0.0
+    p = float(np.median(np.diff(frames)))
+    pos, val = _peaks_near(x, frames, p / 6.0)
+    hits = float(((val >= MIN_PEAK) & (np.abs(np.nan_to_num(pos - frames, nan=9.0)) <= 1.5)).mean())
+    xp = _padded(x)
+    on = float(np.mean(_at(xp, frames))) if frames.size else 0.0
+    off = float(np.mean([np.mean(_at(xp, frames + o * p)) for o in (0.25, 0.5, 0.75)]))
+    contrast = on / off if off > 1e-9 else (0.0 if on <= 1e-9 else 9.0)
+    return round(min(1.0, hits / 0.5) * float(np.clip((contrast - 1.5) / 1.5, 0.0, 1.0)), 3)
 
 
 def analyze_music(path: str | Path, *, verbose: bool = False) -> BeatGrid:
     path = Path(path)
     pcm = pcm_mono(path, sample_rate=SR)
     duration = pcm.size / SR if pcm.size else 0.0
-    env, times, per = _envelopes(pcm)
+    env, times, per, rise = _envelopes(pcm, power=True)
     if env.size == 0:
-        return BeatGrid(120.0, np.zeros(0), np.zeros(0), env, times, np.zeros(0), duration)
+        return BeatGrid(120.0, np.zeros(0), np.zeros(0), env, times, np.zeros(0), duration, confidence=0.0)
     phase_env = per.mean(axis=0)
 
     bpm0 = _estimate_bpm(env)
     # Measured against known grids: on a kick + offbeat-hat track the full-band
     # envelope put the grid 219 ms (half a beat) off the kicks, the band-balanced
     # one 5 ms; on the reel song 240 ms early against 18 ms.
-    frames, segs = _track(env, phase_env, per[0], bpm0)
+    frames, segs = _track(env, phase_env, per, bpm0)
     # the grid covers the whole track, [0, duration)
     lo_f, hi_f = (0.0 - FRAME_OFFSET - ATTACK_SHIFT) * FPS, (duration - FRAME_OFFSET - ATTACK_SHIFT) * FPS
     if frames.size:
-        p_a, p_b = segs[0][1], segs[-1][1]
+        p_a, p_b = (frames[1] - frames[0], frames[-1] - frames[-2]) if frames.size > 1 else (segs[0][1], segs[-1][1])
         frames = np.r_[_lattice(frames[0] % p_a, p_a, lo_f - 0.025 * FPS, frames[0] - 0.5 * p_a), frames,
                        _lattice(frames[-1] % p_b, p_b, frames[-1] + 0.5 * p_b, hi_f)]
         # a beat a hair before 0 (a song that starts on the beat) is put at 0
@@ -577,19 +871,18 @@ def analyze_music(path: str | Path, *, verbose: bool = False) -> BeatGrid:
     power = np.zeros(env.size)
     power[:n] = np.mean(pcm[: n * HOP].astype(np.float64).reshape(n, HOP) ** 2, axis=1)
 
-    first = _bar_phase(beats, frames, times, env, power)
-    downbeats = beats[first::4] if beats.size else beats
-    bar_pos = (np.arange(beats.size) - first) % 4
-
     # Per-beat strengths per band: the strongest onset within 50 ms (and a
     # quarter beat) of the beat, each band scaled to its own loud hits.
     half = max(1, int(round(min(0.05, 0.25 * 60.0 / bpm) * FPS)))
     mx = ndimage.maximum_filter1d(per, size=2 * half + 1, axis=1, mode="nearest")
     idx = np.clip(np.round(frames).astype(int), 0, env.size - 1)
-    bb = mx[:, idx].T if beats.size else np.zeros((0, len(BAND_NAMES)))
-    if bb.size:
-        ref = np.percentile(bb, 95, axis=0)
-        bb = np.clip(bb / np.where(ref > 1e-6, ref, 1.0), 0.0, 1.0)
+    raw = mx[:, idx].T if beats.size else np.zeros((0, len(BAND_NAMES)))
+
+    first = _bar_phase(beats, frames, times, env, power, raw)
+    downbeats = beats[first::4] if beats.size else beats
+    bar_pos = (np.arange(beats.size) - first) % 4
+    bb = _lanes(raw, rise, idx, half)
+    confidence = _confidence(phase_env, frames)
 
     # Sections: where the smoothed loudness steps up or down (intro / drop / outro).
     win = max(1, int(FPS * 2.0)) | 1
@@ -614,7 +907,7 @@ def analyze_music(path: str | Path, *, verbose: bool = False) -> BeatGrid:
               f"{beats.size} beats, {sections.size} section change(s)")
 
     return BeatGrid(bpm, beats, downbeats, env, times, sections, duration, power,
-                    tempos=tempos, beat_bands=bb, bar_pos=bar_pos)
+                    tempos=tempos, beat_bands=bb, bar_pos=bar_pos, confidence=confidence)
 
 
 def cut_plan(grid: BeatGrid, total: float, *, beats_per_cut: list[int],
