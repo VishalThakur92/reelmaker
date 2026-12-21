@@ -1,4 +1,4 @@
-<!DOCTYPE html><html data-theme="graphite"><head><script src="theme.js"></script><script src="studio.js"></script><script src="preview_fx.js"></script><meta charset="utf-8"><title>Music</title>
+<!DOCTYPE html><html data-theme="graphite"><head><script src="theme.js"></script><script src="studio.js"></script><script src="preview_fx.js"></script><script src="beatboard.js"></script><meta charset="utf-8"><title>Music</title>
 <link rel="stylesheet" href="studio.css">
 <style>
 /* song section */
@@ -84,6 +84,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 <div class="help" hidden><b>Music.</b> Choose the part of the song the reel uses, then arrange the shots on it. The reel here and in Shots is the same reel. Press <b>Save</b> (Ctrl+S) in the top bar to keep your edits.</div>
 <div id="chooser" class="box" style="display:none"></div>
 <div id="sbbody">
+<div id="secView">
 <h2>Song section</h2>
 <div id="gridnotes"></div>
 <div class="help" hidden><b>Overview</b> (top): the whole song. Click it to put the white playhead there, then <b>Song from playhead</b> or <kbd>P</kbd> plays from it. Drag the highlighted box to move the section. The strip under the waveform shades the song's parts, brightest at the drop.<br>
@@ -102,6 +103,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 <div class="row"><span class="lbl">Length</span><div class="g"><span id="lens" class="g"></span><span class="sep"></span><span class="lbl2">Presets</span><span id="presets" class="g"></span></div></div>
 <div class="row"><span class="lbl">Zoom</span><div class="g"><button class="btn" data-z="fit">Fit section</button><button class="btn" data-z="6">Start &plusmn;3 s</button><button class="btn" data-z="16">Start &plusmn;8 s</button><button class="btn" data-z="40">40 s</button>
 <span class="sep"></span><span class="lbl2">Snap</span><button class="btn" data-s="mag" title="Moves freely; pulls onto a beat line only when you're very close">Magnetic</button><button class="btn" data-s="beat">Beats</button><button class="btn" data-s="bar">Bars</button><button class="btn" data-s="off" title="Or hold Alt while dragging">Off</button></div></div>
+</div>
 </div>
 <h2>Reel</h2>
 <div class="help" hidden>The stage is your reel, left to right; each shot is named for where its cut lands in the song (hover the names above it for what each part does). <b>Drag a shot</b> to a new spot and the others slide along: cut points stay on the music, the clips move between them. <b>Drag a clip</b> from Your clips onto a shot to put it there, or click a shot and then a clip. <b>Play with shots</b> previews the reel live. Fine-tune each shot's moment and crop in Shots.</div>
@@ -349,10 +351,10 @@ function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.ma
    refitAround(sh.length-1,notes)}else{sh.pop();tot-=last.dur}}   // a ramp's span changes with its length; a shot without one is left alone
  if(notes.length)toastLite([...new Set(notes)].join(" "));
  storeReel()}
-// A cut "lands on a hit" when the music has a strong attack within 40 ms of it. This uses the song's
-// measured attacks, not the beat grid, which drifts from the real hits in parts of some songs.
-let HITS=null,HIT_HI=0;fetch("audio/hits.json").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(h=>{HITS=h;const v=[...h.v].sort((a,b)=>a-b);HIT_HI=v[Math.floor(v.length*0.85)];if(CAT.length)render()}).catch(e=>console.log("no hits.json",e));
-function onHit(g){if(!HITS)return false;const i=Math.round((g-HITS.t0)/HITS.step);for(let k=i-4;k<=i+4;k++)if(HITS.v[k]>=HIT_HI)return true;return false}
+// A cut is "on the beat" within 40 ms of a beat of the grid: the same count as Count & cut's meter (it used
+// the song's measured attacks, hits.json, before the grid was fitted to the whole track; two different
+// scores on one page disagreed: 7 of 26 on a hit, 3 of 26 on the beat).
+function onBeat(g){const i=nearest(BT,g);return i>=0&&Math.abs(BT[i]-g)<=0.04}
 let trayFilter="all";var dnd=null;
 const CONTENT=["file","in","x","y","scale","speed","zoom","note","fx","kb","turn","flip"];   // what travels with a clip; cut times, transitions and ramps stay with the music
 function moveShot(from,to){const sh=REEL.shots,cont=sh.map(x=>{const o={};CONTENT.forEach(k=>o[k]=x[k]);o._mid=x.in+span(x)/2;return o});
@@ -364,7 +366,7 @@ function moveShot(from,to){const sh=REEL.shots,cont=sh.map(x=>{const o={};CONTEN
  sel=to;storeReel();load();render()}
 function toastLite(t){let el=document.getElementById("sbToast");if(!el){el=document.createElement("div");el.id="sbToast";document.body.appendChild(el)}
  el.textContent=t;clearTimeout(el.h);el.h=setTimeout(()=>el.remove(),Math.max(2500,t.length*45))}   // long enough to read
-function cutsOnBeat(){const st=starts().slice(1);return [st.filter(t=>onHit(S.start+t)).length,st.length]}
+function cutsOnBeat(){const st=starts().slice(1);return [st.filter(t=>onBeat(S.start+t)).length,st.length]}
 function win(c){const L=c.end-c.start;if(c.still)return[0,L];const a=Math.min(0.5,Math.max(0,L-D.bar));return[a,a+Math.min(D.bar,L)]}   // a photo's loop is its whole move
 // clip previews load their frame when in view and play only while the mouse is over them
 const IO=new IntersectionObserver(es=>es.forEach(e=>{const v=e.target;if(e.isIntersecting){if(!v.src)v.src=v.dataset.src;if(v.dataset.hover==="1")v.play().catch(()=>{})}else v.pause()}),{rootMargin:"100px"});
@@ -409,7 +411,7 @@ function drawDt(){const dpr=sizeC(dt),g=dt.getContext("2d"),W=dt.width,H=dt.heig
 function drawWaves(){drawOv();drawDt()}
 window.addEventListener("resize",drawWaves);
 // ---------- interaction
-function setStart(t,raw){stopAll();S.start=Math.max(0,Math.min(G.duration-S.len,raw?Math.round(t*1000)/1000:snap(t)));cursor=S.start;REEL.music.start=+S.start.toFixed(3);storeReel();save();load();render()}
+function setStart(t,raw){stopAll();const was=S.start;S.start=Math.max(0,Math.min(G.duration-S.len,raw?Math.round(t*1000)/1000:snap(t)));cursor=S.start;REEL.music.start=+S.start.toFixed(3);storeReel();save();load();render();if(window.BB&&Math.abs(was-S.start)>0.0005)BB.slid()}
 function setLen(L,raw){stopAll();const e=raw?Math.round((S.start+L)*1000)/1000:snap(S.start+L);S.len=Math.max(4,Math.min(40,Math.min(G.duration,e)-S.start));S.len=Math.round(S.len*1000)/1000;fitReel(S.len);syncLen();save();load();render()}
 function setBars(n){setLen(n*D.bar,true)}
 function syncLen(){if(REEL.shots.length)S.len=+total().toFixed(3)}   // with no shots (no picks yet) the section keeps its length
@@ -441,7 +443,7 @@ function uiTimes(){if(document.activeElement!==tin)tin.value=fmt(S.start);const 
 // ---------- playback
 let stopAt=null,loopFrom=null;
 function playFrom(t,m,until){stopAll();if(!abuf){if(abufErr)alert(songMissing());return}AC.resume();t=Math.max(0,Math.min(abuf.duration-0.01,t));mode=m;src=AC.createBufferSource();src.buffer=abuf;src.connect(AC.destination);
- src.start(0,t);t0ctx=AC.currentTime-t;stopAt=until||null;playing=true;curSlot=-1;requestAnimationFrame(tick)}
+ src.start(0,t);t0ctx=AC.currentTime-t;stopAt=until||null;playing=true;curSlot=-1;requestAnimationFrame(tick);if(window.BB)BB.onPlay()}
 document.getElementById("bsel").onclick=()=>playFrom(S.start,"listen",selEnd());
 document.getElementById("bpre").onclick=()=>playFrom(S.start-2,"listen",selEnd());
 document.getElementById("bsong").onclick=()=>playFrom(cursor,"song");
@@ -449,7 +451,7 @@ document.getElementById("bmark").onclick=()=>markStart();
 document.getElementById("bstop").onclick=()=>stopAll();
 document.getElementById("bloop").onclick=e=>{loop=!loop;e.target.textContent="Loop: "+(loop?"on":"off");e.target.classList.toggle("on",loop)};
 function markStart(){const t=playing?pos():cursor;setStart(t)}
-document.addEventListener("keydown",e=>{const tg=e.target;if(tg&&tg.closest&&(/^(INPUT|SELECT|TEXTAREA)$/.test(tg.tagName)||tg.isContentEditable||tg.closest("#studioPop,#studioConflict")))return;const k=e.key;
+document.addEventListener("keydown",e=>{if(window.BB&&BB.active())return;const tg=e.target;if(tg&&tg.closest&&(/^(INPUT|SELECT|TEXTAREA)$/.test(tg.tagName)||tg.isContentEditable||tg.closest("#studioPop,#studioConflict")))return;const k=e.key;
  if(k==" "){e.preventDefault();playing?stopAll():playFrom(S.start,"listen",selEnd())}
  else if(k=="ArrowLeft"||k=="ArrowRight"){e.preventDefault();const sg=k=="ArrowLeft"?"-":"+";const c=e.ctrlKey?sg+"1bar":e.shiftKey?sg+"1beat":e.altKey?sg+"0.01":sg+"0.05";setStart(stepT(S.start,c),true)}
  else if(k=="["||k=="]"){const sg=k=="["?"-":"+";setLen(stepT(selEnd(),e.shiftKey?sg+"1beat":sg+"0.05")-S.start,true)}else if(k=="m"||k=="M"){markStart()}else if(k=="r"||k=="R"){playFrom(S.start-2,"listen",selEnd())}
@@ -464,7 +466,7 @@ function render(){
  const T=slots.map(x=>x.t),cnt=k=>T.filter(x=>x==k).length,ST=starts();
  const t0=S.start,t1=selEnd(),dropT=D.drops.map(i=>DB[i]).find(t=>t>=t0-0.05&&t<t1),[ob,oc]=cutsOnBeat();
  document.getElementById("secinfo").innerHTML=`Song <b>${fmt(t0)} to ${fmt(t1)}</b> (${S.len.toFixed(2)} s, ${REEL.shots.length} shots). `+(dropT!==undefined?`<b>Drop at ${(dropT-t0).toFixed(2)} s</b> into the reel. `:`<span class="wn">${STUDIO.icon("alert")}No drop in this part.</span> `)+
-  (oc?(ob>=oc*0.8?`<span>${ob} of ${oc} cuts land on a hit in the music.</span>`:`<span class="wn">${STUDIO.icon("alert")}Only ${ob} of ${oc} cuts land on a hit in the music. If you just moved the start, the music slid under the cuts.</span>`):"");
+  (oc?(ob>=oc*0.8?`<span>${ob} of ${oc} cuts land on the beat.</span>`:`<span class="wn">${STUDIO.icon("alert")}Only ${ob} of ${oc} cuts land on the beat. If you just moved the start, the music slid under the cuts; Count &amp; cut shows each cut on the beats and snaps them.</span>`):"");
  const used=[...new Set(T)].sort((a,b)=>ORDER.indexOf(a)-ORDER.indexOf(b));
  document.getElementById("legend").innerHTML=used.map(k=>`<span>${SEQ[k].label}<b>${cnt(k)}</b></span>`).join("");
  document.getElementById("legend").title=used.map(k=>SEQ[k].label+": "+SEQ[k].desc).join("\n");
@@ -506,11 +508,11 @@ function render(){
   p.addEventListener("dragend",()=>{p.classList.remove("dragging");document.querySelectorAll(".strip .s").forEach(t=>t.classList.remove("drop-on"));dnd=null});
   p.onclick=()=>{if(sel===null){toastLite("Click a shot on the stage first, or drag this clip onto one.");return}useClip(sel,it);load();render()};
   pool.appendChild(p)});
- document.getElementById("sum").textContent=` ${REEL.shots.length} shots, ${total().toFixed(2)} s`;drawIdle()}
+ document.getElementById("sum").textContent=` ${REEL.shots.length} shots, ${total().toFixed(2)} s`;if(!playing)drawIdle();if(window.BB)BB.render()}
 function drawIdle(){cx.fillStyle="#000";cx.fillRect(0,0,360,640);cx.fillStyle=TH.mmu;cx.font="22px system-ui";cx.textAlign="center";cx.fillText("Press Play",180,320)}
 function tick(){if(!playing)return;const p=pos();cursor=Math.max(0,p);const t=p-S.start;
  if(stopAt!==null&&p>=stopAt){if(loop){const m=mode;playFrom(S.start,m,selEnd());return}else{stopAll();return}}
- document.getElementById("tm").textContent=Math.max(0,t).toFixed(1)+" s";uiTimes();drawOv();drawDt();
+ document.getElementById("tm").textContent=Math.max(0,t).toFixed(1)+" s";if(window.BB&&BB.active())BB.tick(p);else{uiTimes();drawOv();drawDt()}
  if(mode=="shots"&&REEL.shots.length){if(!SBP){SBP=new PFX.Player({canvas:cv,getReel:()=>REEL,clipOf});SBP.auto=window.__LOOKAUTO||null}   // final look, from preview_fx.js
   const i=SBP.frame(Math.max(0,t),true);
   if(i!=curSlot){curSlot=i;document.querySelectorAll(".strip .s").forEach((s,k)=>s.classList.toggle("now",k==i))}
@@ -519,15 +521,22 @@ function tick(){if(!playing)return;const p=pos();cursor=Math.max(0,p);const t=p-
 function start(m){if(!abuf){alert(abufErr?songMissing():"The song is still loading, try again in a second.");return}playFrom(S.start,"shots",selEnd());document.getElementById("play").textContent="Stop"}
 var SBP=null;
 function stopAll(){playing=false;if(SBP)SBP.pause();Object.values(pv).forEach(v=>v.pause());if(src){try{src.stop()}catch(e){}src.disconnect();src=null}curSlot=-1;stopAt=null;document.getElementById("play").innerHTML=STUDIO.icon("play")+"Play with shots";
- document.querySelectorAll(".strip .s").forEach(s=>s.classList.remove("now"));drawIdle()}
+ document.querySelectorAll(".strip .s").forEach(s=>s.classList.remove("now"));drawIdle();if(window.BB)BB.onStop()}
 document.getElementById("play").onclick=()=>{playing&&mode=="shots"?stopAll():start("shots")};
 function resetSec(){}
 // start once the picker's catalogue is in, so pools show your current picks
 fetch("clips.json").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).catch(e=>{console.log(e);
   sbNote("The clip catalogue (clips.json) is missing from the project, so your picks and their previews cannot be shown. The reel's shots are still listed.");return []})
  .then(c=>{CAT=c;PICKED=window.STUDIO.pickedClips(CAT);load();render()});
+// Count & cut (beatboard.js) reads the page through this one object; REEL, S, CAT and PICKED are getters,
+// since another tab's edit replaces them
+window.SB={get D(){return D},G,BT,DB,get REEL(){return REEL},get S(){return S},starts,total,fitShot,refitAround,rampFitsAt,storeReel,playFrom,pos,stopAll,thumb,clipOf,clipDur,isPhoto,span,
+ get CAT(){return CAT},get PICKED(){return PICKED},render,load,toastLite,setLen,drawIdle,AC,get playing(){return playing},get mode(){return mode},get stopAt(){return stopAt},get t0ctx(){return t0ctx},
+ player(){if(!SBP&&window.PFX){SBP=new PFX.Player({canvas:cv,getReel:()=>REEL,clipOf});SBP.auto=window.__LOOKAUTO||null}return SBP},
+ selectShot(k){sel=k;render();const el=document.querySelector(`.strip .s[data-i="${k}"]`);if(el)el.scrollIntoView({block:"nearest",behavior:"smooth"})}};
+if(window.BB)BB.mount(window.SB);
 // another tab changed the reel or the picks: refresh
-window.studioRefresh=k=>{if(k=="shots_state"){REEL=window.STUDIO.reel()||REEL;REEL.music=REEL.music||{start:S.start,fade_out:0.3};if(REEL.music.start!=null)S.start=+REEL.music.start;if(REEL.shots.length)S.len=+total().toFixed(3)}if((k=="picks"||k=="shots_state")&&CAT.length)PICKED=window.STUDIO.pickedClips(CAT);load();render()};
+window.studioRefresh=k=>{if(k=="shots_state"){if(window.BB)BB.external(k);REEL=window.STUDIO.reel()||REEL;REEL.music=REEL.music||{start:S.start,fade_out:0.3};if(REEL.music.start!=null)S.start=+REEL.music.start;if(REEL.shots.length)S.len=+total().toFixed(3)}if((k=="picks"||k=="shots_state")&&CAT.length)PICKED=window.STUDIO.pickedClips(CAT);load();render()};
 </script><script id="studioExport">window.studioExport=()=>!D||typeof S==="undefined"?{}:({song:D.song,file:D.file,
  start:+S.start.toFixed(3),end:+selEnd().toFixed(3),length:+S.len.toFixed(3),snap:S.snap,
  moments:slots.map((x,i)=>({shot:i+1,type:x.t}))});PFX.loadAuto([]).then(a=>{window.__LOOKAUTO=a;if(typeof SBP!=="undefined"&&SBP)SBP.auto=a});
