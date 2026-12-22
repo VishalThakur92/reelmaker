@@ -37,7 +37,7 @@ html[data-theme=graphite] body{padding-bottom:16px!important}
 .strip img{width:100%;height:84px;object-fit:cover;display:block;background:var(--panel-2);border-radius:6px;box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
 .strip .s:hover img{box-shadow:0 0 0 2px var(--line-2)}
 .strip .s.sel img{box-shadow:0 0 0 2px var(--ac)}
-.strip .n{position:absolute;top:4px;left:4px;font-size:10px;line-height:16px;background:rgba(0,0,0,.66);color:var(--media-tx);padding:0 5px;border-radius:4px}
+.strip .n{position:absolute;top:4px;left:4px;display:inline-flex;align-items:center;gap:3px;font-size:10px;line-height:16px;background:rgba(0,0,0,.66);color:var(--media-tx);padding:0 5px;border-radius:4px}
 .strip .tr{position:absolute;top:22px;left:4px;z-index:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;line-height:15px;background:rgba(0,0,0,.66);color:var(--media-tx-2);padding:0 4px;border-radius:4px}
 .strip .tr.rp{top:auto;bottom:10px}
 .strip .d{position:absolute;right:4px;bottom:10px;font:10px/15px var(--mono);background:rgba(0,0,0,.66);color:var(--media-tx);padding:0 4px;border-radius:4px;pointer-events:none}.strip .d[hidden]{display:none}
@@ -198,22 +198,26 @@ function cropRect(c,v,s){const W=v.videoWidth||16,H=v.videoHeight||9;const x=s?s
 function draw(cv,v,c,s){const g=cv.getContext("2d");if(!v||v.readyState<2){g.fillStyle="#222";g.fillRect(0,0,cv.width,cv.height);return}
  const[sx,sy,sw,sh]=cropRect(c,v,s);g.drawImage(v,sx,sy,sw,sh,0,0,cv.width,cv.height)}
 // ---------- timeline strip
-function buildStrip(){const st=$("strip");st.innerHTML="";const T=total(),S=starts();st.parentNode.style.minWidth=(SH.shots.length*37)+"px";   // many shots: the timeline scrolls sideways
+function buildStrip(){const st=$("strip");st.innerHTML="";thumbQ.length=0;/* the old tiles' thumbnails are not wanted any more */const T=total(),S=starts();st.parentNode.style.minWidth=(SH.shots.length*37)+"px";   // many shots: the timeline scrolls sideways
  SH.shots.forEach((s,i)=>{const d=document.createElement("div");d.className="s"+(i==sel?" sel":"");d.style.flex=String(s.dur);
   const cv=document.createElement("img");d.appendChild(cv);
-  d.insertAdjacentHTML("beforeend",`<span class="n">${i+1}</span>`+(s.trans&&s.trans!="cut"&&i>0?`<span class="tr">${s.trans}</span>`:"")+(s.ramp?`<span class="tr rp">ramp</span>`:"")+`<span class="d" hidden>${s.dur.toFixed(2)}</span>`);
+  d.insertAdjacentHTML("beforeend",`<span class="n">${STUDIO.kindIcon(isPhoto(s))}${i+1}</span>`+(s.trans&&s.trans!="cut"&&i>0?`<span class="tr">${s.trans}</span>`:"")+(s.ramp?`<span class="tr rp">ramp</span>`:"")+`<span class="d" hidden>${s.dur.toFixed(2)}</span>`);
   d.title=`Shot ${i+1}: ${s.file} · ${S[i].toFixed(2)}–${(S[i]+s.dur).toFixed(2)} s (${s.dur.toFixed(2)} s)`;
   d.onclick=()=>{select(i)};st.appendChild(d);thumb(cv,s)});
  layoutTimes();requestAnimationFrame(layoutTimes);   // now (offsets force the layout) and again once painted
  $("tlinfo").textContent=`${SH.shots.length} shots, ${T.toFixed(2)} s, music from ${(+MUS.start).toFixed(3)} s`}
 const thumbQ=[];let thumbBusy=false;
 function thumb(img,s){thumbQ.push([img,s]);if(!thumbBusy)nextThumb()}
-function nextThumb(){const j=thumbQ.shift();if(!j){thumbBusy=false;return}thumbBusy=true;const[img,s]=j;
- const v=document.createElement("video");v.muted=true;v.preload="auto";v.src=clip(s.file).proxy;
- v.addEventListener("loadedmetadata",()=>{v.currentTime=Math.min(v.duration-0.05,s.in+span(s)/2)},{once:true});
- v.addEventListener("seeked",()=>{const cv=document.createElement("canvas");cv.width=135;cv.height=240;draw(cv,v,clip(s.file),s);img.src=cv.toDataURL("image/jpeg",0.8);
-  v.removeAttribute("src");v.load();nextThumb()},{once:true});
- v.addEventListener("error",()=>nextThumb(),{once:true})}
+// One at a time. A tile replaced by a rebuild, or a clip that left the reel (a Music-page pattern or swap, seen here
+// through studioRefresh) is skipped: clip() was undefined there, the throw stopped the queue and no thumbnail after it
+// was ever drawn. A video that never answers lets the queue go on after 6 s.
+function nextThumb(){const j=thumbQ.shift();if(!j){thumbBusy=false;return}thumbBusy=true;const[img,s]=j;const c=clip(s.file);
+ if(!c||!c.proxy||!img.isConnected){nextThumb();return}
+ const v=document.createElement("video");v.muted=true;v.preload="auto";let done=false;
+ const fin=()=>{if(done)return;done=true;clearTimeout(w);v.removeAttribute("src");v.load();nextThumb()},w=setTimeout(fin,6000);
+ v.addEventListener("loadedmetadata",()=>{v.currentTime=Math.max(0,Math.min(v.duration-0.05,s.in+span(s)/2))},{once:true});
+ v.addEventListener("seeked",()=>{try{const cv=document.createElement("canvas");cv.width=135;cv.height=240;draw(cv,v,c,s);img.src=cv.toDataURL("image/jpeg",0.8)}catch(e){}fin()},{once:true});
+ v.addEventListener("error",fin,{once:true});v.src=c.proxy}
 function refreshThumb(i){const c=$("strip").children[i];if(c)thumb(c.querySelector("img"),SH.shots[i])}
 // ---------- editor
 function select(i){if(i!==sel)fitNote="";sel=Math.max(0,Math.min(SH.shots.length-1,i));[...$("strip").children].forEach((d,k)=>d.classList.toggle("sel",k==sel));loadShot()}
@@ -270,7 +274,7 @@ function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||
  if(ph){$("durlbl").textContent=`${s.dur.toFixed(3)} s`;$("photobox").innerHTML=`<b>Photo</b> &middot; held for the shot's ${s.dur.toFixed(2)} s, `+(s.zoom===false?"no movement":s.kb?kbt[s.kb]:"zooms in with a slight drift (automatic)")+`. Drag the crop box to frame it; set the move under More (Ken Burns).`+(c&&c.hold&&Math.abs(c.hold-s.dur)>0.05?` <span class="mut">Its catalogue hold is ${c.hold.toFixed(1)} s; the music sets this shot's length.</span>`:"")}
  const w=[];if(fitNote)w.push(fitNote);if(!ph&&(s.ramp?s.in>maxIn()+0.001:s.in+span(s)>c.dur+0.02))w.push(s.ramp?`This ramp runs past the end of the clip: it needs ${STUDIO.srcNeed(SH.shots,sel).toFixed(2)} s from ${s.in.toFixed(2)} s, and the clip is ${c.dur.toFixed(2)} s. The render would stop here; move the shot earlier or change the ramp.`:"This runs past the end of the clip.");
  $("warn").textContent=w.join(" ");posWin()}
-function change(fn){fn(SH.shots[sel]);paintMore(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").textContent=sel+1}
+function change(fn){fn(SH.shots[sel]);paintMore(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").innerHTML=STUDIO.kindIcon(isPhoto(SH.shots[sel]))+(sel+1)}
 // filmstrip of the whole clip; the blue box is the part that plays and can be dragged
 let rdrag=null;
 function buildFilm(){const s=SH.shots[sel],c=clip(s.file),f=$("film");f.innerHTML="";const n=14;

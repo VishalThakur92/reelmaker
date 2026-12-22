@@ -756,7 +756,7 @@
   function loadThumbs() {
     const R = M.R;
     R.shots.forEach((x, k) => {
-      const key = [x.file, x.in, x.x, x.y, x.scale, x.turn, x.flip].join("|"), set = u => document.querySelectorAll(`.bb-sh[data-k="${k}"]`).forEach(e => e.style.backgroundImage = `url("${u}")`);
+      const key = SB.thumbKey(x), set = u => document.querySelectorAll(`.bb-sh[data-k="${k}"]`).forEach(e => e.style.backgroundImage = `url("${u}")`);
       if (TH[key]) { set(TH[key]); return; }
       const img = new Image(); img.onload = () => { TH[key] = img.src; if (M.R.shots[k] === x) set(img.src); }; SB.thumb(img, x);
     });

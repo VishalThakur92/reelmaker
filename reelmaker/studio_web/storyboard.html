@@ -300,14 +300,17 @@ function cropRect(c,v,x){const W=v.videoWidth||16,H=v.videoHeight||9;
 const pv={};function proxyVid(file){const c=clipOf(file),k=c?c.proxy:file;if(!pv[k]){const v=document.createElement("video");v.muted=true;v.playsInline=true;v.preload="auto";v.src=c?c.proxy:"";pv[k]=v}return pv[k]}
 // a still of each shot, cut exactly as it will render
 const thumbs={},tq=[];let tbusy=false;
-function thumbKey(x){const c=clipOf(x.file);return [x.file,c&&c.proxy,x.in,x.x,x.scale,x.y].join("|")}
+// keyed by the frame it shows (the middle of what the shot plays: in + span/2, so length, speed and ramp count;
+// without them a snapped or re-paced shot kept its old picture while the Shots page showed the new one)
+function thumbKey(x){const c=clipOf(x.file);return [x.file,c&&c.proxy,(+x.in+span(x)/2).toFixed(3),x.x,x.scale,x.y].join("|")}
 function thumb(img,x){const k=thumbKey(x);if(thumbs[k]){img.src=thumbs[k];return}tq.push([img,x,k]);if(!tbusy)nextThumb()}
 function nextThumb(){const j=tq.shift();if(!j){tbusy=false;return}tbusy=true;const[img,x,k]=j;if(thumbs[k]){img.src=thumbs[k];nextThumb();return}
- const c=clipOf(x.file);if(!c){nextThumb();return}const v=document.createElement("video");v.muted=true;v.preload="auto";v.src=c.proxy;
- v.addEventListener("loadedmetadata",()=>{v.currentTime=Math.min(v.duration-0.05,x.in+span(x)/2)},{once:true});
- v.addEventListener("seeked",()=>{const cv=document.createElement("canvas");cv.width=135;cv.height=240;const[sx,sy,sw,sh]=cropRect(c,v,x);cv.getContext("2d").drawImage(v,sx,sy,sw,sh,0,0,135,240);
-  thumbs[k]=cv.toDataURL("image/jpeg",0.8);img.src=thumbs[k];v.removeAttribute("src");v.load();nextThumb()},{once:true});
- v.addEventListener("error",()=>nextThumb(),{once:true})}
+ const c=clipOf(x.file);if(!c||!c.proxy){nextThumb();return}const v=document.createElement("video");v.muted=true;v.preload="auto";let done=false;
+ const fin=()=>{if(done)return;done=true;clearTimeout(w);v.removeAttribute("src");v.load();nextThumb()},w=setTimeout(fin,6000);   // a video that never answers does not stop the queue
+ v.addEventListener("loadedmetadata",()=>{v.currentTime=Math.max(0,Math.min(v.duration-0.05,x.in+span(x)/2))},{once:true});
+ v.addEventListener("seeked",()=>{try{const cv=document.createElement("canvas");cv.width=135;cv.height=240;const[sx,sy,sw,sh]=cropRect(c,v,x);cv.getContext("2d").drawImage(v,sx,sy,sw,sh,0,0,135,240);
+  thumbs[k]=cv.toDataURL("image/jpeg",0.8);img.src=thumbs[k]}catch(e){}fin()},{once:true});
+ v.addEventListener("error",fin,{once:true});v.src=c.proxy}
 // hover a Reel tile: its shot loops in place, muted, cut as it will render (hover to play, as on every page).
 // One hidden <video> serves every tile; it plays the shot's own window of its clip at the shot's speed.
 let hv=null,hvRaf=0;
@@ -551,7 +554,7 @@ fetch("clips.json").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r
  .then(c=>{CAT=c;PICKED=window.STUDIO.pickedClips(CAT);load();render()});
 // Count & cut (beatboard.js) reads the page through this one object; REEL, S, CAT and PICKED are getters,
 // since another tab's edit replaces them
-window.SB={get D(){return D},G,BT,DB,get REEL(){return REEL},get S(){return S},starts,total,fitShot,refitAround,rampFitsAt,storeReel,playFrom,pos,stopAll,thumb,clipOf,clipDur,isPhoto,span,
+window.SB={get D(){return D},G,BT,DB,get REEL(){return REEL},get S(){return S},starts,total,fitShot,refitAround,rampFitsAt,storeReel,playFrom,pos,stopAll,thumb,thumbKey,clipOf,clipDur,isPhoto,span,
  get CAT(){return CAT},get PICKED(){return PICKED},render,load,toastLite,setLen,drawIdle,AC,get playing(){return playing},get mode(){return mode},get stopAt(){return stopAt},get t0ctx(){return t0ctx},
  player(){if(!SBP&&window.PFX){SBP=new PFX.Player({canvas:cv,getReel:()=>REEL,clipOf});SBP.auto=window.__LOOKAUTO||null}return SBP},
  selectShot(k){sel=k;render();const el=document.querySelector(`.strip .s[data-i="${k}"]`);if(el)el.scrollIntoView({block:"nearest",behavior:"smooth"})}};
