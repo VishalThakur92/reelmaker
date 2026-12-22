@@ -82,6 +82,9 @@ class Segment:
     # autorotation. width/height above are already the turned picture's.
     turn: int = 0                    # 0, 90, 180, 270
     flip: bool = False
+    # an empty slot of the reel (shot list GAP_NAME): no clip, pure black for its length;
+    # is_still is set too, so a blend into or out of it has all the overlap it needs
+    gap: bool = False
 
 
 @dataclass
@@ -103,7 +106,7 @@ class EditPlan:
             if s.ramp is not None:
                 hit = "" if s.ramp.hit is None else f"@{s.ramp.hit:.2f}"
                 sp = f" ramp:{s.ramp.preset}{hit} {s.ramp.fast:g}>{s.ramp.slow:g}x"
-            kind = "photo" if s.is_still else "video"
+            kind = "black" if s.gap else "photo" if s.is_still else "video"
             place = f" [{s.place}]" if s.place else ""
             mark = "*" if s.new_place else " "
             # Per-shot settings from a shot list, shown only when not the default,
@@ -142,6 +145,8 @@ class EditPlan:
                 extra.append(f"turn{s.turn}")
             if s.flip:
                 extra.append("flip:h")
+            if s.gap:
+                extra = []                # nothing applies to an empty slot: its look switches are not news
             extra_txt = (" " + " ".join(extra)) if extra else ""
             lines.append(
                 f" {mark}{i:2d}. {s.timeline_start:6.2f}s +{s.duration:4.2f}s  "
@@ -902,7 +907,15 @@ class ShotSpec:
     kb: str | None = None        # kb=in|out|left|right: a photo's Ken Burns move (None: the default)
     turn: int = 0                # turn=90|180|270: clockwise quarter turns after autorotation
     flip: bool = False           # flip=h: mirror left-right (after the turn)
+    gap: bool = False            # an empty slot (GAP_NAME): black for its duration, no clip
     line: int = 0
+
+
+# The reserved shot-list name of an empty slot: `@black  0  1.2000  [trans=...]` is a shot
+# with no clip that plays pure black for its duration (the Studio's "Delete from reel").
+# Unquoted only: a file really named "@black" can still be listed as "@black".
+GAP_NAME = "@black"
+GAP_LABEL = "(empty: black)"
 
 
 # Ken Burns moves a shot list can ask of a photo (kb=). "left"/"right" is where the
@@ -971,6 +984,7 @@ def parse_shots(path: Path, text: str | None = None) -> list[ShotSpec]:
         if len(parts) < 3:
             raise SystemExit(f"{path}:{n}: need `file in duration`, got {raw.strip()!r} "
                              '(a file name with spaces or # goes in double quotes)')
+        gap = not line.startswith('"') and parts[0].lower() == GAP_NAME
         def warn(msg: str) -> None:
             print(f"warning: {path}:{n}: {msg}", file=sys.stderr)
 
@@ -994,10 +1008,26 @@ def parse_shots(path: Path, text: str | None = None) -> list[ShotSpec]:
             raise SystemExit(f"{path}:{n}: {key} must be on or off, got {val!r}")
 
         try:
-            spec = ShotSpec(parts[0], num(parts[1]), num(parts[2]), line=n)
+            spec = ShotSpec(parts[0], num(parts[1]), num(parts[2]), line=n, gap=gap)
         except ValueError:
             raise SystemExit(f"{path}:{n}: in and duration must be numbers: {raw.strip()!r} "
                              '(a file name with spaces or # goes in double quotes)')
+        if gap:
+            # an empty slot has no clip: only its length and the transition into it mean anything
+            for kv in parts[3:]:
+                key, eq, val = kv.partition("=")
+                if key.lower() not in ("trans", "transition") or not eq or not val:
+                    raise SystemExit(f"{path}:{n}: {GAP_NAME} (an empty slot, black) takes only trans=, "
+                                     f"got {kv!r}")
+                spec.transition = _transition_name(val, f"{path}:{n}", warn)
+                spec.trans_set = True
+            if spec.duration <= 0:
+                raise SystemExit(f"{path}:{n}: duration must be > 0")
+            if spec.src_in:
+                warn(f"{GAP_NAME} has no clip; its in-point ({spec.src_in:g}) is ignored")
+            spec.src_in = 0.0
+            specs.append(spec)
+            continue
         seen: set[str] = set()
         speed_set = False
         for kv in parts[3:]:
@@ -1101,6 +1131,19 @@ def parse_shots(path: Path, text: str | None = None) -> list[ShotSpec]:
     return specs
 
 
+def gap_segment(duration: float, transition: str = "cut", *, is_hook: bool = False) -> Segment:
+    """An empty slot: no clip, black for `duration` (render.py draws it; nothing reads a file).
+
+    It is a still (is_still) for everything that asks how much footage a shot can lend:
+    a blend into or out of black has all the overlap it wants (edit._blend), as a photo has.
+    No look applies to it (fx, film LUT, base correction off), and no zoom or pan."""
+    return Segment(src=Path(GAP_NAME), src_in=0.0, src_out=duration, timeline_start=0.0,
+                   duration=duration, speed=1.0, zoom_from=1.0, zoom_to=1.0, subject_x=0.5,
+                   subject_y=0.5, transition=transition, shot_start=0.0, shot_end=0.0,
+                   label=GAP_LABEL, is_hook=is_hook, is_still=True, gap=True, scene="black",
+                   fx_enabled=False, lut_enabled=False, base_on=False)
+
+
 def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: Style,
                     *, grid: BeatGrid | None = None, xfade: bool = True) -> EditPlan:
     """An edit that plays exactly the listed shots, in order.
@@ -1118,6 +1161,11 @@ def build_shot_plan(analyses: list[ClipAnalysis], specs: list[ShotSpec], style: 
     segments: list[Segment] = []
     z0, z1 = style.zoom_range
     for idx, spec in enumerate(specs):
+        if spec.gap:
+            segments.append(gap_segment(spec.duration, "cut" if idx == 0 else spec.transition,
+                                        is_hook=(idx == 0)))
+            segments[-1].trans_locked = spec.trans_set
+            continue
         hits = by_name.get(Path(spec.name).name.lower(), [])
         if len(hits) != 1:
             why = "matches none" if not hits else "matches several"
@@ -1268,8 +1316,12 @@ def ramp_shortfalls(specs: list[ShotSpec], clips: dict[str, tuple[float, bool]],
     from copy import copy
     from . import motion, vfx
 
+    def clip_of(spec: ShotSpec):
+        # an empty slot (black) lends a blend all it needs, like a photo
+        return (0.0, True) if spec.gap else clips.get(Path(spec.name).name.lower())
+
     def stub(k: int, spec: ShotSpec, src_in: float | None = None) -> Segment | None:
-        c = clips.get(Path(spec.name).name.lower())
+        c = clip_of(spec)
         if c is None:
             return None
         dur, still = c
@@ -1310,7 +1362,7 @@ def ramp_shortfalls(specs: list[ShotSpec], clips: dict[str, tuple[float, bool]],
 
     out: list[RampShortfall] = []
     for k, spec in enumerate(specs):
-        c = clips.get(Path(spec.name).name.lower())
+        c = clip_of(spec)
         if spec.ramp is None or c is None or c[1]:
             continue
         ramp = copy(spec.ramp)

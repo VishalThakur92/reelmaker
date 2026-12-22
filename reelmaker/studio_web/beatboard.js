@@ -167,22 +167,25 @@
   // A reversed shot plays its source [in, in + span] backwards: its first frame is the source's last, its last
   // frame is `in`. So where a forward shot keeps `in` (it starts on the same frame), a reversed one moves it.
   const isRev = (x, ctx) => !!x.reverse && !(ctx && ctx.still && ctx.still(x));
+  // an empty slot (the Music page's Delete from reel): {gap: true, in: 0, dur}, no clip. Every edit treats it as a
+  // shot with no footage: it never runs past a clip, keeps in 0, takes no ramp, and a split of it is two empty slots
+  const isGap = x => !!(x && x.gap === true);
   // a shot's piece from `off` seconds into it, as its own shot: its content stays with the music
   // (reversed: the later piece is the source's lower end, so it keeps `in`)
   function contFrom(x, off, ctx) {
     const y = clone(x);
-    if (ctx.still(y)) y.in = 0; else if (!isRev(x, ctx)) y.in = +((+x.in || 0) + off * (+x.speed || 1)).toFixed(3);
+    if (isGap(y) || ctx.still(y)) y.in = 0; else if (!isRev(x, ctx)) y.in = +((+x.in || 0) + off * (+x.speed || 1)).toFixed(3);
     if (y.ramp) y.ramp = null; y.trans = "cut"; return y;
   }
   // a shot that starts `ext` earlier, its content staying with the music (reversed: the new frames are past the
   // source's end, so `in` stays)
-  function growBack(x, ext, ctx) { const y = clone(x); if (!ctx.still(y) && !isRev(x, ctx)) y.in = +Math.max(0, (+x.in || 0) - ext * (+x.speed || 1)).toFixed(3); return y; }
+  function growBack(x, ext, ctx) { const y = clone(x); if (!isGap(y) && !ctx.still(y) && !isRev(x, ctx)) y.in = +Math.max(0, (+x.in || 0) - ext * (+x.speed || 1)).toFixed(3); return y; }
   // a shot's length set to d, on the same first frame (forward: `in` stays; reversed: `in` moves by the change)
   function resize(x, d, ctx) {
     if (isRev(x, ctx)) x.in = +Math.max(0, (+x.in || 0) + ((+x.dur || 0) - d) * (+x.speed || 1)).toFixed(3);
     x.dur = d; return x;
   }
-  const CONTENT = ["file", "in", "x", "y", "scale", "speed", "zoom", "note", "fx", "kb", "turn", "flip", "reverse"];
+  const CONTENT = ["file", "in", "x", "y", "scale", "speed", "zoom", "note", "fx", "kb", "turn", "flip", "reverse", "gap"];
   // Re-cut part [a, b) (song times) at `inner` cuts. The part's own shots (those starting in it) fill the new
   // slots in order, each keeping its clip and its centre; extra shots leave the reel; missing ones come
   // from ctx.pick(len). A shot from before the part that runs into it is cut at a; one that runs past b keeps
@@ -222,10 +225,10 @@
       if (j < m) {
         const src = part[j].x; y = {}; CONTENT.forEach(k => { if (src[k] !== undefined) y[k] = clone(src[k]); });
         const slot = old ? old.x : null;
-        y.dur = d; y.trans = slot ? slot.trans || "cut" : "cut"; y.ramp = slot && slot.ramp && !ctx.still(y) ? clone(slot.ramp) : null;
+        y.dur = d; y.trans = slot ? slot.trans || "cut" : "cut"; y.ramp = slot && slot.ramp && !ctx.still(y) && !isGap(y) ? clone(slot.ramp) : null;
         // the other slot keys (anything not content) come with the slot, as moveShot keeps them
         if (slot) for (const k of Object.keys(slot)) if (!CONTENT.includes(k) && !(k in y)) y[k] = clone(slot[k]);
-        if (ctx.still(y)) y.in = 0;
+        if (isGap(y) || ctx.still(y)) y.in = 0;
         else { const mid = (+src.in || 0) + ctx.span(src) / 2, cd = ctx.clipDur(y.file), sp = ctx.span(y);
           y.in = +Math.max(0, Math.min((isFinite(cd) ? cd : 1e9) - sp - 0.05, mid - sp / 2)).toFixed(3); }
       } else {
@@ -237,7 +240,7 @@
     if (missing) return { ok: false, need: n - m, missing, slots: n, was: m };
     const fin = o => { o.x.dur = r4(o.en - o.st); return o.x; };
     const res = [...before.map(fin), ...out, ...after.map(fin)].filter(x => x.dur > 0.0005);
-    return { ok: true, shots: res, leaving: part.slice(n).map(o => o.x.file), added: Math.max(0, n - m), slots: n, was: m, notes, edges };
+    return { ok: true, shots: res, leaving: part.slice(n).map(o => isGap(o.x) ? null : o.x.file), added: Math.max(0, n - m), slots: n, was: m, notes, edges };
   }
   // a cut at song time t: the shot under it splits; the piece after it is the next pick, or the same clip
   function splitAt(shots, s0, t, ctx) {
@@ -245,19 +248,19 @@
     const k = P.findIndex((q, i) => i < P.length - 1 && p > q + EPS && p < P[i + 1] - EPS);
     if (k < 0) return { ok: false, why: "There is already a cut there." };
     if (p - P[k] < MIN - 1e-6 || P[k + 1] - p < MIN - 1e-6) return { ok: false, why: `A cut there would leave a shot under ${MIN} s.` };
-    const sh = clone(shots), x = sh[k], d2 = r4(P[k + 1] - p);
-    let y = ctx.pick ? ctx.pick(d2) : null, same = false;
+    const sh = clone(shots), x = sh[k], d2 = r4(P[k + 1] - p), gap = isGap(x);
+    let y = ctx.pick && !gap ? ctx.pick(d2) : null, same = false;   // a cut in an empty slot makes two empty slots
     if (!y) { y = contFrom(x, p - P[k], ctx); same = true; }
     y.dur = d2; y.trans = "cut"; resize(x, r4(p - P[k]), ctx);
     sh.splice(k + 1, 0, y);
-    return { ok: true, shots: sh, k: k + 1, same };
+    return { ok: true, shots: sh, k: k + 1, same, gap };
   }
   // remove cut k (the start of shot k): the shot before grows over shot k, whose clip leaves the reel
   function joinAt(shots, k, ctx) {
     if (k < 1 || k >= shots.length) return { ok: false, why: "No cut there." };
     const sh = clone(shots), P = positions(shots); resize(sh[k - 1], r4(P[k + 1] - P[k - 1]), ctx);
     const [gone] = sh.splice(k, 1);
-    return { ok: true, shots: sh, leaving: [gone.file] };
+    return { ok: true, shots: sh, leaving: [isGap(gone) ? null : gone.file] };
   }
   // move cut k to reel position p: both shots keep their first frame (their tails grow or shrink)
   function moveCut(shots, k, p, ctx) {
@@ -280,7 +283,7 @@
     return { ok: true, delay: d, mad };
   }
   const PURE = { MIN, ON, TAP_TOL, TAP_GAP, KEY_GAP, r4, nearest, fracBeat, timeAt, positions, offBeat, reelBars, makeParts, partTimes,
-    PATTERNS, PAT_NAME, patternCuts, shortest, sameCuts, snapPlan, snapTargets, snapTaps, tapDelayFrom, fillPart, splitAt, joinAt, moveCut, retime, resize, contFrom, growBack };
+    PATTERNS, PAT_NAME, patternCuts, shortest, sameCuts, snapPlan, snapTargets, snapTaps, tapDelayFrom, fillPart, splitAt, joinAt, moveCut, retime, resize, contFrom, growBack, isGap };
   if (typeof module !== "undefined" && module.exports) { module.exports = PURE; return; }
 
   // ------------------------------------------------------------------ UI
@@ -367,6 +370,8 @@
 .bb-sh .d{position:absolute;right:3px;bottom:2px;font:10px var(--mono);color:var(--media-tx);background:rgba(0,0,0,.6);padding:0 3px;border-radius:3px}
 .bb-sh.hov{box-shadow:inset 0 0 0 2px var(--tx)}
 .bb-sh canvas.hvc{position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none}
+.bb-sh.gap{background:#000!important;outline:1px dashed var(--media-mu);outline-offset:-4px}
+.bb-sh .g{position:absolute;left:0;right:0;top:12px;text-align:center;font-size:10px;color:var(--media-tx-2);pointer-events:none;white-space:nowrap;overflow:hidden}
 .bb-ov{position:absolute;inset:0;pointer-events:none}
 .bb-cut{position:absolute;width:0;border-left:2px solid var(--ac)}
 .bb-cut.off{border-left-style:dashed}.bb-cut.sel{border-left-width:3px;box-shadow:0 0 0 4px var(--ac-soft)}
@@ -491,7 +496,10 @@
     const fit = need - missing;
     return `Needs ${need} more clip${need === 1 ? "" : "s"}; you have ${left} unused in your picks${fit < Math.min(need, left) ? ` (${fit} long enough)` : ""}. Pick more in Clips, or choose a slower pattern.`;
   }
-  const leaveTx = (files, past) => files.length ? ` · ${files.length > 1 ? "shots" : "the shot"} with ${files.join(", ")} ${past ? "left" : files.length > 1 ? "leave" : "leaves"} the reel` : "";
+  const leaveTx = (all, past) => { const files = all.filter(Boolean), g = all.length - files.length;   // null: an empty slot
+    return (files.length ? ` · ${files.length > 1 ? "shots" : "the shot"} with ${files.join(", ")} ${past ? "left" : files.length > 1 ? "leave" : "leaves"} the reel` : "")
+      + (g ? ` · ${g > 1 ? g + " empty slots" : "an empty slot"} ${past ? (g > 1 ? "were" : "was") + " taken out" : g > 1 ? "go" : "goes"}` : ""); };
+  const nameOf = x => isGap(x) ? "empty (black)" : x.file;
   function planPattern(k, pat) {
     const p = M.parts[k], R = SB.REEL, pf = patternFor(p, pat);
     if (pf.min < MIN - 1e-6) return { ok: false, why: `Shots would be ${pf.min.toFixed(2)} s, under the ${MIN} s minimum`, dis: true };
@@ -525,13 +533,14 @@
     return finish(res, before);
   }
   function planSplit(t) { const before = clone(SB.REEL.shots), c = ctx(), res = splitAt(before, M.s0, t, c); if (!res.ok) return res;
-    const y = res.shots[res.k], tail = res.same ? `no unused picks left, so shot ${res.k + 1} continues ${y.file}` : `new shot from ${y.file} · drag a clip from Your clips onto it to change`;
+    const y = res.shots[res.k], tail = res.gap ? `the empty slot splits in two` : res.same ? `no unused picks left, so shot ${res.k + 1} continues ${y.file}` : `new shot from ${y.file} · drag a clip from Your clips onto it to change`;
     res.text = `Adds a cut at ${whereTx(t)} · ${tail}`; res.done = `New cut at ${whereTx(t)} · ${tail}`;
     res.leaving = []; res.sel = res.k; return finish(res, before); }
   function planJoin(k) { const before = clone(SB.REEL.shots), res = joinAt(before, k, ctx()); if (!res.ok) return res;
     const at = whereTx(M.cuts[k - 1]);
-    res.text = `Removes cut ${k} (${at}) · shot ${k} grows over shot ${k + 1}; ${res.leaving[0]} goes back to Your clips`;
-    res.done = `Cut ${k} removed (${at}) · shot ${k} grew over shot ${k + 1}; ${res.leaving[0]} went back to Your clips`; return finish(res, before); }
+    const gone = res.leaving[0], gw = res.shots[k - 1] && isGap(res.shots[k - 1]) ? `empty shot ${k}` : `shot ${k}`;
+    res.text = `Removes cut ${k} (${at}) · ${gw} grows over shot ${k + 1}; ` + (gone ? `${gone} goes back to Your clips` : "the empty slot goes");
+    res.done = `Cut ${k} removed (${at}) · ${gw} grew over shot ${k + 1}; ` + (gone ? `${gone} went back to Your clips` : "the empty slot went"); return finish(res, before); }
   function planMove(k, t) { const before = clone(SB.REEL.shots), res = moveCut(before, k, r4(t - M.s0), ctx()); if (!res.ok) return res;
     const tail = `${whereTx(M.s0 + res.p)}` + (res.clamped ? ` (as far as it goes: shots stay ${MIN} s or longer)` : "");
     res.text = `Moves cut ${k} to ${tail}`; res.done = `Cut ${k} moved to ${tail}`; res.sel = k; return finish(res, before); }
@@ -747,8 +756,8 @@
       const st = M.s0 + P[k], en = M.s0 + P[k + 1]; if (en <= a + 1e-6 || st >= b - 1e-6) return;
       const xa = Math.max(0, xIn(j, Math.max(st, a))), xb = Math.min(W, xIn(j, Math.min(en, b))); if (xb - xa < 0.5) return;
       const first = st >= a - 1e-6;
-      const ic = iconBar(k, st, en) === j;   // the length label needs room beside the number (and the icon)
-      out.push(`<div class="bb-sh" data-k="${k}" style="left:${xa}px;width:${xb - xa}px"><span class="n">${ic ? STUDIO.kindIcon(SB.isPhoto(x)) : ""}${first ? k + 1 : "…" + (k + 1)}</span>${first && xb - xa > 52 + 7 * String(k + 1).length + (ic ? 14 : 0) ? `<span class="d">${x.dur.toFixed(2)} s</span>` : ""}</div>`);
+      const ic = iconBar(k, st, en) === j, gap = isGap(x);   // the length label needs room beside the number (and the icon)
+      out.push(`<div class="bb-sh${gap ? " gap" : ""}" data-k="${k}" style="left:${xa}px;width:${xb - xa}px">${gap && ic && xb - xa > 34 ? `<span class="g">Empty</span>` : ""}<span class="n">${ic ? STUDIO.shotIcon(x, SB.isPhoto(x)) : ""}${first ? k + 1 : "…" + (k + 1)}</span>${first && xb - xa > 52 + 7 * String(k + 1).length + (ic ? 14 : 0) ? `<span class="d">${x.dur.toFixed(2)} s</span>` : ""}</div>`);
     });
     return out.join("");
   }
@@ -756,6 +765,7 @@
   function loadThumbs() {
     const R = M.R;
     R.shots.forEach((x, k) => {
+      if (isGap(x)) return;                    // an empty slot shows black, no picture
       const key = SB.thumbKey(x), set = u => document.querySelectorAll(`.bb-sh[data-k="${k}"]`).forEach(e => e.style.backgroundImage = `url("${u}")`);
       if (TH[key]) { set(TH[key]); return; }
       const img = new Image(); img.onload = () => { TH[key] = img.src; if (M.R.shots[k] === x) set(img.src); }; SB.thumb(img, x);
@@ -851,9 +861,10 @@
     g.querySelectorAll(".bb-sh").forEach(s => {
       const k = +s.dataset.k;
       s.onmouseenter = () => { if (SB.playing) return; const P = M.P, a = M.s0 + P[k], b = M.s0 + P[k + 1], wa = where(a), wb = where(b);
-        say(`Shot ${k + 1} · ${M.R.shots[k].file} · bar ${wa.bar} beat ${wa.beat.toFixed(1)} → bar ${wb.bar} beat ${wb.beat.toFixed(1)} · ${(b - a).toFixed(2)} s`); hoverPlay(k); };
+        say(`Shot ${k + 1} · ${nameOf(M.R.shots[k])} · bar ${wa.bar} beat ${wa.beat.toFixed(1)} → bar ${wb.bar} beat ${wb.beat.toFixed(1)} · ${(b - a).toFixed(2)} s`); hoverPlay(k); };
       s.onmouseleave = () => { hoverPlay(null); say(""); };
       s.onclick = () => { SB.selectShot(k); };
+      s.oncontextmenu = e => { tip(); SB.shotMenu(e, k); };   // Delete from reel (the shot becomes an empty slot)
     });
   }
   function wireMarks() {
@@ -905,6 +916,10 @@
     const P = SB.player();
     if (k == null || !P) { if (P && !SB.playing) { P.pause(); SB.drawIdle(); } pvText(); return; }
     document.querySelectorAll(`.bb-sh[data-k="${k}"]`).forEach(e => e.classList.add("hov"));
+    if (isGap(M.R.shots[k])) {   // an empty slot plays nothing
+      if (!SB.playing) { P.pause(); SB.drawIdle(); }
+      $("bbPvT").textContent = `Shot ${k + 1} of ${M.R.shots.length} · ${M.R.shots[k].dur.toFixed(2)} s · empty: black in the reel`; return;
+    }
     // the hovered shot's own pieces on the board loop too, muted: each 9:16 tile shows the preview's
     // frame (look included), so the strip moves where the mouse is, as hover-to-play does on every page
     const src = $("cv"), pcs = [...document.querySelectorAll(`.bb-sh[data-k="${k}"]`)].map(e => {
@@ -1108,8 +1123,9 @@
       let nt; if (e.altKey) nt = t + dir * 0.01; else { const step = e.shiftKey ? 0.5 : 1, u = fracBeat(M.BT, t), g = Math.round(u / step) * step; nt = timeAt(M.BT, Math.abs(u - g) < 0.02 ? g + dir * step : (dir > 0 ? Math.ceil(u / step) : Math.floor(u / step)) * step); }
       apply(planMove(selCut, nt)); }
     else if ((k === "Delete" || k === "Backspace") && selCut != null) { e.preventDefault(); const c = selCut; selCut = null; apply(planJoin(c)); }
+    else if ((k === "Delete" || k === "Backspace") && SB.sel != null && SB.deleteShot) { e.preventDefault(); SB.deleteShot(SB.sel); }   // a shot selected, no cut: empty it
     else if (k === "d" || k === "D") { if (M.st) { drums = !drums; LS.set("beat_drums", drums ? "1" : "0"); render(); } }
-    else if (k === "Escape") { if (drag) { drag = null; renderMarks(hoverPrev); renderMeter(); } else if (SB.playing) SB.stopAll(); else if (selCut != null || selPart != null) { selCut = null; selPart = null; render(); } }
+    else if (k === "Escape") { if (drag) { drag = null; renderMarks(hoverPrev); renderMeter(); } else if (SB.playing) SB.stopAll(); else if (selCut != null || selPart != null) { selCut = null; selPart = null; render(); } else if (SB.sel != null) SB.selectShot(null); }
   }
 
   // ---- the view switch and mounting
@@ -1133,7 +1149,7 @@
     const cv = document.createElement("div"); cv.id = "cutView"; cv.hidden = true;
     cv.innerHTML = `<div class="help" hidden><b>Count &amp; cut.</b> Each dot is a beat: count along, 1 2 3 4, one box per bar. A bigger, darker dot is a harder hit. The pictures under the dots are your shots, and each accent line is a cut: solid with a ring when it is on the beat, solid with a half-filled ring and <b>½</b> on a half beat (between two dots), dashed with a diamond when it is off the beat. The meter counts only the cuts on the beat; its half-filled ticks are the half-beat cuts.<br>
 <b>Pattern</b>: one click per part of the song puts its cuts every beat, every 2 beats, every bar, every 2 bars, or speeds up (build-up). Hover first to see the result. <b>Click a dot</b> to cut on that beat, or click a dot with a cut to remove it; <b>drag a cut</b> along the beats. <b>Snap</b> moves every cut onto its nearest beat. <b>Tap</b>: play a part and tap <kbd>T</kbd> on each cut you want (<kbd>Space</kbd> pauses, <kbd>T</kbd> carries on, <kbd>R</kbd> starts over); a tap outside the part is shown grey and not used.<br>
-<b>Keys</b>: <kbd>Space</kbd> play/stop &middot; <kbd>R</kbd> play with run-up (Retake during a take) &middot; <kbd>T</kbd> tap &middot; <kbd>&uarr;</kbd><kbd>&darr;</kbd> select a part &middot; <kbd>1</kbd>&ndash;<kbd>6</kbd> its pattern (6 taps it) &middot; <kbd>S</kbd> snap to the beat, <kbd>Shift</kbd>+<kbd>S</kbd> to the ½ beat &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> move the selected cut a beat (<kbd>Shift</kbd> ½ beat, <kbd>Alt</kbd> 10 ms) &middot; <kbd>Delete</kbd> remove it &middot; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo, <kbd>Ctrl</kbd>+<kbd>Y</kbd> redo &middot; <kbd>D</kbd> drum lanes &middot; <kbd>Esc</kbd> stop, deselect</div>
+<b>Keys</b>: <kbd>Space</kbd> play/stop &middot; <kbd>R</kbd> play with run-up (Retake during a take) &middot; <kbd>T</kbd> tap &middot; <kbd>&uarr;</kbd><kbd>&darr;</kbd> select a part &middot; <kbd>1</kbd>&ndash;<kbd>6</kbd> its pattern (6 taps it) &middot; <kbd>S</kbd> snap to the beat, <kbd>Shift</kbd>+<kbd>S</kbd> to the ½ beat &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> move the selected cut a beat (<kbd>Shift</kbd> ½ beat, <kbd>Alt</kbd> 10 ms) &middot; <kbd>Delete</kbd> remove it (with no cut selected: empty the selected shot; right-click a shot for the same) &middot; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo, <kbd>Ctrl</kbd>+<kbd>Y</kbd> redo &middot; <kbd>D</kbd> drum lanes &middot; <kbd>Esc</kbd> stop, deselect</div>
 <div class="bb-tools" id="bbTools"></div><div class="bb-notes" id="bbNotes"></div>
 <div class="bb-main"><div class="bb-left"><div class="bb-count" id="bbCount"></div><div class="bb-pv" id="bbPv"><div class="ov" id="bbPvT"></div></div><div class="bb-delay" id="bbDelay"></div></div>
 <div class="bb-grid" id="bbGrid"></div></div>`;
@@ -1156,5 +1172,6 @@
   }
   function external() { undo = []; redo = []; take = null; }
   root.BB = { mount, render: () => render(), tick, onPlay, onStop, active: () => active, slid, external, pageEdit, PURE,
+    undo: () => restore(undo, redo), redo: () => restore(redo, undo),
     _test: { tapAt: t => { if (!take) return false; take.taps.push(t); renderMarks(hoverPrev); renderNotes(); return true; }, take: () => take, plan: { pattern: planPattern, snap: planSnap, split: planSplit, join: planJoin, move: planMove, take: planTake }, apply, model: () => M, undo: () => restore(undo, redo), redo: () => restore(redo, undo), startTake: k => startTake(k), setTake: o => { if (o && o.go == null) o.go = o.from; take = o; render(); }, view: setView } };
 })(typeof window !== "undefined" ? window : globalThis);

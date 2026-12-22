@@ -80,9 +80,10 @@ const kfs=(rp,d)=>STUDIO.rampKeyframes(rp,d);        // the ramp maths: studio.j
 const rampSpan=(rp,d)=>STUDIO.rampSpan(rp,d);         // source seconds a ramp consumes
 const clipDur=f=>DUR&&DUR[f]?DUR[f]-0.02:0;   // a hair under clips.json's rounded length; 0 = unknown (a photo: no limit)
 const photo=f=>window.STUDIO.isStill(f);       // a photo lends a blend as much overlap as it needs (edit._blend: stills have infinite room)
+const endless=x=>!!x&&(STUDIO.isGap(x)||photo(x.file));   // so does an empty slot (black): the engine treats it as a still
 function blendLen(sh,i){const p=sh[i-1],s=sh[i];if(!p||!s)return 0;let half=Math.min(XFD,0.6*p.dur,0.6*s.dur)/2;   // edit._blend
  const outSp=p.ramp?kfs(p.ramp,p.dur).slice(-1)[0][1]:(p.speed||1),inSp=s.ramp?kfs(s.ramp,s.dur)[0][1]:(s.speed||1),pd=clipDur(p.file);
- const tail=pd?Math.max(0,pd-Math.min((p.in||0)+p.dur*(p.speed||1),pd))/outSp:1e9,lead=photo(s.file)?1e9:Math.max(0,s.in||0)/inSp;half=Math.min(half,photo(p.file)?half:tail,lead);return half>=0.08?half*2:0}
+ const tail=pd?Math.max(0,pd-Math.min((p.in||0)+p.dur*(p.speed||1),pd))/outSp:1e9,lead=endless(s)?1e9:Math.max(0,s.in||0)/inSp;half=Math.min(half,endless(p)?half:tail,lead);return half>=0.08?half*2:0}
 let NOTE="";
 function reelBox(){const r=reel(),b=document.getElementById("reelbox");if(!r||!r.shots){b.innerHTML="No reel yet.";return}
  const c={};r.shots.forEach((x,i)=>{if(i>0&&x.trans&&x.trans!="cut")c[x.trans]=(c[x.trans]||0)+1});const ramps=r.shots.map((x,i)=>x.ramp?i+1:0).filter(Boolean);
@@ -109,6 +110,7 @@ function applyToReel(){const r=reel();if(!r){alert("No reel to apply to yet.");r
  if(!st.motion.ramp&&own.length&&confirm(`Speed ramp is not chosen, but shot ${own.join(", ")} has a speed ramp (set in the Shot console or by an earlier Apply). Remove it?`)){own.forEach(n=>r.shots[n-1].ramp=null);notes.push(`speed ramp removed from shot ${own.join(", ")}`)}
  if(st.motion.ramp&&!r.shots.some(x=>x.ramp)){const n=r.shots.length,cd=clipDur(last.file);
   if(last.dur<1.4)notes.push(`speed ramp not added: the last shot is ${last.dur.toFixed(2)} s, a ramp needs 1.4 s`);
+  else if(STUDIO.isGap(last))notes.push("speed ramp not added: the last shot is empty");
   else if(photo(last.file))notes.push("speed ramp not added: the last shot is a photo");
   else{const rp={preset:"bounce",hit:+(last.dur*0.45).toFixed(2),auto:true},need=rampSpan(rp,last.dur),in0=last.in||0;
    if(!cd)notes.push(`speed ramp not added: the length of ${last.file} is unknown`);

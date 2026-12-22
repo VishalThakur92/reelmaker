@@ -433,6 +433,8 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     shot's exact frame count on the reel (see frame_spans); the chain always
     delivers exactly that many frames.
     """
+    if seg.gap:
+        return _gap_chain(idx, seg, opts, input_idx, nframes_out)
     win = _crop(seg, opts)
     ss_w = _even(opts.out_w * opts.supersample)
     ss_h = _even(opts.out_h * opts.supersample)
@@ -613,6 +615,25 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     return chain, label, length
 
 
+def _gap_chain(idx: int, seg: Segment, opts: RenderOptions, input_idx: int,
+               nframes_out: int | None) -> tuple[str, str, float]:
+    """An empty slot's chain: black frames (limited range: Y 16, U and V 128), tagged as
+    the finished shots are (bt709, tv), for exactly the shot's frames. No grade, film LUT,
+    base correction, shoulder, halation, vignette or grain: nothing may lift the black.
+    A head effect into it (flash, dip, ...) still plays, as on any shot; beat flashes and
+    captions are drawn over the joined reel, so they show over the black too."""
+    if nframes_out is None:
+        nframes_out = max(1, int(round((seg.lead_in + seg.duration + seg.tail_out) * opts.fps)))
+    label = f"v{idx}"
+    parts = ["format=yuv420p",
+             "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv", "setsar=1"]
+    if not vfx.is_xfade(seg.transition):
+        parts += vfx.head_filters(seg.transition, fps=opts.fps, scale=_look_scale(opts))
+    parts += ["tpad=stop_mode=clone:stop_duration=2", f"trim=end_frame={nframes_out}",
+              "setpts=PTS-STARTPTS", f"settb=1/{opts.fps}"]
+    return f"[{input_idx}:v]" + ",".join(parts) + f"[{label}]", label, nframes_out / opts.fps
+
+
 def _audio_chain(idx: int, seg: Segment, opts: RenderOptions,
                  silent_input: int | None, seek: float = 0.0) -> tuple[str, str]:
     label = f"a{idx}"
@@ -691,8 +712,16 @@ def _grade(style: Style) -> list[str]:
     return f
 
 
+# An empty slot (edit.gap_segment) is black from lavfi's color source, at the output size and
+# rate: nothing is read from disk, and no look or effect runs on it (_gap_chain).
+GAP_COLOR = "black"
+
+
 def _source_input(seg: Segment, opts: RenderOptions) -> list[str]:
     """ffmpeg input options for one shot's source, opened where the shot starts."""
+    if seg.gap:
+        need = seg.lead_in + seg.duration + seg.tail_out + 0.5
+        return ["-f", "lavfi", "-i", f"color=c={GAP_COLOR}:s={opts.out_w}x{opts.out_h}:r={opts.fps}:d={need:.4f}"]
     if seg.is_still:
         need = seg.lead_in + seg.duration + seg.tail_out + 0.5
         return ["-loop", "1", "-framerate", str(opts.fps), "-t", f"{need:.4f}", "-i", str(seg.src.resolve())]
@@ -1006,10 +1035,13 @@ def _shot_job(i: int, seg: Segment, plan: EditPlan, opts: RenderOptions, root: P
         vfx.write_generated(root, name, text)
     chain = chain[: chain.rfind(f"[{label}]")] + "[o]"
     src = _source_input(seg, opts)
-    st = seg.src.stat()
+    if seg.gap:                      # black from lavfi: the chain and the source string are all of it
+        ident = ["gap", " ".join(src)]
+    else:
+        st = seg.src.stat()
+        ident = [" ".join(src[:-1]), str(seg.src.resolve()), str(st.st_size), str(st.st_mtime_ns)]
     key = hashlib.sha1("\n".join([
-        SHOT_CACHE_VERSION, chain, " ".join(src[:-1]), str(seg.src.resolve()),
-        str(st.st_size), str(st.st_mtime_ns), f"{opts.out_w}x{opts.out_h}@{opts.fps}",
+        SHOT_CACHE_VERSION, chain, *ident, f"{opts.out_w}x{opts.out_h}@{opts.fps}",
     ]).encode("utf-8")).hexdigest()[:24]
     out = root / f"{key}.mkv"
     # Interpolated slow motion dominates; start the expensive shots first.

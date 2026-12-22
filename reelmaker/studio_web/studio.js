@@ -49,6 +49,8 @@
     alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.01"/>',
     video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10.5l6-3.5v10l-6-3.5z"/>',
     photo: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M21 16l-5-5-10 9"/>',
+    empty: '<rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="3 2.6"/>',
+    trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/>',
   };
   const ico = n => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n] || ""}</svg>`;
   window.STUDIO.icon = ico;
@@ -341,6 +343,15 @@
   // A small "Photo" badge for a preview (Graphite: one quiet label, no colour).
   // photo or video, at a glance: a small camera or picture icon for a clip's badge (the Music page's tiles, tray and board)
   window.STUDIO.kindIcon = still => `<svg class="ico kind-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${still ? "Photo" : "Video"}"><title>${still ? "Photo" : "Video"}</title>${ICON[still ? "photo" : "video"]}</svg>`;
+  // An empty slot of the reel ("Delete from reel" on the Music page): {gap: true, in: 0, dur[, trans]}, no file.
+  // It keeps its place, its length and the transition into it; the build renders it black (studio.is_gap,
+  // edit.GAP_NAME) with the music going on. Every page that reads shot.file asks isGap first.
+  window.STUDIO.isGap = s => !!(s && s.gap === true);
+  window.STUDIO.gapOf = s => { const g = { gap: true, in: 0, dur: +s.dur }; if (s.trans) g.trans = s.trans; return g; };
+  // the icon an empty slot carries where a clip shows its photo or video icon
+  window.STUDIO.gapIcon = () => `<svg class="ico kind-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Empty"><title>Empty: plays black</title>${ICON.empty}</svg>`;
+  // a shot's badge icon: empty slot, photo or video (isPhoto: the page's own test, which knows the clip list)
+  window.STUDIO.shotIcon = (s, isPhoto) => window.STUDIO.isGap(s) ? window.STUDIO.gapIcon() : window.STUDIO.kindIcon(!!isPhoto);
   window.STUDIO.photoBadge = () => '<span class="photo-badge" title="A photo: held on screen with a slow Ken Burns move">Photo</span>';
 
   // ---- speed ramps: how much of its clip a shot plays (the one copy for every page and the preview).

@@ -54,6 +54,14 @@ def is_still(f) -> bool:
     return isinstance(f, str) and Path(f).suffix.lower() in STILL_EXTS
 
 
+# An empty slot of the reel ("Delete from reel" on the Music page): a shot dict
+# {"gap": true, "in": 0, "dur": d[, "trans": t]} with no file. It keeps its place, its
+# length and the transition into it; the build writes it as the shot list's black slot
+# (edit.GAP_NAME), which renders pure black with the music going on. STUDIO.isGap.
+def is_gap(s) -> bool:
+    return isinstance(s, dict) and s.get("gap") is True
+
+
 # Orientation fix of a clip (the shot list's turn=/flip=): clockwise quarter turns
 # after ffmpeg's own autorotation, then an optional left-right mirror. A clip has one
 # orientation (the engine analyses it turned). Where it comes from, per file: any shot
@@ -232,10 +240,18 @@ def _check_payload(section: str, payload) -> None:
                 raise ValueError("the hook text is too long for the screen (120 characters at most)")
     if section == "shots":
         if payload.get("shots") is not None and not (isinstance(payload["shots"], list)
-                                                     and all(isinstance(s, dict) and s.get("file") for s in payload["shots"])):
-            raise ValueError("shots.shots must be a list of shots, each with a file")
+                                                     and all(isinstance(s, dict) and (s.get("file") or is_gap(s))
+                                                             for s in payload["shots"])):
+            raise ValueError("shots.shots must be a list of shots, each with a file (or an empty slot, gap: true)")
         num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
         for i, s in enumerate(payload.get("shots") or [], 1):
+            if is_gap(s):
+                # an empty slot: a length, and no clip (a file here would be ambiguous)
+                if s.get("file") is not None:
+                    raise ValueError(f"shot {i}: an empty slot (gap) has no file")
+                if not (num(s.get("dur")) and s["dur"] > 0) or (s.get("in") is not None and not (num(s["in"]) and s["in"] >= 0)):
+                    raise ValueError(f"shot {i}: an empty slot needs 'dur' > 0 (and 'in', if given, >= 0)")
+                continue
             if not (num(s.get("in")) and s["in"] >= 0 and num(s.get("dur")) and s["dur"] > 0):
                 raise ValueError(f"shot {i}: 'in' and 'dur' must be numbers (in >= 0, dur > 0)")
             if s.get("speed") is not None and not (num(s["speed"]) and s["speed"] > 0):
@@ -634,17 +650,17 @@ def _reconcile_reel(root: Path) -> list[str]:
     pfiles = {i["file"] for i in picked}
     shots = sh["shots"]
     if not pfiles:                                    # the reel is kept, but say so
-        gone = sorted({x["file"] for x in shots})
+        gone = sorted({x["file"] for x in shots if not is_gap(x)})
         return [f"no clips are picked now; the reel still uses {len(gone)} clip{'s' if len(gone) != 1 else ''} "
                 "that are no longer picked"] if gone else []
     by_file = {i["file"]: i for i in cat}
-    used = {x["file"] for x in shots}
+    used = {x["file"] for x in shots if not is_gap(x)}
     ors = file_orients(cat, shots)
     # portrait or landscape as the reel sees it: a quarter turn swaps the catalogue's
     vert = lambda i: bool(i.get("vertical")) != bool(ors.get(i.get("file"), (0, False))[0] % 180)
     changes = []
     for n, x in enumerate(shots, 1):
-        if x["file"] in pfiles:
+        if is_gap(x) or x["file"] in pfiles:          # an empty slot stays empty: only the user fills it
             continue
         old = by_file.get(x["file"], {})
         # what the shot plays of its clip: a ramp's real span, and room for a blend out of it
@@ -2785,7 +2801,16 @@ def shot_lines(shots: list[dict], catalogue=None) -> list[str]:
     (turn=/flip=) where no shot of the file sets one (file_orients)."""
     out = []
     orients = file_orients(catalogue, shots)
+    from .edit import GAP_NAME
     for i, s in enumerate(shots, 1):
+        if is_gap(s):
+            # an empty slot: black for its length; only the transition into it means anything
+            t = s.get("trans")
+            if t and t != "cut" and i > 1 and re.search(r"[\s#\"]", str(t)):
+                raise SystemExit(f"shot {i}: a value has a space or '#' in it: trans={t}")
+            out.append(f"{GAP_NAME:24} {0.0:7.3f} {float(s['dur']):.4f}"
+                       + (f" trans={t}" if t and t != "cut" and i > 1 else "") + f"   # {i} empty slot (black)")
+            continue
         opts = []
         still = is_still(s.get("file"))
         if still:
@@ -3040,7 +3065,11 @@ def prepare_build(master_path: Path, out: Path | None, source: Path | None, dry:
     # catalogue's form for clips one folder down). Clips are linked flat, by name.
     wanted: list[str] = []
     by_name: dict[str, str] = {}
+    if all(is_gap(s) for s in sh["shots"]):
+        raise SystemExit("every shot of the reel is empty: put a clip into at least one shot (Music page)")
     for n, s in enumerate(sh["shots"], 1):
+        if is_gap(s):
+            continue                                    # an empty slot: black, no clip to link
         f = s.get("file")
         parts = f.split("/") if isinstance(f, str) else []
         if not f or "\\" in f or ":" in f or any(p in ("", ".", "..") for p in parts) or len(parts) > 2:

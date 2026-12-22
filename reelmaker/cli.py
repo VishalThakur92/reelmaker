@@ -301,6 +301,8 @@ def _orientations(specs) -> dict[str, tuple[int, bool]]:
     out: dict[str, tuple[int, bool]] = {}
     first: dict[str, int] = {}
     for sp in specs or []:
+        if sp.gap:
+            continue                  # an empty slot (black) has no clip
         key = Path(sp.name).name.lower()
         o = (sp.turn, sp.flip)
         if key in out and out[key] != o:

@@ -43,6 +43,16 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .strip .s[data-t=drop] .k{color:var(--tx)}
 .strip .n{position:absolute;top:4px;left:4px;display:inline-flex;align-items:center;gap:3px;font-size:11px;background:rgba(0,0,0,.66);color:var(--media-tx);padding:0 5px;border-radius:6px}
 .strip .tg{position:absolute;top:4px;right:4px;font-size:9px;background:rgba(0,0,0,.66);color:var(--media-tx-2);padding:0 5px;border-radius:5px}
+/* an empty slot (Delete from reel): black, dashed, "Empty"; it keeps its number, length and place */
+.strip .gapth{height:152px;background:#000;border-radius:8px;outline:1px dashed var(--media-mu);outline-offset:-5px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--media-tx-2);font-size:12px;pointer-events:none}
+.strip .gapth small{font-size:10px;color:var(--media-mu)}
+/* the right-click menu on a shot (Reel strip and Count & cut) */
+#sbMenu{position:fixed;z-index:160;min-width:170px;background:var(--panel);border:1px solid var(--line-2);border-radius:8px;padding:4px;box-shadow:var(--shadow-lg);display:flex;flex-direction:column}
+#sbMenu button{display:flex;align-items:center;gap:8px;background:transparent;border:0;border-radius:5px;color:var(--tx);font:inherit;font-size:13px;padding:6px 10px;text-align:left;cursor:pointer}
+#sbMenu button:hover:not(:disabled),#sbMenu button:focus-visible{background:var(--panel-2);outline:0}
+#sbMenu button:disabled{color:var(--mu);cursor:default}
+#sbMenu button kbd{margin-left:auto}
+#sbMenu .ico{width:14px;height:14px}
 .drop{position:absolute;top:-4px;bottom:0;left:-5px;border-left:1px dashed var(--tx-2)}.drop span{position:absolute;top:-17px;left:4px;font-size:11px;color:var(--tx-2);white-space:nowrap}
 .stage-empty{width:100%;padding:24px;border:1px dashed var(--line-2);border-radius:12px;color:var(--tx-2)}
 /* your clips */
@@ -107,7 +117,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 </div>
 </div>
 <h2>Reel</h2>
-<div class="help" hidden>The stage is your reel, left to right; each shot is named for where its cut lands in the song (hover the names above it for what each part does). <b>Drag a shot</b> to a new spot and the others slide along: cut points stay on the music, the clips move between them. <b>Drag a clip</b> from Your clips onto a shot to put it there, or click a shot and then a clip. <b>Play with shots</b> previews the reel live. Fine-tune each shot's moment and crop in Shots.</div>
+<div class="help" hidden>The stage is your reel, left to right; each shot is named for where its cut lands in the song (hover the names above it for what each part does). <b>Drag a shot</b> to a new spot and the others slide along: cut points stay on the music, the clips move between them. <b>Drag a clip</b> from Your clips onto a shot to put it there, or click a shot and then a clip. <b>Right-click a shot</b> and choose Delete from reel (or click it and press <kbd>Delete</kbd>) to empty it: the shot stays in its place and length but plays black, with the music going on; its clip stays in Your clips, and dragging a clip onto the empty shot fills it again (<kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes). <b>Play with shots</b> previews the reel live. Fine-tune each shot's moment and crop in Shots.</div>
 <div class="top"><div class="pv"><canvas id="cv" width="360" height="640"></canvas><button class="btn" id="play"><i data-ico="play"></i>Play with shots</button><div class="t mut" id="tm">0.0 s</div></div>
 <div class="right"><div class="legend" id="legend"></div><div class="strip" id="strip"></div></div></div>
 <div id="tray"><h2>Your clips <span class="n">drag one onto a shot</span></h2>
@@ -282,7 +292,8 @@ function types(){const T=[];let dropped=false;const st=starts();REEL.shots.forEa
   const onDrop=D.drops.some(b=>Math.abs(DB[b]-(S.start+st[i]))<D.bar/8);let t;
   if(i==0)t="hook";else if(i==REEL.shots.length-1)t="closer";else if(onDrop){t="drop"}else if(k=="build")t="build";else if(k=="quiet")t="quiet";else t=dropped?"after":"ride";
   if(onDrop||k=="drop")dropped=true;T.push(t)});return T}
-function load(){const T=types();slots=T.map((t,i)=>({t,i}));if(sel!==null&&sel>=REEL.shots.length)sel=null}
+let loadN=-1;   // a selection is dropped when the number of shots changes (a board split or join moves every shot after it)
+function load(){const T=types();slots=T.map((t,i)=>({t,i}));if(sel!==null&&(sel>=REEL.shots.length||(loadN>=0&&loadN!==REEL.shots.length)))sel=null;loadN=REEL.shots.length}
 function save(){localStorage.setItem("music_sec",JSON.stringify(S));if(localStorage.getItem("mal4_sec")!==null)localStorage.removeItem("mal4_sec")}   // the old name goes once the section is saved under the new one
 // clip helpers shared with the shot console's conventions
 function picked(id){return CAT.find(i=>i.id==id)}
@@ -303,7 +314,7 @@ const thumbs={},tq=[];let tbusy=false;
 // keyed by the frame it shows (the middle of what the shot plays: in + span/2, so length, speed and ramp count;
 // without them a snapped or re-paced shot kept its old picture while the Shots page showed the new one)
 function thumbKey(x){const c=clipOf(x.file);return [x.file,c&&c.proxy,(+x.in+span(x)/2).toFixed(3),x.x,x.scale,x.y].join("|")}
-function thumb(img,x){const k=thumbKey(x);if(thumbs[k]){img.src=thumbs[k];return}tq.push([img,x,k]);if(!tbusy)nextThumb()}
+function thumb(img,x){if(STUDIO.isGap(x))return;const k=thumbKey(x);if(thumbs[k]){img.src=thumbs[k];return}tq.push([img,x,k]);if(!tbusy)nextThumb()}
 function nextThumb(){const j=tq.shift();if(!j){tbusy=false;return}tbusy=true;const[img,x,k]=j;if(thumbs[k]){img.src=thumbs[k];nextThumb();return}
  const c=clipOf(x.file);if(!c||!c.proxy){nextThumb();return}const v=document.createElement("video");v.muted=true;v.preload="auto";let done=false;
  const fin=()=>{if(done)return;done=true;clearTimeout(w);v.removeAttribute("src");v.load();nextThumb()},w=setTimeout(fin,6000);   // a video that never answers does not stop the queue
@@ -315,7 +326,7 @@ function nextThumb(){const j=tq.shift();if(!j){tbusy=false;return}tbusy=true;con
 // One hidden <video> serves every tile; it plays the shot's own window of its clip at the shot's speed.
 let hv=null,hvRaf=0;
 function tileHover(d,x){
- d.addEventListener("mouseenter",()=>{if(dnd||isPhoto(x))return;const c=clipOf(x.file);if(!c||!c.proxy)return;
+ d.addEventListener("mouseenter",()=>{if(dnd||isPhoto(x)||STUDIO.isGap(x))return;const c=clipOf(x.file);if(!c||!c.proxy)return;
   if(!hv){hv=document.createElement("video");hv.muted=true;hv.playsInline=true;hv.preload="auto"}
   d.querySelectorAll("canvas.hv").forEach(e=>e.remove());
   const cv=document.createElement("canvas");cv.className="hv";cv.width=135;cv.height=240;const img=d.querySelector("img.th");d.insertBefore(cv,img?img.nextSibling:d.firstChild);
@@ -337,7 +348,8 @@ function clipDur(file){const c=clipOf(file);return c&&c.dur?c.dur:Infinity}
 // clip is still too short at this speed, slow the shot down until it fits. A ramped shot (its ramp stays
 // with the music) moves its in-point back as far as its ramp needs (STUDIO.fitRamp); a clip too short for
 // the ramp even from its start loses the ramp. Returns {slowed, note}: note is "" when nothing needs saying.
-function fitShot(x,i){if(isPhoto(x)){x.in=0;x.speed=1;x.reverse=false;return{slowed:false,note:""}}   // a photo has no length to run past
+function fitShot(x,i){if(STUDIO.isGap(x))return{slowed:false,note:""};   // an empty slot has no clip to run past
+ if(isPhoto(x)){x.in=0;x.speed=1;x.reverse=false;return{slowed:false,note:""}}   // a photo has no length to run past
  const cd=clipDur(x.file),room=cd-0.05;if(!isFinite(room))return{slowed:false,note:""};let note="";
  if(x.ramp){const f=STUDIO.fitRamp(REEL.shots,i,cd);if(!f.short)return{slowed:false,note:f.note};
   note=`Speed ramp removed from shot ${i+1}: ${f.note.replace(/^Shot \d+: /,"")}`;x.ramp=null}
@@ -352,7 +364,9 @@ function rampFitsAt(i,d){const sh=REEL.shots,x=sh[i],was=x.dur;x.dur=+d.toFixed(
 // after shot i's length changed: re-fit the ramps it touches (its own unless self is false, and the one
 // before it, whose blend tail grows with this shot's length) and collect what to say
 function refitAround(i,notes,self=true){const sh=REEL.shots;for(const k of self?[i,i-1]:[i-1]){if(k<0||!sh[k].ramp)continue;const f=fitShot(sh[k],k);if(f.note)notes.push(f.note)}}
-function useClip(i,it){if(window.BB)BB.pageEdit("shots");const x=REEL.shots[i],c=clipOf(it.file);const sp=span(x),was=x.file;
+function useClip(i,it){if(window.BB)BB.pageEdit("shots");const x=REEL.shots[i],c=clipOf(it.file);
+ if(STUDIO.isGap(x)){delete x.gap;Object.assign(x,{speed:1,zoom:true,ramp:null})}   // filling an empty slot: a plain shot of the clip, at the slot's length
+ const sp=span(x),was=x.file;
  if(it.still){Object.assign(x,STUDIO.stillShot(STUDIO.asStill({file:it.file},it,CAT)))}
  else{let inn=Math.max(0,Math.min((c?c.dur:it.dur)-sp-0.05,it.start+Math.max(0,((it.end-it.start)-sp)/2)));
   Object.assign(x,{file:it.file,in:+inn.toFixed(3),x:STUDIO.isVertical(it,CAT)?null:0.5,scale:null,y:null});delete x.kb}
@@ -380,14 +394,39 @@ function fitReel(L){const sh=REEL.shots;let tot=total();const used=new Set(sh.ma
 // scores on one page disagreed: 7 of 26 on a hit, 3 of 26 on the beat).
 function onBeat(g){const i=nearest(BT,g);return i>=0&&Math.abs(BT[i]-g)<=0.04}
 let trayFilter="all";var dnd=null;
-const CONTENT=["file","in","x","y","scale","speed","zoom","note","fx","kb","turn","flip"];   // what travels with a clip; cut times, transitions and ramps stay with the music
+const CONTENT=["file","in","x","y","scale","speed","zoom","note","fx","kb","turn","flip","gap"];   // what travels with a clip (an empty slot travels as one); cut times, transitions and ramps stay with the music
 function moveShot(from,to){if(window.BB)BB.pageEdit("shots");const sh=REEL.shots,cont=sh.map(x=>{const o={};CONTENT.forEach(k=>o[k]=x[k]);o._mid=x.in+span(x)/2;return o});
  const [m]=cont.splice(from,1);cont.splice(to,0,m);
  const slowed=[],notes=[];cont.forEach((o,i)=>{const x=sh[i],c=clipOf(o.file);CONTENT.forEach(k=>x[k]=o[k]);const sp=span(x),cd=c?c.dur:o._mid*2;   // the slot's ramp, on this clip
-  x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;for(const k of ["kb","turn","flip"])if(o[k]===undefined)delete x[k]});
+  x.in=+Math.max(0,Math.min(cd-sp-0.05,o._mid-sp/2)).toFixed(3);if(o.fx===undefined)delete x.fx;for(const k of ["kb","turn","flip","gap","file","x","y","scale","speed","zoom","note"])if(o[k]===undefined)delete x[k];
+  if(STUDIO.isGap(x)){x.in=0;x.ramp=null}});   // an empty slot has no footage: a ramp in its new slot goes
  cont.forEach((o,i)=>{const f=fitShot(sh[i],i);if(f.slowed)slowed.push(i+1);if(f.note)notes.push(f.note)});   // after every move: a ramp's room depends on the next shot's blend
  if(slowed.length||notes.length)toastLite([slowed.length?`Shot ${slowed.join(", ")} slowed down so ${slowed.length>1?"they fit their clips":"it fits its clip"} in the new slot.`:"",...notes].join(" "));
  sel=to;storeReel();load();render()}
+// Delete from reel: the shot becomes an empty slot of the same length (black in the render, the music going on).
+// Cut times, the transition into it, the other shots and the reel's length stay; its clip stays in Your clips.
+// On the board's undo stack like any Reel strip edit (Ctrl+Z).
+function deleteShot(i){const x=REEL.shots[i];if(!x)return;if(STUDIO.isGap(x)){toastLite(`Shot ${i+1} is already empty.`);return}
+ if(window.BB)BB.pageEdit("shots");const was=x.file;REEL.shots[i]=STUDIO.gapOf(x);sel=i;storeReel();load();render();
+ toastLite(`Shot ${i+1} is empty now: ${x.dur.toFixed(2)} s of black, with the music playing on. ${was} stays in Your clips; drag a clip onto the empty shot to fill it. Ctrl+Z undoes it.`)}
+// a small menu at the pointer (right-click on a shot): items {label, run, icon?, key?, disabled?, title?}. Escape,
+// a click elsewhere, a scroll or leaving the window close it; while it is open no key reaches the page
+function sbMenu(e,items){e.preventDefault();e.stopPropagation();sbMenuClose();const m=document.createElement("div");m.id="sbMenu";m.setAttribute("role","menu");
+ m.innerHTML=items.map((it,k)=>`<button role="menuitem" data-k="${k}"${it.disabled?" disabled":""}${it.title?` title="${SBQ(it.title)}"`:""}>${it.icon||""}${it.label}${it.key?`<kbd>${it.key}</kbd>`:""}</button>`).join("");
+ document.body.appendChild(m);const r=m.getBoundingClientRect();m.style.left=Math.max(4,Math.min(e.clientX,innerWidth-r.width-8))+"px";m.style.top=Math.max(4,Math.min(e.clientY,innerHeight-r.height-8))+"px";
+ m.querySelectorAll("button").forEach(b=>b.onclick=ev=>{ev.stopPropagation();const it=items[+b.dataset.k];sbMenuClose();if(!it.disabled)it.run()});
+ const f=m.querySelector("button:not([disabled])");if(f)f.focus();
+ setTimeout(()=>{if(!m.isConnected)return;addEventListener("pointerdown",sbMenuAway,true);addEventListener("keydown",sbMenuKey,true);addEventListener("blur",sbMenuClose);addEventListener("scroll",sbMenuClose,true);addEventListener("resize",sbMenuClose)},0)}
+function sbMenuAway(e){const m=document.getElementById("sbMenu");if(m&&!m.contains(e.target))sbMenuClose()}
+function sbMenuKey(e){const m=document.getElementById("sbMenu");if(!m)return;e.stopPropagation();   // Space, Delete or arrows must not reach the page under it
+ if(e.key==="Escape"){e.preventDefault();sbMenuClose();return}
+ if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const bs=[...m.querySelectorAll("button:not([disabled])")];if(!bs.length)return;const k=bs.indexOf(document.activeElement);bs[(k+(e.key==="ArrowDown"?1:bs.length-1))%bs.length].focus();return}
+ if(e.key==="Tab")e.preventDefault()}
+function sbMenuClose(){const m=document.getElementById("sbMenu");removeEventListener("pointerdown",sbMenuAway,true);removeEventListener("keydown",sbMenuKey,true);removeEventListener("blur",sbMenuClose);removeEventListener("scroll",sbMenuClose,true);removeEventListener("resize",sbMenuClose);if(m)m.remove()}
+// the menu of shot i (Reel strip tile or a Count & cut piece)
+function shotMenu(e,i){const x=REEL.shots[i];if(!x)return;const gap=STUDIO.isGap(x);
+ sbMenu(e,[{label:gap?"Already empty":"Delete from reel",icon:STUDIO.icon("trash"),key:"Del",disabled:gap,run:()=>deleteShot(i),
+  title:gap?"This shot is an empty slot: drag a clip onto it to fill it":`Shot ${i+1} becomes an empty slot of ${x.dur.toFixed(2)} s: black in the reel, the music goes on; the clip stays in Your clips`}])}
 function toastLite(t){let el=document.getElementById("sbToast");if(!el){el=document.createElement("div");el.id="sbToast";document.body.appendChild(el)}
  el.textContent=t;clearTimeout(el.h);el.h=setTimeout(()=>el.remove(),Math.max(2500,t.length*45))}   // long enough to read
 function cutsOnBeat(){const st=starts().slice(1);return [st.filter(t=>onBeat(S.start+t)).length,st.length]}
@@ -476,6 +515,8 @@ document.getElementById("bstop").onclick=()=>stopAll();
 document.getElementById("bloop").onclick=e=>{loop=!loop;e.target.textContent="Loop: "+(loop?"on":"off");e.target.classList.toggle("on",loop)};
 function markStart(){const t=playing?pos():cursor;setStart(t)}
 document.addEventListener("keydown",e=>{if(window.BB&&BB.active())return;const tg=e.target;if(tg&&tg.closest&&(/^(INPUT|SELECT|TEXTAREA)$/.test(tg.tagName)||tg.isContentEditable||tg.closest("#studioPop,#studioConflict")))return;const k=e.key;
+ if((e.ctrlKey||e.metaKey)&&window.BB&&/^[zy]$/i.test(k)){e.preventDefault();(/y/i.test(k)||e.shiftKey)?BB.redo():BB.undo();return}   // the board's undo stack: Reel strip edits are on it too
+ if((k=="Delete"||k=="Backspace")&&sel!==null&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();deleteShot(sel);return}
  if(k==" "){e.preventDefault();playing?stopAll():playFrom(S.start,"listen",selEnd())}
  else if(k=="ArrowLeft"||k=="ArrowRight"){e.preventDefault();const sg=k=="ArrowLeft"?"-":"+";const c=e.ctrlKey?sg+"1bar":e.shiftKey?sg+"1beat":e.altKey?sg+"0.01":sg+"0.05";setStart(stepT(S.start,c),true)}
  else if(k=="["||k=="]"){const sg=k=="["?"-":"+";setLen(stepT(selEnd(),e.shiftKey?sg+"1beat":sg+"0.05")-S.start,true)}else if(k=="m"||k=="M"){markStart()}else if(k=="r"||k=="R"){playFrom(S.start-2,"listen",selEnd())}
@@ -496,12 +537,15 @@ function render(){
  document.getElementById("legend").title=used.map(k=>SEQ[k].label+": "+SEQ[k].desc).join("\n");
  const strip=document.getElementById("strip");strip.innerHTML="";stripVids=[];strip.ondragover=e=>{if(dnd&&dnd.kind=="shot")e.preventDefault()};strip.ondrop=e=>{if(dnd&&dnd.kind=="shot"){e.preventDefault();dnd.dropped=true}};
  REEL.shots.forEach((x,i)=>{const d=document.createElement("div");d.className="s"+(sel===i?" sel":"");d.dataset.t=T[i];d.draggable=true;d.dataset.i=i;
-  const img=document.createElement("img");img.className="th";d.appendChild(img);thumb(img,x);stripVids.push(x);tileHover(d,x);
-  d.insertAdjacentHTML("beforeend",`<span class="n">${STUDIO.kindIcon(isPhoto(x))}${i+1}</span>`+(x.trans&&x.trans!="cut"&&i>0?`<span class="tg">${x.trans}</span>`:"")+
+  const gap=STUDIO.isGap(x);if(gap){d.classList.add("gap");d.insertAdjacentHTML("beforeend",`<div class="gapth">Empty<small>black</small></div>`)}
+  else{const img=document.createElement("img");img.className="th";d.appendChild(img);thumb(img,x)}stripVids.push(x);tileHover(d,x);
+  d.insertAdjacentHTML("beforeend",`<span class="n">${STUDIO.shotIcon(x,isPhoto(x))}${i+1}</span>`+(x.trans&&x.trans!="cut"&&i>0?`<span class="tg">${x.trans}</span>`:"")+
    `<div class="t"><span>${fmt1(S.start+ST[i]).slice(2)}</span><span>${x.dur.toFixed(2)}s</span></div><div class="k">${SEQ[T[i]].label}</div>`);
   if(T[i]=="drop")d.insertAdjacentHTML("beforeend",`<div class="drop"><span>drop</span></div>`);
-  d.title=`Shot ${i+1}: ${x.file}, ${x.dur.toFixed(2)} s at ${(ST[i]).toFixed(2)} s into the reel (${SEQ[T[i]].label}). Drag to move it.`;
+  d.title=gap?`Shot ${i+1}: empty, ${x.dur.toFixed(2)} s of black at ${(ST[i]).toFixed(2)} s into the reel (${SEQ[T[i]].label}). Drag a clip onto it to fill it, or drag it to move it.`
+   :`Shot ${i+1}: ${x.file}, ${x.dur.toFixed(2)} s at ${(ST[i]).toFixed(2)} s into the reel (${SEQ[T[i]].label}). Drag to move it; right-click or Delete to empty it.`;
   d.onclick=()=>{sel=sel===i?null:i;render()};
+  d.oncontextmenu=e=>shotMenu(e,i);
   // ---- drag a stage tile: the others slide live to show where it will land
   d.addEventListener("dragstart",e=>{dnd={kind:"shot",from:i};e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain","shot:"+i);setTimeout(()=>d.classList.add("dragging"),0)});
   d.addEventListener("dragend",()=>{d.classList.remove("dragging");document.querySelectorAll(".strip .s").forEach(t=>t.classList.remove("drop-on"));
@@ -554,7 +598,7 @@ fetch("clips.json").then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r
  .then(c=>{CAT=c;PICKED=window.STUDIO.pickedClips(CAT);load();render()});
 // Count & cut (beatboard.js) reads the page through this one object; REEL, S, CAT and PICKED are getters,
 // since another tab's edit replaces them
-window.SB={get D(){return D},G,BT,DB,get REEL(){return REEL},get S(){return S},starts,total,fitShot,refitAround,rampFitsAt,storeReel,playFrom,pos,stopAll,thumb,thumbKey,clipOf,clipDur,isPhoto,span,
+window.SB={get D(){return D},G,BT,DB,get REEL(){return REEL},get S(){return S},get sel(){return sel},deleteShot,shotMenu,starts,total,fitShot,refitAround,rampFitsAt,storeReel,playFrom,pos,stopAll,thumb,thumbKey,clipOf,clipDur,isPhoto,span,
  get CAT(){return CAT},get PICKED(){return PICKED},render,load,toastLite,setLen,drawIdle,AC,get playing(){return playing},get mode(){return mode},get stopAt(){return stopAt},get t0ctx(){return t0ctx},
  player(){if(!SBP&&window.PFX){SBP=new PFX.Player({canvas:cv,getReel:()=>REEL,clipOf});SBP.auto=window.__LOOKAUTO||null}return SBP},
  selectShot(k){sel=k;render();const el=document.querySelector(`.strip .s[data-i="${k}"]`);if(el)el.scrollIntoView({block:"nearest",behavior:"smooth"})}};

@@ -278,6 +278,7 @@
     }
     // draw shot j, u seconds after its cut, into context g
     _drawShot(g, sh, j, u, W, H, withHead) {
+      if (sh[j] && sh[j].gap === true) { this._drawGap(g, sh[j], j, u, W, H, withHead); return; }
       const shot = sh[j], c = this.clipOf(shot.file), v = this.vids.get(j) && this.vids.get(j).v;
       const rf = c && shot.reverse && !shot.ramp ? this._revFrame(shot, c, u) : null;
       const img = rf ? rf.img : v;
@@ -328,6 +329,17 @@
           if (a > 0 && u >= 0) { g.globalAlpha = Math.min(1, a); g.fillStyle = col; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
         }
       }
+      g.restore();
+    }
+    // an empty slot (STUDIO.isGap): pure black, as render.py's _gap_chain makes it (no look on it);
+    // a head effect into it still plays (a flash into black is a white flash fading to black)
+    _drawGap(g, shot, j, u, W, H, withHead) {
+      g.save(); g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+      const head = withHead && j > 0 ? shot.trans : "cut";
+      let a = 0, col = null;
+      if (head === "flash" && u < HEAD.flash) { a = 1 - u / HEAD.flash; col = "#fff"; }
+      else if (head === "glitch" && u < 0.04) { a = 1 - u / 0.04; col = "#fff"; }
+      if (a > 0 && u >= 0) { g.globalAlpha = Math.min(1, a); g.fillStyle = col; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
       g.restore();
     }
     _noise(g, W, H, alpha) {

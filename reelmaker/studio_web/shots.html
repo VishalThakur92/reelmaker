@@ -95,6 +95,12 @@ details.more>summary .ico{width:14px;height:14px;flex-basis:14px;transition:tran
 details.more[open]>summary .ico{transform:none}
 details.more>summary:hover{color:var(--tx)}
 details.more>summary .mut{font-weight:400;font-size:12px}
+/* an empty slot (Delete from reel on the Music page): black on the timeline; the editor shows what it is and how to fill it */
+.strip .s.gap img{background:#000;outline:1px dashed var(--media-mu);outline-offset:-4px}
+.strip .s.gap .e{position:absolute;left:0;right:0;top:36px;text-align:center;font-size:11px;color:var(--media-tx-2);pointer-events:none;white-space:nowrap;overflow:hidden}
+.gapbox{flex:1;min-height:120px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;background:#000;border:1px dashed var(--media-mu);border-radius:8px;padding:16px 24px;color:var(--media-tx-2);font-size:13px;line-height:1.5}
+.gapbox b{color:var(--media-tx);font-size:15px;font-weight:600}.gapbox[hidden]{display:none}
+#ed.gapmode .srcbox,#ed.gapmode #rangebox,#ed.gapmode #nudgerow,#ed.gapmode .src>.row,#ed.gapmode .ctl .ng{display:none!important}
 .warmnote{position:fixed;bottom:16px;right:16px;max-width:380px;background:var(--panel);border:1px solid var(--line-2);border-radius:12px;padding:10px 14px;font-size:13px;color:var(--tx-2);z-index:99;box-shadow:var(--shadow)}
 </style></head><body>
 <div class="ph">
@@ -107,7 +113,7 @@ details.more>summary .mut{font-weight:400;font-size:12px}
 <div class="tl" id="tl"><h2>Timeline</h2><div class="tlscroll"><div class="tlin"><div class="strip" id="strip"></div><div class="times" id="times"></div></div></div></div>
 <div class="ed" id="ed">
  <div class="lcol">
-  <div class="src"><h2 id="edtitle">Shot</h2><div class="srcbox" id="srcarea"><div class="vwrap" id="srcbox"><video id="sv" muted playsinline preload="auto"></video><div class="crop" id="crop"><span>9:16 crop</span></div></div></div>
+  <div class="src"><h2 id="edtitle">Shot</h2><div class="gapbox" id="gapbox" hidden></div><div class="srcbox" id="srcarea"><div class="vwrap" id="srcbox"><video id="sv" muted playsinline preload="auto"></video><div class="crop" id="crop"><span>9:16 crop</span></div></div></div>
   <div class="photobox" id="photobox" hidden></div>
   <div class="rangebox" id="rangebox"><div class="rangehead"><span><b id="rngtxt"></b> &middot; loops while the mouse is over the clip or the result</span><span>Drag to choose the moment, drag the edges to change speed</span></div>
    <div class="film" id="film"></div><div class="ruler" id="ruler"></div></div>
@@ -121,17 +127,17 @@ details.more>summary .mut{font-weight:400;font-size:12px}
   <div class="mut" id="resinfo"></div></div>
  <div class="ctl"><h2>Settings</h2>
   <div class="row"><span class="l">Clip</span><select id="clip" style="flex:1"></select></div>
-  <div class="row"><span class="l">Orientation</span><button class="btn" id="brot" title="Turn the clip a quarter turn clockwise (for footage that is still sideways or upside down). Every shot of this clip turns with it.">Rotate 90&deg;</button><button class="btn" id="bmir" title="Mirror the clip left to right (a mirrored selfie: text reads backwards). Every shot of this clip is mirrored with it.">Mirror</button><span class="val" id="orlbl"></span></div>
-  <div class="row"><span class="l">Frame zoom</span><input type="range" id="zr" min="1" max="3" step="0.01"><span class="val" id="zlbl"></span><button class="btn ghost" id="zc">Reset</button></div>
+  <div class="row ng"><span class="l">Orientation</span><button class="btn" id="brot" title="Turn the clip a quarter turn clockwise (for footage that is still sideways or upside down). Every shot of this clip turns with it.">Rotate 90&deg;</button><button class="btn" id="bmir" title="Mirror the clip left to right (a mirrored selfie: text reads backwards). Every shot of this clip is mirrored with it.">Mirror</button><span class="val" id="orlbl"></span></div>
+  <div class="row ng"><span class="l">Frame zoom</span><input type="range" id="zr" min="1" max="3" step="0.01"><span class="val" id="zlbl"></span><button class="btn ghost" id="zc">Reset</button></div>
   <div class="row"><span class="l">Length</span><span class="val" id="durlbl"></span><span class="mut">set by the music</span></div>
   <div class="row"><span class="l">Transition in</span><select id="trans"></select></div>
   <div class="row" style="margin-top:-2px"><span class="l"></span><span class="mut" id="transout"></span></div>
-  <div class="row"><span class="l">Note</span><input type="text" id="note" style="flex:1" placeholder="Anything to know about this shot"></div>
-  <h3>Look <a href="look.html">Open Look</a></h3>
-  <div class="row"><span class="l">Film look</span><select id="lut"><option value="reel">Reel look</option><option value="off">Off</option></select><span class="mut" id="lutTxt"></span></div>
-  <div class="row" id="lutStrRow"><span class="l">Look strength</span><input type="range" id="lutStr" min="0" max="1" step="0.05"><span class="val" id="lutStrL"></span></div>
-  <div class="row"><span class="l">Motion blur</span><select id="fBlur"><option value="default">Reel default</option><option value="auto">Auto</option><option value="light">Light (2 frames)</option><option value="off">Off</option></select><span class="mut" id="fBlurTxt"></span></div>
-  <details class="more" id="more"><summary><span id="moreIco"></span>More <span class="mut" id="moreSum"></span></summary>
+  <div class="row ng"><span class="l">Note</span><input type="text" id="note" style="flex:1" placeholder="Anything to know about this shot"></div>
+  <h3 class="ng">Look <a href="look.html">Open Look</a></h3>
+  <div class="row ng"><span class="l">Film look</span><select id="lut"><option value="reel">Reel look</option><option value="off">Off</option></select><span class="mut" id="lutTxt"></span></div>
+  <div class="row ng" id="lutStrRow"><span class="l">Look strength</span><input type="range" id="lutStr" min="0" max="1" step="0.05"><span class="val" id="lutStrL"></span></div>
+  <div class="row ng"><span class="l">Motion blur</span><select id="fBlur"><option value="default">Reel default</option><option value="auto">Auto</option><option value="light">Light (2 frames)</option><option value="off">Off</option></select><span class="mut" id="fBlurTxt"></span></div>
+  <details class="more ng" id="more"><summary><span id="moreIco"></span>More <span class="mut" id="moreSum"></span></summary>
   <div class="row"><span class="l">Crop left/right</span><input type="range" id="xr" min="0" max="1" step="0.005"><span class="val" id="xlbl"></span><button class="btn ghost" id="xc">Centre</button></div>
   <div class="row"><span class="l">Crop up/down</span><input type="range" id="yr" min="0" max="1" step="0.005"><span class="val" id="ylbl"></span><button class="btn ghost" id="yc">Centre</button></div>
   <div class="row" id="speedrow"><span class="l">Speed</span><select id="speed"><option value="0.5">0.5&times; slow</option><option value="0.75">0.75&times;</option><option value="1">1&times; normal</option><option value="1.25">1.25&times;</option><option value="1.5">1.5&times;</option><option value="2">2&times; fast</option></select></div>
@@ -200,9 +206,9 @@ function draw(cv,v,c,s){const g=cv.getContext("2d");if(!v||v.readyState<2){g.fil
 // ---------- timeline strip
 function buildStrip(){const st=$("strip");st.innerHTML="";thumbQ.length=0;/* the old tiles' thumbnails are not wanted any more */const T=total(),S=starts();st.parentNode.style.minWidth=(SH.shots.length*37)+"px";   // many shots: the timeline scrolls sideways
  SH.shots.forEach((s,i)=>{const d=document.createElement("div");d.className="s"+(i==sel?" sel":"");d.style.flex=String(s.dur);
-  const cv=document.createElement("img");d.appendChild(cv);
-  d.insertAdjacentHTML("beforeend",`<span class="n">${STUDIO.kindIcon(isPhoto(s))}${i+1}</span>`+(s.trans&&s.trans!="cut"&&i>0?`<span class="tr">${s.trans}</span>`:"")+(s.ramp?`<span class="tr rp">ramp</span>`:"")+`<span class="d" hidden>${s.dur.toFixed(2)}</span>`);
-  d.title=`Shot ${i+1}: ${s.file} · ${S[i].toFixed(2)}–${(S[i]+s.dur).toFixed(2)} s (${s.dur.toFixed(2)} s)`;
+  const cv=document.createElement("img");d.appendChild(cv);const gap=STUDIO.isGap(s);if(gap){d.classList.add("gap");d.insertAdjacentHTML("beforeend",`<span class="e">Empty</span>`)}
+  d.insertAdjacentHTML("beforeend",`<span class="n">${STUDIO.shotIcon(s,isPhoto(s))}${i+1}</span>`+(s.trans&&s.trans!="cut"&&i>0?`<span class="tr">${s.trans}</span>`:"")+(s.ramp?`<span class="tr rp">ramp</span>`:"")+`<span class="d" hidden>${s.dur.toFixed(2)}</span>`);
+  d.title=`Shot ${i+1}: ${gap?"empty (black)":s.file} · ${S[i].toFixed(2)}–${(S[i]+s.dur).toFixed(2)} s (${s.dur.toFixed(2)} s)`;
   d.onclick=()=>{select(i)};st.appendChild(d);thumb(cv,s)});
  layoutTimes();requestAnimationFrame(layoutTimes);   // now (offsets force the layout) and again once painted
  $("tlinfo").textContent=`${SH.shots.length} shots, ${T.toFixed(2)} s, music from ${(+MUS.start).toFixed(3)} s`}
@@ -241,24 +247,35 @@ function paintFx(){const s=SH&&SH.shots[sel];if(!s)return;const fx=s.fx||{};
 function roundEven(x){const f=Math.floor(x),d=x-f;return d>0.5||(d===0.5&&f%2)?f+1:f}
 function fxEdit(f){change(s=>{s.fx=Object.assign({},s.fx||{});f(s.fx);   // old filter keys (enabled, grade, custom) are left as they are: the build ignores them
  if((s.fx.motion_blur||"default")==="default")delete s.fx.motion_blur;if(s.fx.lut===undefined||s.fx.lut===null)delete s.fx.lut;if(!Object.keys(s.fx).length)delete s.fx});paintFx()}
-function loadShot(){const s=SH.shots[sel],c=clip(s.file);paintFx();paintOrient();const ph=isPhoto(s);
+// An empty slot (Delete from reel on the Music page): black in the reel, the music going on. No clip, so no
+// source, crop, speed, ramp or look: the editor says what it is and how to fill it (choose a clip under Clip).
+function paintTransOut(s){const nx=SH.shots[sel+1],nm=v=>(TRANS.find(t=>t[0]==v)||[v,v])[1];
+ $("transout").innerHTML=`<b>In:</b> ${sel==0?"start of the reel":nm(s.trans||"cut")} &nbsp;&middot;&nbsp; <b>Out:</b> `+(nx?`${nm(nx.trans||"cut")} into shot ${sel+2} <a href="#" onclick="select(${sel+1});return false">(set on shot ${sel+2})</a>`:"end of the reel")}
+function clipEmptyOpt(on){let o=$("clip").querySelector('option[value=""]');if(on&&!o){o=document.createElement("option");o.value="";o.textContent="Empty: plays black. Choose a clip to fill it";$("clip").insertBefore(o,$("clip").firstChild)}else if(!on&&o)o.remove()}
+function loadGap(s){sv.pause();$("ed").classList.add("gapmode");$("gapbox").hidden=false;$("photobox").hidden=true;
+ $("edtitle").textContent=`Shot ${sel+1} of ${SH.shots.length}: empty`;
+ $("gapbox").innerHTML=`<b>Empty</b><span>This shot plays black for ${s.dur.toFixed(2)} s, with the music going on: it was deleted from the reel on the Music page.</span><span>To fill it, choose a clip under <b style="font-size:inherit">Clip</b>, or drag one onto it on the Music page.</span>`;
+ clipEmptyOpt(true);$("clip").value="";$("trans").value=s.trans||"cut";$("trans").disabled=sel==0;paintTransOut(s);
+ $("durlbl").textContent=`${s.dur.toFixed(3)} s`;$("resinfo").textContent=`empty: black for ${s.dur.toFixed(2)} s`;$("warn").textContent=fitNote||""}
+function loadShot(){const s=SH.shots[sel];if(STUDIO.isGap(s)){loadGap(s);return}
+ $("ed").classList.remove("gapmode");$("gapbox").hidden=true;clipEmptyOpt(false);
+ const c=clip(s.file);paintFx();paintOrient();const ph=isPhoto(s);
  $("edtitle").textContent=`Shot ${sel+1} of ${SH.shots.length}: ${s.file}`+(ph?" (photo)":"");
  $("rangebox").style.display=ph?"none":"";$("nudgerow").style.display=ph?"none":"";$("photobox").hidden=!ph;["speedrow","dirrow","ramprow","hitrow"].forEach(id=>{if(ph)$(id).style.display="none";else if(id!=="hitrow")$(id).style.display=""});
  zoomOptions(ph);
  $("clip").value=s.file;syncSpeed();$("zoom").value=zoomValue(s);$("dir").value=s.reverse?"1":"0";$("dir").disabled=!!s.ramp;$("dirTxt").textContent=s.ramp?"(not with a speed ramp)":"";$("speed").disabled=!!s.ramp;$("speed").title=s.ramp?"A speed ramp sets this shot's speed":"";$("trans").value=s.trans||"cut";$("trans").disabled=sel==0;
- {const nx=SH.shots[sel+1],nm=v=>(TRANS.find(t=>t[0]==v)||[v,v])[1];
-  $("transout").innerHTML=`<b>In:</b> ${sel==0?"start of the reel":nm(s.trans||"cut")} &nbsp;&middot;&nbsp; <b>Out:</b> `+(nx?`${nm(nx.trans||"cut")} into shot ${sel+2} <a href="#" onclick="select(${sel+1});return false">(set on shot ${sel+2})</a>`:"end of the reel");}
+ paintTransOut(s);
  paintMore(s);$("ramp").value=s.ramp?s.ramp.preset:"";$("hitrow").style.display=s.ramp&&!ph?"":"none";$("note").value=s.note||"";
  
  if(sv.dataset.f!==c.proxy){sv.dataset.f=c.proxy;sv.src=c.proxy;paintSrc();sv.addEventListener("loadedmetadata",()=>{paintSrc();seek()},{once:true})}else{paintSrc();seek()}
  buildFilm()}
-function seek(){const s=SH.shots[sel];if(sv.readyState>=1){sv.currentTime=s.in+0.001;sv.playbackRate=Math.min(4,Math.max(0.25,s.speed||1));if(loopShot&&!rdrag&&hov())sv.play().catch(()=>{});else sv.pause()}}
+function seek(){const s=SH.shots[sel];if(STUDIO.isGap(s))return;if(sv.readyState>=1){sv.currentTime=s.in+0.001;sv.playbackRate=Math.min(4,Math.max(0.25,s.speed||1));if(loopShot&&!rdrag&&hov())sv.play().catch(()=>{});else sv.pause()}}
 // what a shot plays of its clip: a ramp's own span (STUDIO.srcSpan, the build's maths), else length x speed
 function span(s){return STUDIO.srcSpan(s)}
 // the latest in-point that keeps shot i (default: the one being edited) inside its clip, with room after a
 // ramp for a blend into the next shot (STUDIO.maxIn; the build refuses a ramp that runs past the end)
 function maxIn(i){i=i==null?sel:i;const c=clip(SH.shots[i].file);return STUDIO.maxIn(SH.shots,i,c.dur)}
-function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||16,H=sv.videoHeight||9;
+function paintSrc(){const s=SH.shots[sel];if(STUDIO.isGap(s)){$("durlbl").textContent=`${s.dur.toFixed(3)} s`;return}const c=clip(s.file);const W=sv.videoWidth||16,H=sv.videoHeight||9;
  const[sx,sy,sw,sh]=cropRect(c,sv,s);const box=$("srcbox").getBoundingClientRect();const k=box.width/W;
  const cr=$("crop"),fixed=c.vertical&&!manual(s);cr.style.left=(sx*k)+"px";cr.style.width=(sw*k)+"px";cr.style.top=(sy*k)+"px";cr.style.height=(sh*k)+"px";cr.style.bottom="auto";
  cr.style.display=fixed?"none":"";cr.querySelector("span").textContent=manual(s)?"9:16 crop: drag to move":"9:16 crop: drag left/right";
@@ -274,7 +291,7 @@ function paintSrc(){const s=SH.shots[sel],c=clip(s.file);const W=sv.videoWidth||
  if(ph){$("durlbl").textContent=`${s.dur.toFixed(3)} s`;$("photobox").innerHTML=`<b>Photo</b> &middot; held for the shot's ${s.dur.toFixed(2)} s, `+(s.zoom===false?"no movement":s.kb?kbt[s.kb]:"zooms in with a slight drift (automatic)")+`. Drag the crop box to frame it; set the move under More (Ken Burns).`+(c&&c.hold&&Math.abs(c.hold-s.dur)>0.05?` <span class="mut">Its catalogue hold is ${c.hold.toFixed(1)} s; the music sets this shot's length.</span>`:"")}
  const w=[];if(fitNote)w.push(fitNote);if(!ph&&(s.ramp?s.in>maxIn()+0.001:s.in+span(s)>c.dur+0.02))w.push(s.ramp?`This ramp runs past the end of the clip: it needs ${STUDIO.srcNeed(SH.shots,sel).toFixed(2)} s from ${s.in.toFixed(2)} s, and the clip is ${c.dur.toFixed(2)} s. The render would stop here; move the shot earlier or change the ramp.`:"This runs past the end of the clip.");
  $("warn").textContent=w.join(" ");posWin()}
-function change(fn){fn(SH.shots[sel]);paintMore(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").innerHTML=STUDIO.kindIcon(isPhoto(SH.shots[sel]))+(sel+1)}
+function change(fn){fn(SH.shots[sel]);paintMore(SH.shots[sel]);store();paintSrc();clearTimeout(change.t);change.t=setTimeout(()=>refreshThumb(sel),250);$("strip").children[sel].querySelector(".n").innerHTML=STUDIO.shotIcon(SH.shots[sel],isPhoto(SH.shots[sel]))+(sel+1)}
 // filmstrip of the whole clip; the blue box is the part that plays and can be dragged
 let rdrag=null;
 function buildFilm(){const s=SH.shots[sel],c=clip(s.file),f=$("film");f.innerHTML="";const n=14;
@@ -313,7 +330,7 @@ function posWin(){const s=SH.shots[sel],c=clip(s.file),w=document.querySelector(
  $("spdtxt").textContent=s.ramp?`plays ${sp.toFixed(2)} s of the clip in ${s.dur.toFixed(2)} s (${s.ramp.preset} ramp: its speed changes within the shot)`:sx==1?`plays ${s.dur.toFixed(2)} s at normal speed`:`plays ${sp.toFixed(2)} s of the clip in ${s.dur.toFixed(2)} s (${sx<1?"slow motion":"sped up"} ${sx.toFixed(2)}×)`}
 // crop drag
 let drag=null;
-$("crop").onpointerdown=e=>{const s=SH.shots[sel];if(clip(s.file).vertical&&!manual(s))return;drag={x0:e.clientX,y0:e.clientY,v0:s.x==null?0.5:s.x,w0:s.y==null?0.5:s.y};$("crop").setPointerCapture(e.pointerId)};
+$("crop").onpointerdown=e=>{const s=SH.shots[sel];if(STUDIO.isGap(s)||clip(s.file).vertical&&!manual(s))return;drag={x0:e.clientX,y0:e.clientY,v0:s.x==null?0.5:s.x,w0:s.y==null?0.5:s.y};$("crop").setPointerCapture(e.pointerId)};
 $("crop").onpointermove=e=>{if(!drag)return;const R=$("srcbox").getBoundingClientRect();
  change(s=>{s.x=Math.max(0,Math.min(1,+(drag.v0+(e.clientX-drag.x0)/R.width).toFixed(3)));if(manual(s))s.y=Math.max(0,Math.min(1,+(drag.w0+(e.clientY-drag.y0)/R.height).toFixed(3)))})};
 $("crop").onpointerup=()=>{drag=null};
@@ -323,7 +340,7 @@ $("zr").oninput=()=>change(s=>{const z=+(+$("zr").value).toFixed(2);if(z>1.001){
 $("zc").onclick=()=>change(s=>{s.scale=null;s.y=null;if(clip(s.file).vertical)s.x=null});
 $("inr").oninput=()=>{change(s=>s.in=+(+$("inr").value).toFixed(3));seek()};
 document.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{nudge(+b.dataset.m)});
-function nudge(d){if(!SH||!SH.shots[sel]||isPhoto(SH.shots[sel]))return;change(s=>s.in=clampIn(s.in+d));seek()}
+function nudge(d){if(!SH||!SH.shots[sel]||isPhoto(SH.shots[sel])||STUDIO.isGap(SH.shots[sel]))return;change(s=>s.in=clampIn(s.in+d));seek()}
 $("speed").onchange=()=>{change(s=>{s.speed=+$("speed").value;fit(s,clip(s.file))});syncSpeed();seek()};
 // A shot may not run past its clip's end (the render stops on it): slow it down to fit if it must.
 function fit(s,c){fitNote="";if(c&&c.still){s.in=0;s.speed=1;delete s.reverse;s.ramp=null;return}
@@ -367,10 +384,13 @@ function rampFit(old,in0){const s=SH.shots[sel],c=clip(s.file);fitNote="";
  o.got=s.in;
  store();paintMore(s);paintSrc();seek()}
 $("note").oninput=()=>change(s=>s.note=$("note").value);
-$("clip").onchange=()=>{const f=$("clip").value,c=clip(f);change(s=>{if(s.file!==f){delete s.turn;delete s.flip}   // the old clip's orientation is not the new one's
+$("clip").onchange=()=>{const f=$("clip").value,c=clip(f);if(!c)return;const filled=STUDIO.isGap(SH.shots[sel]);
+ change(s=>{if(STUDIO.isGap(s)){delete s.gap;Object.assign(s,{speed:1,zoom:true,ramp:null})}   // filling an empty slot: a plain shot of the clip at the slot's length
+  if(s.file!==f){delete s.turn;delete s.flip}   // the old clip's orientation is not the new one's
   if(c.still){Object.assign(s,STUDIO.stillShot(c));if(s.kb==null)delete s.kb;return}
   if(isPhoto(s)){s.scale=null;s.y=null;delete s.kb;s.zoom=true}   // from a photo to a clip: the clip's own framing
-  s.file=f;s.in=+Math.min(c.windows[0][0],Math.max(0,c.dur-span(s)-0.05)).toFixed(3);s.x=c.vertical?null:0.5;fit(s,c)});loadShot();syncSpeed();paintSrc();refreshThumb(sel)};
+  s.file=f;s.in=+Math.min(c.windows[0][0],Math.max(0,c.dur-span(s)-0.05)).toFixed(3);s.x=c.vertical?null:0.5;fit(s,c)});
+ if(filled){buildStrip();select(sel);return}loadShot();syncSpeed();paintSrc();refreshThumb(sel)};
 // Orientation (turn/flip): a fix for the clip, so every shot of the file gets it (the engine
 // analyses a clip in one orientation). Each shot's crop centre is carried onto the turned
 // picture; a video shot placed by height alone goes back to automatic framing.
@@ -397,7 +417,7 @@ hov();   // wire the hover flags first, so they are already updated when the lis
 // a second guard: timeupdate still fires when the tab is in the background and frames are throttled
 sv.addEventListener("timeupdate",()=>{const s=SH&&SH.shots[sel];if(!s||rdrag)return;if(sv.currentTime>=s.in+span(s)-0.01||sv.currentTime<s.in-0.05)sv.currentTime=s.in+0.001});
 $("bshot").onclick=()=>{forced=!forced;loopShot=true;$("bshot").innerHTML=forced?IC.pause+"Stop loop":IC.play+"Play loop";if(forced)seek();else if(!hov())sv.pause()};
-function tickEd(){const s=SH.shots[sel];if(s){const c=clip(s.file);
+function tickEd(){const s=SH.shots[sel];if(s&&STUDIO.isGap(s)){if(!sv.paused)sv.pause();drawResult()}else if(s){const c=clip(s.file);
   const on=loopShot&&hov();
   if(!rdrag&&(sv.currentTime>=s.in+span(s)-0.01||sv.currentTime<s.in-0.05)){sv.currentTime=s.in+0.001;if(on&&sv.paused&&!playing)sv.play().catch(()=>{})}
   if(on&&sv.paused&&!rdrag&&!playing&&sv.readyState>=2)sv.play().catch(()=>{});
@@ -433,7 +453,7 @@ function play(from){stop();if(!SH||!SH.shots.length)return;if(!abuf){alert(abufE
  const S=starts();const t=S[from]||0;src=AC.createBufferSource();src.buffer=abuf;
  const g=AC.createGain();src.connect(g);g.connect(AC.destination);const T=total(),fo=+MUS.fade_out||0;
  if(fo>0){g.gain.setValueAtTime(1,AC.currentTime+Math.max(0,T-t-fo));g.gain.linearRampToValueAtTime(0,AC.currentTime+T-t)}
- SH.shots.forEach(s=>{const v=video(s.file);v.pause()});src.start(0,(+MUS.start)+t);t0ctx=AC.currentTime-t;playing=true;curShot=-1;$("stage").classList.add("reel");
+ SH.shots.forEach(s=>{if(!STUDIO.isGap(s))video(s.file).pause()});src.start(0,(+MUS.start)+t);t0ctx=AC.currentTime-t;playing=true;curShot=-1;$("stage").classList.add("reel");
  $("bplay").innerHTML=IC.stop+"Stop";requestAnimationFrame(tickPv)}
 function stop(){playing=false;$("stage").classList.remove("reel");resKey="";if(PV)PV.pause();if(src){try{src.stop()}catch(e){}src=null}Object.values(vids).forEach(v=>v.pause());$("bplay").innerHTML=IC.play+"Play reel";
  [...$("strip").children].forEach(d=>d.classList.remove("now"))}
@@ -458,13 +478,13 @@ async function ensureClips(){
  if(!CAT)try{const r=await fetch("clips.json");if(!r.ok)throw new Error("HTTP "+r.status);CAT=await r.json()}
   catch(e){CAT=[];note("The clip catalogue (clips.json) is missing or unreadable, so clip lengths and the clip list are not available: the reel's own clips are shown as they are. Run setup again from the Studio page to get it back.")}
  CL=window.STUDIO.pickedClips(CAT);
- for(const s of (SH?SH.shots:[])){if(!clip(s.file)){const it=CAT.find(i=>i.file==s.file),px=STUDIO.proxyOf(s.file,CAT);
+ for(const s of (SH?SH.shots:[])){if(!STUDIO.isGap(s)&&!clip(s.file)){const it=CAT.find(i=>i.file==s.file),px=STUDIO.proxyOf(s.file,CAT);
   // not in the catalogue: its length is unknown, so allow at least what the reel uses of it
   CL.push(it?(c=>it.still?STUDIO.asStill(c,it,CAT):c)({file:it.file,proxy:px,dur:it.dur,vertical:STUDIO.isVertical(it,CAT),hdr:it.hdr,subject:it.subject,ids:[it.id],windows:[[it.start,it.end]],notPicked:true})
    :{file:s.file,proxy:px,dur:Math.max(...SH.shots.map((x,i)=>x.file==s.file?x.in+STUDIO.srcNeed(SH.shots,i):0))+0.05,vertical:false,subject:"(not in the clip catalogue)",ids:["?"],windows:[[0,0]],notPicked:true})}}
  // a photo shot from an older master or a hand edit may still carry an in-point, speed, ramp or
  // reverse: the build drops them, so drop them here too (the same rule as fit), or the page shows them
- for(const s of (SH?SH.shots:[]))if(isPhoto(s)){s.in=0;s.speed=1;s.ramp=null;delete s.reverse}
+ for(const s of (SH?SH.shots:[]))if(isPhoto(s)&&!STUDIO.isGap(s)){s.in=0;s.speed=1;s.ramp=null;delete s.reverse}
  $("clip").innerHTML=CL.map(c=>`<option value="${c.file}">#${c.ids.join("/")}${c.love?" \u00b7 Love":""}${c.still?" \u00b7 Photo":""} ${c.file} - ${String(c.subject||"").slice(0,55)}${c.notPicked?" (not in your picks)":""}</option>`).join("");}
 function note(t,cls){document.querySelector(".ph").insertAdjacentHTML("afterend",`<div class='box ${cls==null?"err":cls}'>${t}</div>`)}
 // A ramped shot the build would refuse (it runs past its clip's end) is moved back as the page opens, and a

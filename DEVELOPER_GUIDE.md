@@ -377,6 +377,16 @@ Every section has `state` (the browser localStorage keys of that section, as str
   [--turn 90|180|270] [--flip]` (`studio.set_orient`), which writes `clips.json` and remaps the master's shots of the
   file in the same step. A hand edit of `clips.json` `turn`/`flip` leaves shots already in the reel on the old picture.
 
+**Empty slot** (in `shots.shots`; the Music page's **Delete from reel**): `{"gap": true, "in": 0, "dur": d[, "trans": t]}`
+with **no `file`**. It keeps the slot's place, length and the transition into it; it has no clip, ramp, speed, crop,
+orientation, note or look. The build writes it as the shot list's black slot (`@black`, 4.5) and it renders pure black
+with the music going on (7.2). `studio.is_gap` = `STUDIO.isGap` (`gap === true` exactly); `STUDIO.gapOf(shot)` makes one
+from a shot. Every reader of `shots[].file` asks first: `file_orients` (only string files), `shot_lines`, `prepare_build`
+(nothing to link; a reel of nothing but empty slots is refused: "every shot of the reel is empty"), `reconcile_reel`
+(skipped: an empty slot stays empty, only the user fills it), `look_auto` (its report row is `file: "@black"`, scene
+`black`). `_check_payload` accepts a shot with `gap: true`, no file (a file beside it is refused as ambiguous), `dur` > 0
+and an optional `in` >= 0. Picks and `clips.json` are never touched: the clip stays in Your clips.
+
 **Reel look** (`shots.look`, documented in `studio_web/LOOK_FORMAT.md`):
 - `film {on, name, value}`: a bundled LUT id and its strength.
 - `motion_blur`: `light`, `off`, or absent (auto).
@@ -456,6 +466,12 @@ Errors are `SystemExit("<path>:<line>: ...")`.
 | `base=` | on/off | automatic exposure correction |
 | `exposure=` | -2..2 stops | nudge added to `base_ev` |
 | `warmth=` | -1..1 (log2 R/B, + is warmer) | white-balance nudge |
+
+**Empty slot** (`edit.GAP_NAME` = `@black`, unquoted; a quoted `"@black"` is a file name): `@black  0.000  1.2000
+[trans=<name>]` plays **pure black** for its duration (no clip is read; see 7.2). It takes only `trans=` (any other key
+is an error: `@black (an empty slot, black) takes only trans=`); a non-zero in-point is ignored with a warning. It needs no
+input file and is skipped by `cli._orientations`. `shot_lines` writes a Studio empty slot as
+`@black                    0.000 <dur> [trans=..]   # <i> empty slot (black)`.
 
 The Studio writes this format with `studio.shot_lines()`:
 `<name> <in:7.3f> <dur:.4f> [x=] [scale=] [y=] [zoom=off|kb=] [speed=] [trans=] [ramp=p@h] [reverse=on] [lut=off|lut=id@v] [blur=] [base=off] [exposure=±x.xxx] [warmth=±x.xxx]   # <i> <note>`
@@ -768,6 +784,12 @@ extras (`x/y/s`, `fx:off`, `grade:…`, `blur:`, `reversed`, `lut:…`, `base:of
 - Named blends are honoured even with `--no-transitions` (length `style.xfade_dur`, or 0.25); with no spare footage they become a cut, with a note.
 - Studio builds always pass `--no-transitions --no-place-cards`, so a Studio blend comes only from a shot's `trans=`.
 - Not set in shot plans: `new_place` (so only one place card), shake, slow motion.
+- An empty slot (`ShotSpec.gap`) becomes `edit.gap_segment(dur, trans)`: `src` `@black`, label `(empty: black)`,
+  `gap` and `is_still` true (so `_blend` gives a blend into or out of it all the overlap it wants, as a photo does),
+  `fx_enabled`, `lut_enabled`, `base_on` false, zoom 1, scene `black`. The `--dry-run` line reads
+  `2.00s +1.50s  (empty: black)  @ 0.00s black cut ...` with no extras. `edit.ramp_shortfalls` takes an empty slot as an
+  endless still, so a blend from a ramped shot into one is counted as for a clip (checked: bounce@0.26 then
+  `@black trans=fade` needs the same 0.20 s tail as a clip with room; without the fade 0).
 - Ignored: `-d`, `--variants`, `--seed`, `--order`, `--hook-clip`.
 
 ### 6.5 Loop tail: `add_loop_tail(plan, dur=0.8)` (`--loop`)
@@ -910,6 +932,19 @@ Frame exactness:
 12. Sky replacement: `maskedmerge` in gbrp.
 13. Head transition effect (`vfx.head_filters`) when the transition is not an xfade.
 14. Exact length: `tpad=stop_mode=clone:stop_duration=2`, `trim=end_frame=N`, `setpts=PTS-STARTPTS`, `settb=1/fps`, ending in `[v{idx}]`.
+
+**Empty slot** (`seg.gap`, `render._gap_chain`): input `-f lavfi -i color=c=black:s=<out_w>x<out_h>:r=<fps>:d=<lead+dur+tail+0.5>`
+(`_source_input`; nothing is opened from disk, `_shot_job`'s cache key uses the source string instead of a file's
+size/mtime), chain `format=yuv420p, setparams=bt709 primaries/trc/matrix range=tv, setsar=1`, the head effect into it
+when its transition is not a blend, then step 14. None of steps 1-13: no grade, film LUT, base correction, shoulder,
+halation/bloom, vignette or grain, so nothing can lift the black. The reel-wide passes (beat flashes, light leaks,
+captions/hook) still draw over it, as over any shot. Measured (360x640 30 fps, synthetic 3-shot list, 1.5 s slot in the
+middle, kodachrome LUT, then portra + halation 1 + bloom 1 + film look 1): the slot's 45 frames are Y 16 exactly (max 16),
+U = V = 128.000, frames 60-104 exactly; the reel 5.500 s like its control; shot 3 bit-identical to the control's, shot 1 47 dB
+(encode); music samples identical to the control's over the whole reel (max difference 0, no clip sound kept). `trans=fade`
+into and out of it blends through to black (37 full-black frames); `flash` into it: one white frame (Y 235), then 16;
+`dip` out of it ramps 16 -> 137. Parallel and single-graph (`--no-parallel`) paths both give the same black; a slot as
+the first and last shot with `--loop` and `--keep-audio` renders (the slot is silent there; music goes on).
 
 On main, steps 9.1–9.6 do not exist. Instead there are 8-bit `eq`/`colorbalance` from `_scene_filters`,
 plus the old `vfx.halation()`, `bloom()` and `highlight_rolloff()`.
@@ -1102,7 +1137,7 @@ Errors and extras:
 ### 9.3 Save model
 
 - **Server**: `save_section` runs under `_master_lock`. It validates, copies the current file to history, replaces the **whole section**, and stamps `saved` and `rev`. It writes a temp file and then `_replace` (40 retries for Windows locks). A failure deletes the new history copy.
-- **`reconcile_reel`** (`_reconcile_reel`): replaces shots whose clip is no longer picked with unused picked clips (love first, same category, same orientation). It rewrites both `shots.shots` and `shots_state` and keeps `look`.
+- **`reconcile_reel`** (`_reconcile_reel`): replaces shots whose clip is no longer picked with unused picked clips (love first, same category, same orientation). It rewrites both `shots.shots` and `shots_state` and keeps `look`. Empty slots (gaps) are skipped: they have no clip to un-pick.
   - A candidate must be at least `span + 0.1` s long, `span = src_span(shot) + ramp_tail(shots, i, style)`: a ramped
     shot's real source span plus room for a blend out of it (it was `dur·speed·1.5`, a guess that could be short). The
     in-point is centred on the new clip's window and kept `span + 0.05` s from its end. Rank = `(not love, different cat, different vertical, −id)`.
@@ -1243,9 +1278,9 @@ the next shot's length, so it grows with it); after the grow `refitAround` re-fi
 before, a 0.45 s last shot after a fade grown to 1.65 s left the ramp before it 0.01 s past its clip, and the build
 refused it); a shrinking last shot is re-fitted only when it has a ramp: a shot without one keeps its in-point, as
 before, though the Shots page lets a shot end 0.02 s from its clip's end and the Storyboard's own room is 0.05 s); picks tray (photos: "#id · Photo", their whole move loops); fill; canvas preview with music. A photo put into a slot takes `STUDIO.stillShot`; `fitShot` never slows or trims a photo. On load the section (`S`) follows the reel's music start and length **in memory only**, as `studioRefresh` does; it used to `save()` it, which marked `music` unsaved every time the page opened while the master's `music` section had no `state` (as after the song step), so the Studio always had an unsaved music section and Discard could never come clean. The next edit stores it. The same holds for the reel's song file: when the reel's `music.file` differs from `song.json`'s, the page sets it on `REEL` in memory and stores it only if the reel is already unsaved (`setReel` on load marked the reel unsaved every time the page opened on a master with no `shots` section, an older or hand-made master, and Discard could never come clean there); `storeReel` writes it with the next edit, and `STUDIO.reel()` fills a missing `music.file` from the saved reel's, else from the master's `music.file` (which `_set_master_song` keeps current), so a reel saved from another page still names the song. **Two views** (`#bbSw`, header right, beside Change song): **Song section** (`#secView`: the overview, zoomed view and Start/End/Length/Zoom/Snap rows, unchanged) and **Count & cut** (`#cutView`, `beatboard.js`, below); the Reel strip and Your clips stay under both. `#secinfo` counts cuts **on the beat** (within 40 ms of a grid beat, `onBeat`), the same count as the board's meter; it used the attacks in `hits.json` before ("7 of 26 on a hit" against the board's 3 of 26 on the beat), which the page no longer loads. Moving the section start (`setStart`) calls `BB.slid()`: "The music slid under your cuts: N of M now on the beat. [Snap them]" |
-| `transitions.html` | 3 Transitions | `transitions` | pace/head/xfade/motion demo cards; "Apply to reel" places effects on cuts by hit strength and **saves immediately**; renderer mirrors (`XFD` = `STUDIO.xfadeDur()`, `blendLen`, `kfs`/`rampSpan` = `STUDIO.rampKeyframes`/`rampSpan`; a photo lends a blend unlimited overlap, as `edit._blend` gives stills). Apply puts a blend after a ramped shot only where the ramp still fits its clip with the blend's tail (`rampRoom`, `STUDIO.maxIn`) |
-| `shots.html` | 4 Shot console | `shots` | timeline (a full-width row above the editor, so it reads from the left edge to the right one; the user found it "too small to read" inside the source column. Each shot's length on it when the tile is 50 px or wider (96 px with a ramp tag), a title with its start-end, and a ruler under it: a tick every second, a label every 5 s and the total, placed from the tiles' real positions by `layoutTimes()` (on build and on resize), since the 3 px gaps make a plain percentage drift; 84 px thumbs. The page never scrolls (the user: "I should not be needing to scroll down in the shots section"): `fitPage()` sets `--work-h` to the window's height below the editor's top, minus this page's 16 px bottom padding, floor 360 px; it runs on build, on resize and, through a ResizeObserver, when the header, help or timeline change size. The source video's cap is `--work-h` − 270 px, the result stage `--work-h` − 108 px, settings scroll inside their own box), source crop box, filmstrip (drag window/edges for in/speed; the box is the shot's source span, `STUDIO.srcSpan`, so a ramped shot's box is what its ramp plays, labelled with the preset, with no speed handles, and a dashed box after it for the blend tail it keeps free). Every in-point clamp (drag, click, nudges, arrow keys, the `inr` slider) stops at `maxIn()` = `STUDIO.maxIn`. A ramp switched on, a new preset or hit, or a blend chosen into the next shot moves the in-point back if the ramp no longer fits (`rampFit` / `STUDIO.fitRamp`, with a note under the result); if it cannot fit even from 0 the old ramp (or transition) is kept and the note says why. A clip swap does the same and drops the ramp if the new clip is too short. Speed is disabled on a ramped shot (the ramp sets it). On load, `fitRampsOnLoad` moves any ramped shot the build would refuse (an older save), gives a hit-less ramp its 45% hit, and says so in a box. This stays **in memory** (as the Storyboard's music start does): it used to `store()`, so the page marked `shots` unsaved every time it opened while the saved reel held such a ramp, and Discard (which reloads the page) could never come clean. The box's **Keep it** link (`keepRampFits`) stores it (then Save writes it); any edit stores it too, since `store()` writes the whole reel; if `shots` is already unsaved it is stored at once. Until then the render uses the saved placement, and the build pre-check explains it. Ramp edits are fitted **from the in-point the user chose** (`RAMP_ORIG`, per shot: `rampOrigin(i, in0)` puts the shot back at its origin before `STUDIO.fitRamp`; the origin is forgotten once the shot's clip or in-point changes another way): a hit-slider drag to a late hit and back, a preset tried and changed back, or a blend into the next shot chosen and taken back now returns the shot to where it was ("Shot 12 is back at 33.69 s, where you put it"); before, every step fitted from where the last one left it, so the shot only ever moved earlier. A shot without a ramp keeps the old clamp and warning: `clampIn` is `min(clip - span - 0.02, t)` rounded to 3 decimals, and "This runs past the end of the clip" shows only past `clip + 0.02` (a ramped shot: floored to the ms, warned past `maxIn()`). Controls (clip, zoom, x/y, transition, note, LUT, blur, speed, push-in, reverse, ramp); result loop and full-reel preview. On a photo the filmstrip, nudges, speed, direction and ramp are hidden, a line says how long it is held and how it moves, and Push-in becomes **Ken Burns** (zoom in, zoom out, pan left, pan right, automatic, off -> `kb`/`zoom`). **Orientation** row under Clip: Rotate 90° and Mirror (`reorient`) set `turn`/`flip` on every shot of the file, carry each shot's crop centre onto the new picture (`STUDIO.remapXY` from the old orientation to the new: on an unmirrored clip 90° clockwise is (x, y) -> (1 - y, x), mirror x -> 1 - x; a mirrored clip's picture turns the other way, which the old fixed (1 - y, x) got wrong; a video shot without `y` goes back to automatic x), and reload the clip list so previews use the turned proxy. Its players are keyed by proxy name, not file, so a reel changed in another tab also swaps the video; the Look and Storyboard pages rebuild their clip lists on `shots_state` for the same reason |
-| `look.html` | 5 Look | `shots` | film look grid with hover preview, strength, motion blur, per-clip LUT/blur table with up to 8 hover loops. Each hover loop is a one-shot reel (`oneShot(i)`) whose shot carries `_j: i`, its place in the reel, so `PFX` runs the automatic Ken Burns drift and the push-in the way the reel does (checked: shots 1 and 2 drift +0.275 -> -0.275 and back) |
+| `transitions.html` | 3 Transitions | `transitions` | pace/head/xfade/motion demo cards; "Apply to reel" places effects on cuts by hit strength and **saves immediately**; renderer mirrors (`XFD` = `STUDIO.xfadeDur()`, `blendLen`, `kfs`/`rampSpan` = `STUDIO.rampKeyframes`/`rampSpan`; a photo lends a blend unlimited overlap, as `edit._blend` gives stills). Apply puts a blend after a ramped shot only where the ramp still fits its clip with the blend's tail (`rampRoom`, `STUDIO.maxIn`) | An empty slot lends a blend unlimited overlap there too (`endless`), and Apply does not put its speed ramp on an empty last shot.
+| `shots.html` | 4 Shot console | `shots` | timeline (a full-width row above the editor, so it reads from the left edge to the right one; the user found it "too small to read" inside the source column. Each shot's length on it when the tile is 50 px or wider (96 px with a ramp tag), a title with its start-end, and a ruler under it: a tick every second, a label every 5 s and the total, placed from the tiles' real positions by `layoutTimes()` (on build and on resize), since the 3 px gaps make a plain percentage drift; 84 px thumbs. The page never scrolls (the user: "I should not be needing to scroll down in the shots section"): `fitPage()` sets `--work-h` to the window's height below the editor's top, minus this page's 16 px bottom padding, floor 360 px; it runs on build, on resize and, through a ResizeObserver, when the header, help or timeline change size. The source video's cap is `--work-h` − 270 px, the result stage `--work-h` − 108 px, settings scroll inside their own box), source crop box, filmstrip (drag window/edges for in/speed; the box is the shot's source span, `STUDIO.srcSpan`, so a ramped shot's box is what its ramp plays, labelled with the preset, with no speed handles, and a dashed box after it for the blend tail it keeps free). Every in-point clamp (drag, click, nudges, arrow keys, the `inr` slider) stops at `maxIn()` = `STUDIO.maxIn`. A ramp switched on, a new preset or hit, or a blend chosen into the next shot moves the in-point back if the ramp no longer fits (`rampFit` / `STUDIO.fitRamp`, with a note under the result); if it cannot fit even from 0 the old ramp (or transition) is kept and the note says why. A clip swap does the same and drops the ramp if the new clip is too short. Speed is disabled on a ramped shot (the ramp sets it). On load, `fitRampsOnLoad` moves any ramped shot the build would refuse (an older save), gives a hit-less ramp its 45% hit, and says so in a box. This stays **in memory** (as the Storyboard's music start does): it used to `store()`, so the page marked `shots` unsaved every time it opened while the saved reel held such a ramp, and Discard (which reloads the page) could never come clean. The box's **Keep it** link (`keepRampFits`) stores it (then Save writes it); any edit stores it too, since `store()` writes the whole reel; if `shots` is already unsaved it is stored at once. Until then the render uses the saved placement, and the build pre-check explains it. Ramp edits are fitted **from the in-point the user chose** (`RAMP_ORIG`, per shot: `rampOrigin(i, in0)` puts the shot back at its origin before `STUDIO.fitRamp`; the origin is forgotten once the shot's clip or in-point changes another way): a hit-slider drag to a late hit and back, a preset tried and changed back, or a blend into the next shot chosen and taken back now returns the shot to where it was ("Shot 12 is back at 33.69 s, where you put it"); before, every step fitted from where the last one left it, so the shot only ever moved earlier. A shot without a ramp keeps the old clamp and warning: `clampIn` is `min(clip - span - 0.02, t)` rounded to 3 decimals, and "This runs past the end of the clip" shows only past `clip + 0.02` (a ramped shot: floored to the ms, warned past `maxIn()`). Controls (clip, zoom, x/y, transition, note, LUT, blur, speed, push-in, reverse, ramp); result loop and full-reel preview. On a photo the filmstrip, nudges, speed, direction and ramp are hidden, a line says how long it is held and how it moves, and Push-in becomes **Ken Burns** (zoom in, zoom out, pan left, pan right, automatic, off -> `kb`/`zoom`). **Orientation** row under Clip: Rotate 90° and Mirror (`reorient`) set `turn`/`flip` on every shot of the file, carry each shot's crop centre onto the new picture (`STUDIO.remapXY` from the old orientation to the new: on an unmirrored clip 90° clockwise is (x, y) -> (1 - y, x), mirror x -> 1 - x; a mirrored clip's picture turns the other way, which the old fixed (1 - y, x) got wrong; a video shot without `y` goes back to automatic x), and reload the clip list so previews use the turned proxy. Its players are keyed by proxy name, not file, so a reel changed in another tab also swaps the video; the Look and Storyboard pages rebuild their clip lists on `shots_state` for the same reason | **Empty slot** (Music page Delete from reel): its timeline tile is black, dashed, "Empty", with the empty icon (`STUDIO.shotIcon`); selecting it puts the editor in `gapmode` (`loadGap`): the source, filmstrip, nudges, Play loop, Orientation, Frame zoom, Note, Look and More are hidden, a black `#gapbox` says it plays black for its length and how to fill it, Length and Transition in stay, and the Clip select shows "Empty: plays black. Choose a clip to fill it" (`clipEmptyOpt`); choosing a clip fills the slot (a plain shot of the clip: `speed` 1, push-in on, no ramp, at the slot's length, through `fit`). The result and Play reel draw it black (`PFX`). Nudges, arrows and the crop drag do nothing on it.
+| `look.html` | 5 Look | `shots` | film look grid with hover preview, strength, motion blur, per-clip LUT/blur table with up to 8 hover loops. Each hover loop is a one-shot reel (`oneShot(i)`) whose shot carries `_j: i`, its place in the reel, so `PFX` runs the automatic Ken Burns drift and the push-in the way the reel does (checked: shots 1 and 2 drift +0.275 -> -0.275 and back) | An empty slot's row reads "Empty · plays black (no look)", has no look or blur choice and no hover loop (its canvas is black, `data-gap`; `loopTick` never gives it a player).
 | `post.html` | 6 Post | `post` | hook text (burned in at build), caption versions, hashtags, extras, tips; canvas preview of the hook |
 
 Shared files:
@@ -1293,6 +1328,50 @@ button that opens `sbChooser`).
   " · Photo" text), and on the board in the `.n` of each shot's widest piece (`iconBar(k, st, en)`; a first piece can be a
   sliver at a bar's end). A piece shows its length only when there is room beside the number and icon
   (`52 + 7 × digits + 14 if iconed` px), which also fixed a two-digit number overlapping the length at 63 px.
+- **Delete from reel** (the user: "there should be an option to delete the clip from the reel ... there should be an empty
+  space here. When the reel would play with that section, it would be just all black"; and "I do not mean you need to remove
+  it from your clips section"). `deleteShot(i)` (storyboard.html) turns shot i into an empty slot (`STUDIO.gapOf`: same
+  length, same transition in; 4.3), selects it, stores the reel (unsaved like any edit) and toasts what happened. Cut times,
+  the music, every other shot and the reel's length do not move; picks and the tray are untouched (the clip's "in reel"
+  mark goes when no other shot uses that window). Ways in: **right-click** a Reel strip tile or a Count & cut piece
+  (`shotMenu` -> `sbMenu`, `#sbMenu`: "Delete from reel" with a Del hint; on an empty slot the item is disabled "Already
+  empty"; right-click anywhere else keeps the browser's own menu), and **Delete** or **Backspace** with a shot selected
+  (click a tile; Song section: the page's keydown; Count & cut: `onKey` keeps Delete's old meaning when a **cut** is
+  selected (the cut goes, `planJoin`) and empties the selected shot only when no cut is). The menu takes focus (arrow keys
+  move, Enter or a click runs, Escape, a click elsewhere, a scroll, a resize or leaving the window close it) and while it is
+  open no key reaches the page (a capture listener), so Delete or Space there do nothing. Undo: every delete is a
+  `BB.pageEdit("shots")`, on the board's stack; **Ctrl+Z / Ctrl+Y now also work in Song section view** (`BB.undo`/`BB.redo`,
+  new), so the toast's "Ctrl+Z undoes it" holds in both views. Discard and Save as for any reel edit. A selection is
+  dropped when the number of shots changes (`load`, `loadN`): a board split or join moves every later shot, and Delete
+  would have emptied the wrong one. Escape on the board, with no cut or part selected, clears the shot selection.
+  **The empty slot on the page**: Reel strip tile `.gapth` (black, dashed `--media-mu`, "Empty / black", the dashed-frame
+  icon `STUDIO.gapIcon`, number, start and length kept); no thumbnail and no hover loop (`tileHover`, `thumb` skip it);
+  a tray clip dropped on it or clicked after selecting it fills it (`useClip`: `gap` dropped, `speed` 1, push-in on, no
+  ramp, then as any clip swap); it drags and reorders like any tile (`moveShot`: `gap` is CONTENT, so the empty slot
+  travels and the slots keep their lengths, transitions and ramps, except that an empty slot never takes a ramp and keeps
+  `in` 0); `fitShot` leaves it alone. On the board its pieces are `.bb-sh.gap` (black, dashed, "Empty" on the widest piece,
+  the empty icon), hover plays nothing (the preview shows idle and "empty: black in the reel"), and the edits treat it as a
+  shot with no footage (PURE `isGap`): `contFrom`/`growBack`/`fillPart` keep `in` 0 and give it no ramp; **a cut inside it
+  (`splitAt`) makes two empty slots, never a pick**; `joinAt` lets an empty slot grow or go ("the empty slot goes");
+  `moveCut`, `retime` (Snap) only change lengths. **Patterns, taps and Snap**: an empty slot is one of the part's shots like
+  any other: the part's own shots fill the new slots in order, so the empty slot keeps its order and takes its new slot's
+  length; when the pattern has fewer slots the shots at the end of the part leave the reel, an empty slot among them too
+  (the text says "an empty slot goes"); picks only ever fill the extra new slots, never an empty slot (node: a 5-slot
+  re-cut of [A, empty, C] gave [A, empty, C, pick, pick]; a 2-slot one [A, empty] with C leaving). Preview: `PFX.Player`
+  draws an empty slot black (`_drawGap`; a flash or glitch head into it still flashes), so Play with shots, the board and
+  every page show black there. Tested in headless Edge over CDP (scratch copy of ShalliTibba, port 8990, 1440x900 and
+  1920x1080, dark and light): real right-click on tile 4 -> menu (focused) -> Delete from reel: shot 4 `{gap, in 0, dur 1.1,
+  trans cut}`, 39 shots and 36.85 s before and after, the 38 other shots and `picks` byte-identical, tray 43 cards before
+  and after (in reel 28 -> 27), `STUDIO.dirty()` `["shots"]`; hover on it: no canvas; click tile 6 + Delete key: empty;
+  Backspace on it: "already empty"; Ctrl+Z / Ctrl+Y in Song section view undo and redo it; Delete inside the open menu: nothing
+  (menu stays), Enter runs the item; fill by a tray click and by a drop: filled, note ""; Ctrl+Z empties it again; moving an
+  empty slot from 3rd to 5th place: lengths per slot unchanged. Board: right-click a piece -> Delete; a selected cut + Delete
+  removes the cut (39 -> 38 shots, no slot emptied); Escape, click a piece, Delete: emptied; a dot click inside an empty
+  slot: two empty slots of 0.4688 / 0.4687 s; "Every bar" on its part: 9 -> 4 shots, one empty slot of three went;
+  Snap: empty slots stay `in` 0. The preview canvas at an empty slot's middle: max channel 0 on both views. Discard after a
+  delete: back to the save, `master.json` SHA-256 unchanged, nothing unsaved; a Save (Ctrl+S): `master.json` holds the
+  empty slot in `shots.shots` and `shots_state`, reopening is clean, the Overview says "39 shots, 1 empty"
+  (`index.html` counts them), `/api/look_auto` 200 with 39 rows. No console errors from the change.
 - **Hover to play on the Music page** (the user: "all the clips that are in the reel don't play when I hover over them. They
   should loop without sound"). Reel strip tiles were stills (`thumb()`): `tileHover(d, x)` in storyboard.html puts a
   `canvas.hv` over the hovered tile and loops the shot's own window of its clip (`in` to `in + span(x)`, `playbackRate` =
@@ -1493,6 +1572,7 @@ through the `storage` event. It fires `studio-theme` on `window` when the mode c
   - `Player` draws the reel on a canvas, mirroring renderer timing: head effects, centred blends of length `min(0.30, 0.6 × previous shot dur, 0.6 × this shot dur)` (`XFADE_DUR`, mirroring `edit._blend`), ramp keyframes (`STUDIO.rampKeyframes`), push-in 1.00 -> 1.04, motion blur, film LUT (trilinear), reverse.
   - Its per-shot video is cached by proxy name (not file), so a Rotate/Mirror on the Shots page swaps the picture at once.
   - Photos: `kbMotion(shot, j)` mirrors the engine's still Ken Burns (span `(1.04-1)*1.8+0.10`, `kb`, alternating drift when absent).
+  - Empty slots (`gap`): `_drawGap` fills black; a `flash`/`glitch` head into it still flashes; no video is opened for it.
   - It does **not** preview base correction, the shoulder, halation/bloom, punch-ins, or style blend lengths.
 - `LOOK_FORMAT.md`: the look JSON contract.
 
@@ -1521,7 +1601,7 @@ through the `storage` event. It fires `studio-theme` on `window` when the mode c
   `REELMAKER_PROGRESS`); `smoothed()` limits jumps in the estimate.
 - `prepare_build(master_path, out, source, dry, extra, m, shots_txt, prune)` returns `(command, cwd, out)`; **cwd is the repo root**
   (`Path(__file__).resolve().parent.parent`).
-  1. Validates: the master has shots; a footage folder exists (`--source`, `shots.source` or `source`); each shot file is
+  1. Validates: the master has shots; a footage folder exists (`--source`, `shots.source` or `source`); each shot file is Empty slots are skipped (nothing to link or check); a reel of empty slots only is refused.
      relative, has no `\`, `:`, empty, `.` or `..` parts, at most 2 parts, exists in the footage folder, and lowercase
      basenames are unique.
   2. **Ramp pre-check** (`ramp_problems(text, files, style, where)`): parses the shot list text it is about to write
@@ -2011,6 +2091,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-22 | `a9068ca` | **Shots page fits one screen** (branch `shots-fit`). After the full-width timeline the Play buttons were below the fold. `fitPage()` now sizes the editor to the window below it (16 px bottom padding on this page, floor 360 px; also run directly from `buildStrip`, since a hidden tab never runs the animation frame). Measured in the built-in browser on a scratch copy (port 8963): no page scroll at 2000x922 (the user's), 1920x1080, 1440x900, 1366x768 and 1280x720; result stage 491 / 649 / 469 / 337 / 292 px tall; source column never overflows; nothing marked unsaved, no console errors. |
 | 12-22 | `d2be01b` | **Photo or video icons on the Music page** (branch `kind-icons`). `STUDIO.kindIcon` on Reel strip tiles, tray cards and each board shot's widest piece. Checked in the built-in browser on a scratch copy (port 8964): 27 of 27 tiles, 46 of 46 tray cards, 27 of 27 board shots iconed once each; the reel's one photo (shot 17) and the tray's 3 photos show the picture icon, the rest the camera; 0 label overlaps on the board; nothing marked unsaved, no console errors. |
 | 12-22 | `7094eca` | **Thumbnails agree across pages** (branch `thumb-key`). Music page stills keyed by the frame they show (`in + span/2`), board too (`SB.thumbKey`); Shots page thumbnail queue no longer stalls on a clip that left the reel, with a 6 s guard on both pages; photo/video icon on the Shots timeline. Reproduced and re-checked in the built-in browser on a scratch copy holding the user's saved reel (port 8965), Shots open in one tab while Music snapped, applied Every 2 bars and swapped a clip in another: before, 3 of 33 stills differed (mean difference up to 46/255) and the Shots queue stuck with 64 waiting after a TypeError; after, 33 of 33 identical (difference 0), queue empty, board pieces equal the Reel strip's stills, no console errors. |
+| 12-22 | (this commit) | **Delete from reel: empty slots** (branch `reel-gap`, worktree `reelmaker-gap`). The user: right-click a shot (or Delete) on the Music page to remove it from the reel, leaving an empty space that plays black, the clip staying in Your clips. A shot becomes `{gap: true, in: 0, dur[, trans]}` (no file; 4.3); the shot list gets the reserved `@black  0  <dur>  [trans=]` (4.5, `edit.GAP_NAME`, `gap_segment`), rendered from lavfi `color=black` by `render._gap_chain` with no look on it (7.2); `studio.is_gap` in `shot_lines`, `prepare_build`, `reconcile_reel`, `_check_payload`; `STUDIO.isGap`/`gapOf`/`gapIcon`/`shotIcon`; Music page right-click menu (`sbMenu`), Delete/Backspace, Ctrl+Z/Y in Song section view too, gap tiles; Count & cut menu, Delete (cut first), gap pieces and edits (a split empty slot is two); Shots page `gapmode` editor filled from the Clip select; Look, Transitions, Overview and `PFX` handle it (9.5). Measured: synthetic 3-shot reel, 1.5 s slot: frames 60-104 Y 16 / UV 128 exactly, 5.500 s, music samples identical to the control (max diff 0), black kept under portra + halation + bloom; Studio build of a 4-shot ShalliTibba reel (scratch, `--preview 360x640`): slot frames 48-74 Y 16.000, 5.100 s like the control, shots 1, 3 and 4 decode frame-identical to the control's cached renders, music identical (max diff 0, RMS 0.1299 in the slot's second both). Browser tests (headless Edge, CDP, real right-click/Delete/Ctrl+Z/Enter/Escape, dark and light) in 9.5; the real 39-shot reel's dry-run plan is identical to `7ad561a`'s. |
 
 ### Approaches tried and rejected (summary)
 
@@ -2094,6 +2175,12 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
       (only the Shots page can); not checked whether that is intended.
 13. **Check where the few >235 luma pixels come from** (halation/bloom or vignette after `EXIT_16`?) with a like-for-like shot list (see the `c576e26` row in section 14).
 14. **Count & cut, by hand.** Tap to cut was measured with simulated tap times and key presses sent to headless Edge (takes, a Retake, a pause and carry-on), not by a person's hand; try a take by hand (with Measure) and check the 80 ms window and the 120 ms key-bounce rule feel right. When the picks run out a pattern is refused; reusing another window of a clip already in the reel is the obvious next step. Parts the user split or joined are kept per song and start (`beat_parts`), so moving the start forgets them.
+15. **Empty slots, open points** (branch `reel-gap`): dragging a tray clip onto an empty tile was tested with synthetic
+    DragEvents (the page's own handlers), not a real mouse drag; the Studio's Render button on a reel with an empty slot
+    was not run (the same `prepare_build` was, through `studio build --source <copies> --preview`). A ramp sitting on an
+    emptied slot is dropped and does not come back when the slot is filled. Seen while measuring, not caused by this
+    change: with no 16-bit block (no LUT, `highlights` and `base` off) a flat grey clip renders Y 126 in the parallel path
+    and 123 with `--no-parallel` (both with and without an empty slot); worth a look.
 
 ---
 

@@ -75,6 +75,9 @@ function ownVal(l){const v=l.value==null?1:+l.value;return isFinite(v)?Math.max(
 function buildTable(){const tb=$("tb");tb.innerHTML="";const L=look();
  REEL.shots.forEach((s,i)=>{const fx=s.fx||{},mb=fx.motion_blur||"default",o=own(s),lv=fx.lut===false?"off":o?o.name:"reel";const tr=document.createElement("tr");
   const ids=FILMS.map(f=>f.id);if(o&&!ids.includes(o.name))ids.push(o.name);
+  if(STUDIO.isGap(s)){   // an empty slot: black, no clip and no look; nothing to loop
+   tr.innerHTML=`<td><canvas class="loop" width="90" height="160" data-gap="1"></canvas></td><td>${i+1}</td><td><b>Empty</b><div class="auto">${(s.dur).toFixed(2)} s &middot; plays black (no look)</div></td><td class="auto">&ndash;</td><td class="auto">&ndash;</td>`;
+   const g=tr.querySelector("canvas").getContext("2d");g.fillStyle="#000";g.fillRect(0,0,90,160);tb.appendChild(tr);return}
   tr.innerHTML=`<td><canvas class="loop" width="90" height="160"></canvas></td><td>${i+1}</td><td><b>${s.file}</b><div class="auto">${(s.dur).toFixed(2)} s${STUDIO.isStill(s.file)?" &middot; photo":""}${(s.speed||1)!==1?` &middot; ${(+s.speed).toFixed(2)}&times;`:""}${s.ramp?" &middot; ramp":""}${s.reverse?" &middot; reverse":""}</div></td>
    <td><select class="lu"><option value="reel">${reelLookText()}</option><option value="off">Off</option>${ids.map(id=>`<option value="${id}">${title(id)}</option>`).join("")}</select>
     <label class="ls" style="${o?"":"display:none"}">Strength<input type="range" min="0" max="1" step="0.05" value="${o?ownVal(o):1}"><span>${o?pct(ownVal(o)):""}</span></label></td>
@@ -114,7 +117,7 @@ function loopTick(){const now=performance.now();
    else{if(st.hov){st.hov=false;st.settle=0;p.pause()}
     if(st.settle<3){p.frame(st.t,false);if(e&&e.v.readyState>=2&&!e.v.seeking)st.settle++}}}}   // draw the still, then stop drawing
  if(LOOPS.size<MAX_LOOPS&&loopObs)for(const cv of document.querySelectorAll("canvas.loop")){if(LOOPS.size>=MAX_LOOPS)break;      // start rows that became free slots
-  if(!LOOPS.has(cv)){const r=cv.getBoundingClientRect();if(r.bottom>-40&&r.top<innerHeight+40)LOOPS.set(cv,new PFX.Player({canvas:cv,clipOf,getReel:()=>oneShot(+cv.dataset.i)}))}}
+  if(!LOOPS.has(cv)&&!cv.dataset.gap){const r=cv.getBoundingClientRect();if(r.bottom>-40&&r.top<innerHeight+40)LOOPS.set(cv,new PFX.Player({canvas:cv,clipOf,getReel:()=>oneShot(+cv.dataset.i)}))}}
  requestAnimationFrame(loopTick)}
 requestAnimationFrame(loopTick);
 function clipOf(f){return CL.find(c=>c.file==f)||(()=>{const it=CAT.find(i=>i.file==f);if(!it)return null;const c={file:f,proxy:STUDIO.proxyOf(f,CAT),dur:it.dur,vertical:STUDIO.isVertical(it,CAT)};return it.still?STUDIO.asStill(c,it,CAT):c})()}
