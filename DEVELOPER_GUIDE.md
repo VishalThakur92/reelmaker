@@ -1277,6 +1277,12 @@ button that opens `sbChooser`).
   stack first, so Ctrl+Z undoes them too); `setStart` (when the start moved), `setLen` and the preset buttons pass
   `"section"` (clears undo/redo and drops a take, whose times belong to the old section). While Count & cut is shown, the page's `#cv`
   reel canvas moves into the board's 270x480 preview and `.top .pv` is hidden; Song section puts it back.
+- **Photo or video at a glance** (the user: "I want to be able to differentiate between photos and videos"). `STUDIO.kindIcon(still)`
+  (studio.js; new `ICON.video` camera and `ICON.photo` picture, class `kind-ico`, 12 px, `--media-tx`, with a `<title>`)
+  sits before the number in every Reel strip tile's `.n`, before `#id` in every tray card's `.id` (replacing the old
+  " · Photo" text), and on the board in the `.n` of each shot's widest piece (`iconBar(k, st, en)`; a first piece can be a
+  sliver at a bar's end). A piece shows its length only when there is room beside the number and icon
+  (`52 + 7 × digits + 14 if iconed` px), which also fixed a two-digit number overlapping the length at 63 px.
 - **Hover to play on the Music page** (the user: "all the clips that are in the reel don't play when I hover over them. They
   should loop without sound"). Reel strip tiles were stills (`thumb()`): `tileHover(d, x)` in storyboard.html puts a
   `canvas.hv` over the hovered tile and loops the shot's own window of its clip (`in` to `in + span(x)`, `playbackRate` =
@@ -1993,6 +1999,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-22 | `80bece2` | **Hover to play on the Music page** (branch `reel-hover`). Reel strip tiles loop their shot muted on hover (`tileHover`, one shared `hv` video, the shot's own window at its speed, cropped as rendered; photos stay still); Count & cut's hovered shot loops in its own board pieces as well as the preview (`canvas.hvc`). Tested in the built-in browser on a scratch copy (port 8961): a tile looped 14.18-15.58 s of IMG_4493 muted, a second tile switched clip and looped 5.94-7.44 s, leaving removed the canvas and paused, the photo tile did nothing, `STUDIO.dirty()` stayed `[]`, no console errors. |
 | 12-22 | `74f0f8d` | **Shots page: full-width timeline** (branch `shots-timeline`). The timeline left the source column for its own row across the page, with taller thumbs, shot lengths, a per-second ruler (`layoutTimes`, from the laid-out tiles) and shot titles; the result keeps its size and moves down. Checked in the built-in browser on a scratch copy (port 8962): at 1920 px wide the strip is 1831 px (was about 1270 in the left column), ruler labels land on the tiles (0 s at 0, the total at the last tile's right edge, 1831 px), 19 of 27 tiles show their length, clicking a tile selects it, nothing marked unsaved, no console errors; at 1024 px it scrolls sideways with no vertical scrollbar. |
 | 12-22 | `a9068ca` | **Shots page fits one screen** (branch `shots-fit`). After the full-width timeline the Play buttons were below the fold. `fitPage()` now sizes the editor to the window below it (16 px bottom padding on this page, floor 360 px; also run directly from `buildStrip`, since a hidden tab never runs the animation frame). Measured in the built-in browser on a scratch copy (port 8963): no page scroll at 2000x922 (the user's), 1920x1080, 1440x900, 1366x768 and 1280x720; result stage 491 / 649 / 469 / 337 / 292 px tall; source column never overflows; nothing marked unsaved, no console errors. |
+| 12-22 | (this commit) | **Photo or video icons on the Music page** (branch `kind-icons`). `STUDIO.kindIcon` on Reel strip tiles, tray cards and each board shot's widest piece. Checked in the built-in browser on a scratch copy (port 8964): 27 of 27 tiles, 46 of 46 tray cards, 27 of 27 board shots iconed once each; the reel's one photo (shot 17) and the tray's 3 photos show the picture icon, the rest the camera; 0 label overlaps on the board; nothing marked unsaved, no console errors. |
 
 ### Approaches tried and rejected (summary)
 

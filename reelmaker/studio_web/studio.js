@@ -47,6 +47,8 @@
     heart: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>',
     check: '<path d="M5 12l5 5 9-10"/>',
     alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.01"/>',
+    video: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10.5l6-3.5v10l-6-3.5z"/>',
+    photo: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M21 16l-5-5-10 9"/>',
   };
   const ico = n => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n] || ""}</svg>`;
   window.STUDIO.icon = ico;
@@ -337,6 +339,8 @@
     return o;
   };
   // A small "Photo" badge for a preview (Graphite: one quiet label, no colour).
+  // photo or video, at a glance: a small camera or picture icon for a clip's badge (the Music page's tiles, tray and board)
+  window.STUDIO.kindIcon = still => `<svg class="ico kind-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${still ? "Photo" : "Video"}"><title>${still ? "Photo" : "Video"}</title>${ICON[still ? "photo" : "video"]}</svg>`;
   window.STUDIO.photoBadge = () => '<span class="photo-badge" title="A photo: held on screen with a slow Ken Burns move">Photo</span>';
 
   // ---- speed ramps: how much of its clip a shot plays (the one copy for every page and the preview).

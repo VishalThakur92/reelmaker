@@ -284,4 +284,5 @@ details.more > summary:hover { color: var(--tx) }
 
 @media (max-width: 1250px) { #studioRender { font-size: 0; gap: 0; min-width: 0 } #studioRender .ico { width: 16px; height: 16px } #studioBar .proj { max-width: 120px } }
 /* a photo among the clips: one small label on its preview */
+.kind-ico{width:12px;height:12px;flex:0 0 12px;color:var(--media-tx);vertical-align:-2px}
 .photo-badge{position:absolute;left:6px;bottom:6px;z-index:1;font:600 10px/16px var(--font);letter-spacing:.02em;padding:0 6px;border-radius:4px;background:rgba(0,0,0,.66);color:var(--media-tx);pointer-events:none}

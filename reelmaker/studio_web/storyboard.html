@@ -41,7 +41,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .strip .s .t{position:absolute;top:134px;left:4px;right:4px;display:flex;justify-content:space-between;font-size:10px;color:#ddd;text-shadow:0 0 3px #000;pointer-events:none}
 .strip .s .k{font-size:11px;color:var(--mu);padding:5px 2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .strip .s[data-t=drop] .k{color:var(--tx)}
-.strip .n{position:absolute;top:4px;left:4px;font-size:11px;background:rgba(0,0,0,.66);color:var(--media-tx);padding:0 5px;border-radius:6px}
+.strip .n{position:absolute;top:4px;left:4px;display:inline-flex;align-items:center;gap:3px;font-size:11px;background:rgba(0,0,0,.66);color:var(--media-tx);padding:0 5px;border-radius:6px}
 .strip .tg{position:absolute;top:4px;right:4px;font-size:9px;background:rgba(0,0,0,.66);color:var(--media-tx-2);padding:0 5px;border-radius:5px}
 .drop{position:absolute;top:-4px;bottom:0;left:-5px;border-left:1px dashed var(--tx-2)}.drop span{position:absolute;top:-17px;left:4px;font-size:11px;color:var(--tx-2);white-space:nowrap}
 .stage-empty{width:100%;padding:24px;border:1px dashed var(--line-2);border-radius:12px;color:var(--tx-2)}
@@ -55,7 +55,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .pc video{width:100%;aspect-ratio:9/16;object-fit:cover;display:block;background:#000;border-radius:8px;box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
 .pc:hover video{box-shadow:0 0 0 2px var(--line-2)}
 .pc .id{position:absolute;top:6px;left:6px;display:inline-flex;align-items:center;gap:3px;background:rgba(0,0,0,.66);color:var(--media-tx);border-radius:8px;padding:0 6px;font-size:11px;font-weight:600}
-.pc .id .ico{width:11px;height:11px;flex-basis:11px;color:var(--ac)}
+.pc .id .ico{width:11px;height:11px;flex-basis:11px;color:var(--ac)}.pc .id .kind-ico{color:var(--media-tx)}
 .pc .used{position:absolute;top:6px;right:6px;background:rgba(0,0,0,.66);color:var(--media-tx-2);border-radius:8px;padding:0 6px;font-size:10px}
 .pc .cap{font-size:11px;line-height:1.35;color:var(--mu);padding:6px 1px 0;overflow-wrap:anywhere}.pc .cap b{color:var(--tx);font-weight:500}
 /* song chooser */
@@ -494,7 +494,7 @@ function render(){
  const strip=document.getElementById("strip");strip.innerHTML="";stripVids=[];strip.ondragover=e=>{if(dnd&&dnd.kind=="shot")e.preventDefault()};strip.ondrop=e=>{if(dnd&&dnd.kind=="shot"){e.preventDefault();dnd.dropped=true}};
  REEL.shots.forEach((x,i)=>{const d=document.createElement("div");d.className="s"+(sel===i?" sel":"");d.dataset.t=T[i];d.draggable=true;d.dataset.i=i;
   const img=document.createElement("img");img.className="th";d.appendChild(img);thumb(img,x);stripVids.push(x);tileHover(d,x);
-  d.insertAdjacentHTML("beforeend",`<span class="n">${i+1}</span>`+(x.trans&&x.trans!="cut"&&i>0?`<span class="tg">${x.trans}</span>`:"")+
+  d.insertAdjacentHTML("beforeend",`<span class="n">${STUDIO.kindIcon(isPhoto(x))}${i+1}</span>`+(x.trans&&x.trans!="cut"&&i>0?`<span class="tg">${x.trans}</span>`:"")+
    `<div class="t"><span>${fmt1(S.start+ST[i]).slice(2)}</span><span>${x.dur.toFixed(2)}s</span></div><div class="k">${SEQ[T[i]].label}</div>`);
   if(T[i]=="drop")d.insertAdjacentHTML("beforeend",`<div class="drop"><span>drop</span></div>`);
   d.title=`Shot ${i+1}: ${x.file}, ${x.dur.toFixed(2)} s at ${(ST[i]).toFixed(2)} s into the reel (${SEQ[T[i]].label}). Drag to move it.`;
@@ -524,7 +524,7 @@ function render(){
  items.filter(it=>trayFilter=="all"||(trayFilter=="out"?!inReel(it):it.cat==trayFilter))
   .sort((a,b)=>(inReel(a)-inReel(b))||(loved(b)-loved(a))||(a.id-b.id)).forEach(it=>{
   const p=document.createElement("div");p.className="pc";p.draggable=true;const u=inReel(it);
-  p.appendChild(vid(it));p.insertAdjacentHTML("beforeend",`<span class="id">${loved(it)?STUDIO.icon("heart"):""}#${it.id}${it.still?" \u00B7 Photo":""}</span>${u?'<span class="used">in reel</span>':""}<div class="cap"><b>${it.file}</b><br>${String(it.subject||"").slice(0,70)}${it.still?`<br><span class="mut">photo, ${(it.end-it.start).toFixed(1)} s, Ken Burns ${it.kenburns||"in"}</span>`:it.vertical?"":'<br><span class="mut">cropped from landscape</span>'}</div>`);
+  p.appendChild(vid(it));p.insertAdjacentHTML("beforeend",`<span class="id">${loved(it)?STUDIO.icon("heart"):""}${STUDIO.kindIcon(!!it.still)}#${it.id}</span>${u?'<span class="used">in reel</span>':""}<div class="cap"><b>${it.file}</b><br>${String(it.subject||"").slice(0,70)}${it.still?`<br><span class="mut">photo, ${(it.end-it.start).toFixed(1)} s, Ken Burns ${it.kenburns||"in"}</span>`:it.vertical?"":'<br><span class="mut">cropped from landscape</span>'}</div>`);
   p.addEventListener("dragstart",e=>{dnd={kind:"clip",id:it.id};e.dataTransfer.effectAllowed="copy";e.dataTransfer.setData("text/plain","clip:"+it.id);p.classList.add("dragging")});
   p.addEventListener("dragend",()=>{p.classList.remove("dragging");document.querySelectorAll(".strip .s").forEach(t=>t.classList.remove("drop-on"));dnd=null});
   p.onclick=()=>{if(sel===null){toastLite("Click a shot on the stage first, or drag this clip onto one.");return}useClip(sel,it);load();render()};

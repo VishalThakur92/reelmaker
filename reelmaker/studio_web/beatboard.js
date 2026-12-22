@@ -363,7 +363,7 @@
 .bb-strip{position:relative;height:56px;margin-top:4px;border-radius:4px;background:var(--panel-2);overflow:hidden}
 .bb-strip .e{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--mu);text-align:center;padding:0 6px}
 .bb-sh{position:absolute;top:0;bottom:0;background-color:#000;background-repeat:repeat-x;background-size:auto 100%;border-right:1px solid var(--bg);cursor:pointer}
-.bb-sh .n{position:absolute;left:2px;bottom:2px;font:10px var(--mono);color:var(--media-tx);background:rgba(0,0,0,.6);padding:0 3px;border-radius:3px}
+.bb-sh .n{position:absolute;left:2px;bottom:2px;display:inline-flex;align-items:center;gap:2px;font:10px var(--mono);color:var(--media-tx);background:rgba(0,0,0,.6);padding:0 3px;border-radius:3px}
 .bb-sh .d{position:absolute;right:3px;bottom:2px;font:10px var(--mono);color:var(--media-tx);background:rgba(0,0,0,.6);padding:0 3px;border-radius:3px}
 .bb-sh.hov{box-shadow:inset 0 0 0 2px var(--tx)}
 .bb-sh canvas.hvc{position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none}
@@ -733,6 +733,13 @@
 <div class="bb-box"><div class="bb-dots">${hatch}${dots.join("")}</div><div class="bb-nums">${nums.join("")}</div>${drums && M.st ? `<div class="bb-drums">${dr.join("")}</div>` : ""}</div>
 <div class="bb-strip">${hatch}${stripHtml(j)}</div><div class="bb-ov"></div></div>`;
   }
+  // photo or video: the icon goes on the shot's widest piece (its first piece can be a sliver at a bar's end)
+  function iconBar(k, st, en) {
+    let best = -1, bw = 0;
+    for (let j = 0; j < M.bars.length; j++) { const a = boxT0(j), b = boxT1(j); if (en <= a || st >= b) continue;
+      const w = xIn(j, Math.min(en, b)) - xIn(j, Math.max(st, a)); if (w > bw + 0.5) { bw = w; best = j; } }
+    return best;
+  }
   function stripHtml(j) {
     const R = M.R, P = M.P, a = boxT0(j), b = boxT1(j), W = M.bars[j].n * 40, out = [];
     if (!R.shots.length) return `<div class="e">${j === M.parts.find(p => p.a <= j && j < p.b).a ? (SB.PICKED.length ? "Pick a pattern to fill this part from your picks" : `<a href="picks.html">Pick clips first</a>`) : ""}</div>`;
@@ -740,7 +747,8 @@
       const st = M.s0 + P[k], en = M.s0 + P[k + 1]; if (en <= a + 1e-6 || st >= b - 1e-6) return;
       const xa = Math.max(0, xIn(j, Math.max(st, a))), xb = Math.min(W, xIn(j, Math.min(en, b))); if (xb - xa < 0.5) return;
       const first = st >= a - 1e-6;
-      out.push(`<div class="bb-sh" data-k="${k}" style="left:${xa}px;width:${xb - xa}px"><span class="n">${first ? k + 1 : "…" + (k + 1)}</span>${first && xb - xa > 58 ? `<span class="d">${x.dur.toFixed(2)} s</span>` : ""}</div>`);
+      const ic = iconBar(k, st, en) === j;   // the length label needs room beside the number (and the icon)
+      out.push(`<div class="bb-sh" data-k="${k}" style="left:${xa}px;width:${xb - xa}px"><span class="n">${ic ? STUDIO.kindIcon(SB.isPhoto(x)) : ""}${first ? k + 1 : "…" + (k + 1)}</span>${first && xb - xa > 52 + 7 * String(k + 1).length + (ic ? 14 : 0) ? `<span class="d">${x.dur.toFixed(2)} s</span>` : ""}</div>`);
     });
     return out.join("");
   }
