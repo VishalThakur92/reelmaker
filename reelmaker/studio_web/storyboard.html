@@ -37,6 +37,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .strip img.th{width:100%;height:152px;object-fit:cover;display:block;background:#000;border-radius:8px}
 .strip .s.dragging{opacity:.35;cursor:grabbing}.strip .s.drop-on{outline:2px dashed var(--ac);transform:scale(1.04)}.strip .s.sel{outline:2px solid var(--ac)}
 .strip .s.now{outline:2px solid var(--tx)}
+.strip canvas.hv{position:absolute;top:0;left:0;width:100%;height:152px;display:block;border-radius:8px;background:#000;pointer-events:none}
 .strip .s .t{position:absolute;top:134px;left:4px;right:4px;display:flex;justify-content:space-between;font-size:10px;color:#ddd;text-shadow:0 0 3px #000;pointer-events:none}
 .strip .s .k{font-size:11px;color:var(--mu);padding:5px 2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .strip .s[data-t=drop] .k{color:var(--tx)}
@@ -307,6 +308,26 @@ function nextThumb(){const j=tq.shift();if(!j){tbusy=false;return}tbusy=true;con
  v.addEventListener("seeked",()=>{const cv=document.createElement("canvas");cv.width=135;cv.height=240;const[sx,sy,sw,sh]=cropRect(c,v,x);cv.getContext("2d").drawImage(v,sx,sy,sw,sh,0,0,135,240);
   thumbs[k]=cv.toDataURL("image/jpeg",0.8);img.src=thumbs[k];v.removeAttribute("src");v.load();nextThumb()},{once:true});
  v.addEventListener("error",()=>nextThumb(),{once:true})}
+// hover a Reel tile: its shot loops in place, muted, cut as it will render (hover to play, as on every page).
+// One hidden <video> serves every tile; it plays the shot's own window of its clip at the shot's speed.
+let hv=null,hvRaf=0;
+function tileHover(d,x){
+ d.addEventListener("mouseenter",()=>{if(dnd||isPhoto(x))return;const c=clipOf(x.file);if(!c||!c.proxy)return;
+  if(!hv){hv=document.createElement("video");hv.muted=true;hv.playsInline=true;hv.preload="auto"}
+  d.querySelectorAll("canvas.hv").forEach(e=>e.remove());
+  const cv=document.createElement("canvas");cv.className="hv";cv.width=135;cv.height=240;const img=d.querySelector("img.th");d.insertBefore(cv,img?img.nextSibling:d.firstChild);
+  const a=x.in||0,b=Math.max(a+0.1,a+span(x)),g=cv.getContext("2d");
+  const go=()=>{hv.playbackRate=Math.max(0.25,Math.min(4,x.speed||1));hv.currentTime=a;const p=hv.play();if(p)p.catch(()=>{})};
+  if(hv.getAttribute("src")!==c.proxy){hv.src=c.proxy;hv.addEventListener("loadedmetadata",go,{once:true})}else go();
+  cancelAnimationFrame(hvRaf);
+  const draw=()=>{if(!cv.isConnected||!d.dataset.hov)return;
+   if(hv.readyState>=2&&!hv.seeking){if(hv.currentTime>=Math.min(b,(hv.duration||b)-0.05)||hv.currentTime<a-0.3){hv.currentTime=a;if(hv.paused){const p=hv.play();if(p)p.catch(()=>{})}}
+    const[sx,sy,sw,sh]=cropRect(c,hv,x);g.drawImage(hv,sx,sy,sw,sh,0,0,135,240)}   // a turned or mirrored clip has its own copy, already oriented
+   hvRaf=requestAnimationFrame(draw)};
+  d.dataset.hov="1";draw()});
+ d.addEventListener("mouseleave",()=>{delete d.dataset.hov;cancelAnimationFrame(hvRaf);d.querySelectorAll("canvas.hv").forEach(e=>e.remove());if(hv)hv.pause()});
+ d.addEventListener("dragstart",()=>{delete d.dataset.hov;cancelAnimationFrame(hvRaf);d.querySelectorAll("canvas.hv").forEach(e=>e.remove());if(hv)hv.pause()});
+}
 // put a picked clip (one preview window) into a shot, keeping the shot's timing and transition
 function clipDur(file){const c=clipOf(file);return c&&c.dur?c.dur:Infinity}
 // keep shot i inside its clip (the CLI refuses in+dur*speed past the clip's end): move 'in' back, and if the
@@ -472,7 +493,7 @@ function render(){
  document.getElementById("legend").title=used.map(k=>SEQ[k].label+": "+SEQ[k].desc).join("\n");
  const strip=document.getElementById("strip");strip.innerHTML="";stripVids=[];strip.ondragover=e=>{if(dnd&&dnd.kind=="shot")e.preventDefault()};strip.ondrop=e=>{if(dnd&&dnd.kind=="shot"){e.preventDefault();dnd.dropped=true}};
  REEL.shots.forEach((x,i)=>{const d=document.createElement("div");d.className="s"+(sel===i?" sel":"");d.dataset.t=T[i];d.draggable=true;d.dataset.i=i;
-  const img=document.createElement("img");img.className="th";d.appendChild(img);thumb(img,x);stripVids.push(x);
+  const img=document.createElement("img");img.className="th";d.appendChild(img);thumb(img,x);stripVids.push(x);tileHover(d,x);
   d.insertAdjacentHTML("beforeend",`<span class="n">${i+1}</span>`+(x.trans&&x.trans!="cut"&&i>0?`<span class="tg">${x.trans}</span>`:"")+
    `<div class="t"><span>${fmt1(S.start+ST[i]).slice(2)}</span><span>${x.dur.toFixed(2)}s</span></div><div class="k">${SEQ[T[i]].label}</div>`);
   if(T[i]=="drop")d.insertAdjacentHTML("beforeend",`<div class="drop"><span>drop</span></div>`);

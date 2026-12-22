@@ -366,6 +366,7 @@
 .bb-sh .n{position:absolute;left:2px;bottom:2px;font:10px var(--mono);color:var(--media-tx);background:rgba(0,0,0,.6);padding:0 3px;border-radius:3px}
 .bb-sh .d{position:absolute;right:3px;bottom:2px;font:10px var(--mono);color:var(--media-tx);background:rgba(0,0,0,.6);padding:0 3px;border-radius:3px}
 .bb-sh.hov{box-shadow:inset 0 0 0 2px var(--tx)}
+.bb-sh canvas.hvc{position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none}
 .bb-ov{position:absolute;inset:0;pointer-events:none}
 .bb-cut{position:absolute;width:0;border-left:2px solid var(--ac)}
 .bb-cut.off{border-left-style:dashed}.bb-cut.sel{border-left-width:3px;box-shadow:0 0 0 4px var(--ac-soft)}
@@ -892,11 +893,19 @@
   function hoverPlay(k) {
     cancelAnimationFrame(hovRaf); hoverShot = k;
     document.querySelectorAll(".bb-sh.hov").forEach(e => e.classList.remove("hov"));
+    document.querySelectorAll(".bb-sh canvas.hvc").forEach(e => e.remove());
     const P = SB.player();
     if (k == null || !P) { if (P && !SB.playing) { P.pause(); SB.drawIdle(); } pvText(); return; }
     document.querySelectorAll(`.bb-sh[data-k="${k}"]`).forEach(e => e.classList.add("hov"));
+    // the hovered shot's own pieces on the board loop too, muted: each 9:16 tile shows the preview's
+    // frame (look included), so the strip moves where the mouse is, as hover-to-play does on every page
+    const src = $("cv"), pcs = [...document.querySelectorAll(`.bb-sh[data-k="${k}"]`)].map(e => {
+      const c = document.createElement("canvas"), r = e.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+      c.className = "hvc"; c.width = Math.max(1, Math.round(r.width * dpr)); c.height = Math.max(1, Math.round(r.height * dpr)); e.insertBefore(c, e.firstChild); return c; });
+    const tile = () => { if (!src) return; for (const c of pcs) { const g = c.getContext("2d"), h = c.height, w = h * src.width / src.height;
+      for (let x = 0; x < c.width; x += w) g.drawImage(src, x, 0, w, h); } };
     const st = M.P[k], d = M.R.shots[k].dur, t0 = performance.now();
-    const loop = () => { if (hoverShot !== k || SB.playing) return; const t = st + ((performance.now() - t0) / 1000) % d; P.frame(t, true); hovRaf = requestAnimationFrame(loop); };
+    const loop = () => { if (hoverShot !== k || SB.playing) return; const t = st + ((performance.now() - t0) / 1000) % d; P.frame(t, true); tile(); hovRaf = requestAnimationFrame(loop); };
     pvText(M.s0 + st); $("bbPvT").textContent = `Shot ${k + 1} of ${M.R.shots.length} · ${d.toFixed(2)} s · ${M.R.shots[k].file}`; loop();
   }
 
