@@ -452,7 +452,12 @@ def _video_chain(idx: int, seg: Segment, opts: RenderOptions, style: Style,
     def zoom_pan(var: str) -> tuple[str, str]:
         """Zoom and pan expressions counting output frames in `var` (zoompan's
         'on', libplacebo's 'n')."""
-        on = f"({nframes_out - 1}-{var})" if seg.reverse else var
+        # A reversed shot reads a few frames past its end (trimmed away after the reverse); there
+        # `last - var` went negative, the zoom fell below 1 and libplacebo's crop asked for more
+        # than the picture: "Assertion failed: src.new_w == img->w" (HDR + push-in + reverse).
+        # zoompan clamps its zoom, so only the GPU path crashed. Held at 0 there: the kept
+        # frames are unchanged, and a forward shot's expression (and shot-cache key) is too.
+        on = f"max({nframes_out - 1}-{var},0)" if seg.reverse else var
         z = f"{zf:.4f}+({zt - zf:.4f})*min({on}/{nframes - 1},1)"
         if opts.punches is not None and opts.punches.zooms:
             # Punch-ins ride on the shot's own supersampled zoom, so they stay sharp.
