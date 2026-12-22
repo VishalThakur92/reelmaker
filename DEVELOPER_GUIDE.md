@@ -1349,7 +1349,8 @@ button that opens `sbChooser`).
   a tray clip dropped on it or clicked after selecting it fills it (`useClip`: `gap` dropped, `speed` 1, push-in on, no
   ramp, then as any clip swap); it drags and reorders like any tile (`moveShot`: `gap` is CONTENT, so the empty slot
   travels and the slots keep their lengths, transitions and ramps, except that an empty slot never takes a ramp and keeps
-  `in` 0); `fitShot` leaves it alone. On the board its pieces are `.bb-sh.gap` (black, dashed, "Empty" on the widest piece,
+  `in` 0); `fitShot` leaves it alone. On the board its pieces are `.bb-sh.gap` (black, dashed, "Empty" at the top of the widest piece, clear of the cut
+  line on its left edge, which hid its first letter when centred higher up,
   the empty icon), hover plays nothing (the preview shows idle and "empty: black in the reel"), and the edits treat it as a
   shot with no footage (PURE `isGap`): `contFrom`/`growBack`/`fillPart` keep `in` 0 and give it no ramp; **a cut inside it
   (`splitAt`) makes two empty slots, never a pick**; `joinAt` lets an empty slot grow or go ("the empty slot goes");

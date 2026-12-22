@@ -371,7 +371,7 @@
 .bb-sh.hov{box-shadow:inset 0 0 0 2px var(--tx)}
 .bb-sh canvas.hvc{position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none}
 .bb-sh.gap{background:#000!important;outline:1px dashed var(--media-mu);outline-offset:-4px}
-.bb-sh .g{position:absolute;left:0;right:0;top:12px;text-align:center;font-size:10px;color:var(--media-tx-2);pointer-events:none;white-space:nowrap;overflow:hidden}
+.bb-sh .g{position:absolute;left:8px;right:4px;top:4px;text-align:right;font-size:10px;color:var(--media-tx-2);pointer-events:none;white-space:nowrap;overflow:hidden}
 .bb-ov{position:absolute;inset:0;pointer-events:none}
 .bb-cut{position:absolute;width:0;border-left:2px solid var(--ac)}
 .bb-cut.off{border-left-style:dashed}.bb-cut.sel{border-left-width:3px;box-shadow:0 0 0 4px var(--ac-soft)}
