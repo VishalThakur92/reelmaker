@@ -8,7 +8,10 @@ input[type=range]{flex:1;min-width:120px;accent-color:var(--ac)}input[type=range
 .val{font:500 12px var(--font);font-variant-numeric:tabular-nums;color:var(--tx-2);min-width:64px}
 kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-2);border-radius:4px;padding:0 5px;color:var(--tx)}
 /* the timeline runs the full width on top; under it: [source] | [result, as tall as the window allows] | [compact settings] */
-:root{--ph-h:47px;--work-h:max(520px,calc(100vh - var(--bar-h) - 24px - var(--ph-h) - 48px))}
+/* the page never scrolls: the editor takes the window's height below where it starts (fitPage() measures it on
+   build, on resize and when the header, help or timeline change size); the CSS value is the fallback */
+:root{--ph-h:47px;--work-h:max(400px,calc(100vh - var(--bar-h) - 24px - var(--ph-h) - 170px - 16px))}
+html[data-theme=graphite] body{padding-bottom:16px!important}
 .ph:has(h1){margin-bottom:14px;min-height:30px}.ph:has(h1)>div{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}.ph:has(h1) .sub{margin:0}
 .ed{display:grid;grid-template-columns:minmax(0,1fr) auto 300px;gap:20px;height:var(--work-h);align-items:stretch}
 #ed h2{margin:0 0 8px;display:flex;align-items:baseline;gap:10px}
@@ -31,7 +34,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .strip .s{position:relative;cursor:pointer;min-width:34px;border-radius:6px;padding-bottom:4px}
 .strip .s::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;border-radius:1px;background:var(--line-2)}
 .strip .s.now::after{background:var(--tx)}
-.strip img{width:100%;height:96px;object-fit:cover;display:block;background:var(--panel-2);border-radius:6px;box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
+.strip img{width:100%;height:84px;object-fit:cover;display:block;background:var(--panel-2);border-radius:6px;box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
 .strip .s:hover img{box-shadow:0 0 0 2px var(--line-2)}
 .strip .s.sel img{box-shadow:0 0 0 2px var(--ac)}
 .strip .n{position:absolute;top:4px;left:4px;font-size:10px;line-height:16px;background:rgba(0,0,0,.66);color:var(--media-tx);padding:0 5px;border-radius:4px}
@@ -46,7 +49,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .src{flex:1;min-height:0;display:flex;flex-direction:column}
 .src h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block!important}
 .srcbox{position:relative;display:flex;justify-content:center;background:#000;border-radius:8px;overflow:hidden;user-select:none;flex:1 1 auto;min-height:120px;align-items:center}
-.vwrap{position:relative;display:inline-block;line-height:0}.srcbox video{display:block;max-width:100%;max-height:max(120px,calc(var(--work-h) - 400px));width:auto;height:auto}
+.vwrap{position:relative;display:inline-block;line-height:0}.srcbox video{display:block;max-width:100%;max-height:max(120px,calc(var(--work-h) - 270px));width:auto;height:auto}
 .crop{position:absolute;top:0;bottom:0;border:2px solid var(--ac);box-shadow:0 0 0 9999px rgba(0,0,0,.62);cursor:grab}
 .crop:active{cursor:grabbing}.crop span{position:absolute;top:6px;left:6px;background:var(--ac);color:var(--on-ac);font:500 11px/16px var(--font);padding:0 6px;border-radius:4px;white-space:nowrap}
 .src .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0 0}
@@ -179,7 +182,11 @@ function layoutTimes(){const el=$("times"),kids=[...$("strip").children];if(!SH|
  const S=starts(),T=total(),xs=t=>{let i=S.findIndex((a,k)=>t>=a&&t<a+SH.shots[k].dur);if(i<0)i=SH.shots.length-1;const d=kids[i];return d.offsetLeft+Math.min(1,(t-S[i])/SH.shots[i].dur)*d.offsetWidth};
  let h="";for(let t=0;t<T-0.05;t+=1){const x=xs(t).toFixed(1),big=t%5==0;h+=`<i${big?' class="b"':""} style="left:${x}px"></i>`;if(big&&T-t>2)h+=`<span${t==0?' class="s0"':""} style="left:${x}px">${t} s</span>`}
  const xe=kids[kids.length-1].offsetLeft+kids[kids.length-1].offsetWidth;h+=`<i class="b" style="left:${xe-1}px"></i><span class="e" style="left:${xe}px">${T.toFixed(2)} s</span>`;el.innerHTML=h;
- kids.forEach((d,i)=>{const w=d.offsetWidth,lab=d.querySelector(".d");if(lab)lab.hidden=w<50||(!!SH.shots[i].ramp&&w<96)})}
+ kids.forEach((d,i)=>{const w=d.offsetWidth,lab=d.querySelector(".d");if(lab)lab.hidden=w<50||(!!SH.shots[i].ramp&&w<96)});fitPage()}
+// the editor fills the window under the timeline, so the page itself never scrolls (one screen; 16 px bottom margin)
+function fitPage(){const ed=$("ed");if(!ed)return;const top=ed.getBoundingClientRect().top+scrollY;
+ document.documentElement.style.setProperty("--work-h",Math.max(360,Math.floor(innerHeight-top-16))+"px")}
+if(window.ResizeObserver){const ro=new ResizeObserver(()=>fitPage());setTimeout(()=>{[$("tl"),document.querySelector(".ph"),document.querySelector(".help")].forEach(e=>{if(e)ro.observe(e)})},0)}
 function starts(){let t=0;return SH.shots.map(s=>{const a=t;t+=s.dur;return a})}
 function total(){return SH.shots.reduce((a,s)=>a+s.dur,0)}
 function manual(s){return s&&((s.scale&&s.scale>1.001)||s.y!=null)}
@@ -197,7 +204,7 @@ function buildStrip(){const st=$("strip");st.innerHTML="";const T=total(),S=star
   d.insertAdjacentHTML("beforeend",`<span class="n">${i+1}</span>`+(s.trans&&s.trans!="cut"&&i>0?`<span class="tr">${s.trans}</span>`:"")+(s.ramp?`<span class="tr rp">ramp</span>`:"")+`<span class="d" hidden>${s.dur.toFixed(2)}</span>`);
   d.title=`Shot ${i+1}: ${s.file} · ${S[i].toFixed(2)}–${(S[i]+s.dur).toFixed(2)} s (${s.dur.toFixed(2)} s)`;
   d.onclick=()=>{select(i)};st.appendChild(d);thumb(cv,s)});
- requestAnimationFrame(layoutTimes);
+ layoutTimes();requestAnimationFrame(layoutTimes);   // now (offsets force the layout) and again once painted
  $("tlinfo").textContent=`${SH.shots.length} shots, ${T.toFixed(2)} s, music from ${(+MUS.start).toFixed(3)} s`}
 const thumbQ=[];let thumbBusy=false;
 function thumb(img,s){thumbQ.push([img,s]);if(!thumbBusy)nextThumb()}
@@ -434,7 +441,7 @@ $("bplay").onclick=()=>{playing?stop():play(0)};$("bplayfrom").onclick=()=>{play
 document.addEventListener("keydown",e=>{const g=e.target,arw=e.key.startsWith("Arrow");if((["SELECT","TEXTAREA"].includes(g.tagName)||g.tagName=="INPUT"&&(g.type!="range"||arw))||!SH||!SH.shots.length)return;   // a focused slider steps itself on arrows; Space , . still work
  if(e.key=="ArrowLeft"||e.key=="ArrowRight"){e.preventDefault();nudge((e.key=="ArrowLeft"?-1:1)*(e.shiftKey?0.0333:0.1))}
  else if(e.key==","){select(sel-1)}else if(e.key=="."){select(sel+1)}else if(e.key==" "){e.preventDefault();$("bshot").click()}});
-window.addEventListener("resize",()=>{if(SH&&CL.length)paintSrc();if(SH)layoutTimes()});
+window.addEventListener("resize",()=>{fitPage();if(SH&&CL.length)paintSrc();if(SH)layoutTimes()});
 new ResizeObserver(()=>{if(SH&&CL.length)paintSrc()}).observe(document.getElementById("srcbox"));
 // ---------- what Save writes to the master file
 // Save is handled by studio.js, which exports the shared reel the same way from any console.
