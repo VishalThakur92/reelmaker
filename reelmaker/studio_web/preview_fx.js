@@ -339,13 +339,16 @@
       let a = 0, col = null;
       if (head === "flash" && u < HEAD.flash) { a = 1 - u / HEAD.flash; col = "#fff"; }
       else if (head === "glitch" && u < 0.04) { a = 1 - u / 0.04; col = "#fff"; }
+      // glitch's noise (vfx: noise=alls=26 for 0.09 s) lifts the black a little in the render (Y 16 -> ~18):
+      // a faint grain, drawn plainly since the shots' overlay grain does nothing on black
+      if (head === "glitch" && u >= 0 && u < HEAD.glitch) { this._noise(g, W, H, 0.02, "source-over"); }
       if (a > 0 && u >= 0) { g.globalAlpha = Math.min(1, a); g.fillStyle = col; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
       g.restore();
     }
-    _noise(g, W, H, alpha) {
+    _noise(g, W, H, alpha, op = "overlay") {
       if (!this.noise) { const n = document.createElement("canvas"); n.width = 128; n.height = 128; const x = n.getContext("2d"), d = x.createImageData(128, 128);
         for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } x.putImageData(d, 0, 0); this.noise = n; }
-      g.globalAlpha = alpha; g.globalCompositeOperation = "overlay";
+      g.globalAlpha = alpha; g.globalCompositeOperation = op;
       g.drawImage(this.noise, Math.random() * -64, Math.random() * -64, W + 64, H + 64);
       g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
     }

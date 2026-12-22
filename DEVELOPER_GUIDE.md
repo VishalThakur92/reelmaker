@@ -1337,9 +1337,19 @@ button that opens `sbChooser`).
   (`shotMenu` -> `sbMenu`, `#sbMenu`: "Delete from reel" with a Del hint; on an empty slot the item is disabled "Already
   empty"; right-click anywhere else keeps the browser's own menu), and **Delete** or **Backspace** with a shot selected
   (click a tile; Song section: the page's keydown; Count & cut: `onKey` keeps Delete's old meaning when a **cut** is
-  selected (the cut goes, `planJoin`) and empties the selected shot only when no cut is). The menu takes focus (arrow keys
-  move, Enter or a click runs, Escape, a click elsewhere, a scroll, a resize or leaving the window close it) and while it is
-  open no key reaches the page (a capture listener), so Delete or Space there do nothing. Undo: every delete is a
+  selected (the cut goes, `planJoin`) and empties the selected shot only when no cut is). **The last click decides**: a
+  click on a shot's piece clears a cut selected before it (`wireGrid`, `.bb-sh` onclick), so cut 5 then the piece of shot
+  10 then Delete empties shot 10 (before: cut 5 was joined, 38 -> 37 shots); a piece then a cut handle still removes the cut.
+  **No key edits the page behind the Watch reel player**: both key handlers (storyboard.html's keydown and the board's
+  `onKey`) return while `#studioWatch` is open, so Delete, Backspace, Ctrl+Z / Ctrl+Y and Space pressed in the player do
+  nothing to the reel (before: Backspace there emptied the selected shot, with its toast hidden behind the overlay). The menu takes focus (arrow keys
+  move, Enter (or Space, as on any focused button) or a click runs, Escape, a click elsewhere, a scroll, a resize or leaving
+  the window close it) and while it is open no plain key reaches the page (a capture listener, `sbMenuKey`), so Delete there
+  does nothing. **Ctrl/Cmd combinations pass**: `sbMenuKey` closes the menu and lets Ctrl+S, Ctrl+Z and Ctrl+Y act as usual
+  (before, it swallowed them: Ctrl+S neither saved nor stopped the browser's own Save page); Ctrl pressed alone keeps the
+  menu open. The menu is placed inside `document.documentElement.clientWidth/clientHeight` (the window less its scrollbar;
+  `innerWidth` put it under the vertical scrollbar at the right edge) and its items do not wrap (`white-space:nowrap`;
+  "Delete from reel" broke onto two lines there, item 51 px tall, now 31.5). Undo: every delete is a
   `BB.pageEdit("shots")`, on the board's stack; **Ctrl+Z / Ctrl+Y now also work in Song section view** (`BB.undo`/`BB.redo`,
   new), so the toast's "Ctrl+Z undoes it" holds in both views. Discard and Save as for any reel edit. A selection is
   dropped when the number of shots changes (`load`, `loadN`): a board split or join moves every later shot, and Delete
@@ -1349,9 +1359,8 @@ button that opens `sbChooser`).
   a tray clip dropped on it or clicked after selecting it fills it (`useClip`: `gap` dropped, `speed` 1, push-in on, no
   ramp, then as any clip swap); it drags and reorders like any tile (`moveShot`: `gap` is CONTENT, so the empty slot
   travels and the slots keep their lengths, transitions and ramps, except that an empty slot never takes a ramp and keeps
-  `in` 0); `fitShot` leaves it alone. On the board its pieces are `.bb-sh.gap` (black, dashed, "Empty" at the top of the widest piece, clear of the cut
-  line on its left edge, which hid its first letter when centred higher up,
-  the empty icon), hover plays nothing (the preview shows idle and "empty: black in the reel"), and the edits treat it as a
+  `in` 0); `fitShot` leaves it alone. On the board its pieces are `.bb-sh.gap` (black, dashed, "Empty" at the top of the widest piece, inset clear of the
+  cut line, and the empty icon), hover plays nothing (the preview shows idle and "empty: black in the reel"), and the edits treat it as a
   shot with no footage (PURE `isGap`): `contFrom`/`growBack`/`fillPart` keep `in` 0 and give it no ramp; **a cut inside it
   (`splitAt`) makes two empty slots, never a pick**; `joinAt` lets an empty slot grow or go ("the empty slot goes");
   `moveCut`, `retime` (Snap) only change lengths. **Patterns, taps and Snap**: an empty slot is one of the part's shots like
@@ -1360,7 +1369,10 @@ button that opens `sbChooser`).
   (the text says "an empty slot goes"); picks only ever fill the extra new slots, never an empty slot (node: a 5-slot
   re-cut of [A, empty, C] gave [A, empty, C, pick, pick]; a 2-slot one [A, empty] with C leaving). Preview: `PFX.Player`
   draws an empty slot black (`_drawGap`; a flash or glitch head into it still flashes), so Play with shots, the board and
-  every page show black there. Tested in headless Edge over CDP (scratch copy of ShalliTibba, port 8990, 1440x900 and
+  every page show black there. A **glitch** head into a slot lifts the black a little in the render (vfx's `noise=alls=26`
+  for 0.09 s: one white frame, then 3 frames at Y 18.1, brightest 19-20, then Y 16); `_drawGap` draws the same faint grain
+  (`_noise` at alpha 0.02, `source-over`, since the shots' `overlay` grain does nothing on black): the canvas measures
+  Y 18.1 (max 20) at 0.05-0.08 s and 16 from 0.1 s (before: pure black from 0.05 s). Tested in headless Edge over CDP (scratch copy of ShalliTibba, port 8990, 1440x900 and
   1920x1080, dark and light): real right-click on tile 4 -> menu (focused) -> Delete from reel: shot 4 `{gap, in 0, dur 1.1,
   trans cut}`, 39 shots and 36.85 s before and after, the 38 other shots and `picks` byte-identical, tray 43 cards before
   and after (in reel 28 -> 27), `STUDIO.dirty()` `["shots"]`; hover on it: no canvas; click tile 6 + Delete key: empty;
@@ -2093,6 +2105,7 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
 | 12-22 | `d2be01b` | **Photo or video icons on the Music page** (branch `kind-icons`). `STUDIO.kindIcon` on Reel strip tiles, tray cards and each board shot's widest piece. Checked in the built-in browser on a scratch copy (port 8964): 27 of 27 tiles, 46 of 46 tray cards, 27 of 27 board shots iconed once each; the reel's one photo (shot 17) and the tray's 3 photos show the picture icon, the rest the camera; 0 label overlaps on the board; nothing marked unsaved, no console errors. |
 | 12-22 | `7094eca` | **Thumbnails agree across pages** (branch `thumb-key`). Music page stills keyed by the frame they show (`in + span/2`), board too (`SB.thumbKey`); Shots page thumbnail queue no longer stalls on a clip that left the reel, with a 6 s guard on both pages; photo/video icon on the Shots timeline. Reproduced and re-checked in the built-in browser on a scratch copy holding the user's saved reel (port 8965), Shots open in one tab while Music snapped, applied Every 2 bars and swapped a clip in another: before, 3 of 33 stills differed (mean difference up to 46/255) and the Shots queue stuck with 64 waiting after a TypeError; after, 33 of 33 identical (difference 0), queue empty, board pieces equal the Reel strip's stills, no console errors. |
 | 12-22 | `673edda` | **Delete from reel: empty slots** (branch `reel-gap`, worktree `reelmaker-gap`). The user: right-click a shot (or Delete) on the Music page to remove it from the reel, leaving an empty space that plays black, the clip staying in Your clips. A shot becomes `{gap: true, in: 0, dur[, trans]}` (no file; 4.3); the shot list gets the reserved `@black  0  <dur>  [trans=]` (4.5, `edit.GAP_NAME`, `gap_segment`), rendered from lavfi `color=black` by `render._gap_chain` with no look on it (7.2); `studio.is_gap` in `shot_lines`, `prepare_build`, `reconcile_reel`, `_check_payload`; `STUDIO.isGap`/`gapOf`/`gapIcon`/`shotIcon`; Music page right-click menu (`sbMenu`), Delete/Backspace, Ctrl+Z/Y in Song section view too, gap tiles; Count & cut menu, Delete (cut first), gap pieces and edits (a split empty slot is two); Shots page `gapmode` editor filled from the Clip select; Look, Transitions, Overview and `PFX` handle it (9.5). Measured: synthetic 3-shot reel, 1.5 s slot: frames 60-104 Y 16 / UV 128 exactly, 5.500 s, music samples identical to the control (max diff 0), black kept under portra + halation + bloom; Studio build of a 4-shot ShalliTibba reel (scratch, `--preview 360x640`): slot frames 48-74 Y 16.000, 5.100 s like the control, shots 1, 3 and 4 decode frame-identical to the control's cached renders, music identical (max diff 0, RMS 0.1299 in the slot's second both). Browser tests (headless Edge, CDP, real right-click/Delete/Ctrl+Z/Enter/Escape, dark and light) in 9.5; the real 39-shot reel's dry-run plan is identical to `7ad561a`'s. |
+| 12-22 | `6ddfef5` | **Count & cut: the Empty label clear of the cut line** (branch `reel-gap`). An empty slot's "Empty" label sits at the top of its widest piece, inset 8 px from the left, instead of centred, where the accent cut line at the piece's left edge hid its first letter (headless Edge screenshot); re-checked on a scratch copy (port 8990): label inset 8 px on a 94 px piece, no console errors (9.5). |
 
 ### Approaches tried and rejected (summary)
 
@@ -2182,6 +2195,10 @@ order of the colour commits from branch `looks-pro`, merged in `c576e26` (it end
     emptied slot is dropped and does not come back when the slot is filled. Seen while measuring, not caused by this
     change: with no 16-bit block (no LUT, `highlights` and `base` off) a flat grey clip renders Y 126 in the parallel path
     and 123 with `--no-parallel` (both with and without an empty slot); worth a look.
+    - Already on `main` (`7ad561a`), not caused by empty slots: with `--keep-audio` and `--loop` together, two renders of
+      the same reel differ in the last ~0.15 s of audio (max difference 0.1073 at 4.30-4.44 s on a 4.5 s synthetic reel,
+      twice on main's code and twice on the branch's; `--keep-audio` alone and `--loop` alone are identical, difference 0).
+      When comparing a render against a control, leave out the loop tail or do not combine the two flags.
 
 ---
 

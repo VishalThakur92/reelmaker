@@ -48,7 +48,7 @@ kbd{font:11px var(--mono);background:var(--panel-2);border:1px solid var(--line-
 .strip .gapth small{font-size:10px;color:var(--media-mu)}
 /* the right-click menu on a shot (Reel strip and Count & cut) */
 #sbMenu{position:fixed;z-index:160;min-width:170px;background:var(--panel);border:1px solid var(--line-2);border-radius:8px;padding:4px;box-shadow:var(--shadow-lg);display:flex;flex-direction:column}
-#sbMenu button{display:flex;align-items:center;gap:8px;background:transparent;border:0;border-radius:5px;color:var(--tx);font:inherit;font-size:13px;padding:6px 10px;text-align:left;cursor:pointer}
+#sbMenu button{display:flex;align-items:center;gap:8px;white-space:nowrap;background:transparent;border:0;border-radius:5px;color:var(--tx);font:inherit;font-size:13px;padding:6px 10px;text-align:left;cursor:pointer}
 #sbMenu button:hover:not(:disabled),#sbMenu button:focus-visible{background:var(--panel-2);outline:0}
 #sbMenu button:disabled{color:var(--mu);cursor:default}
 #sbMenu button kbd{margin-left:auto}
@@ -410,15 +410,19 @@ function deleteShot(i){const x=REEL.shots[i];if(!x)return;if(STUDIO.isGap(x)){to
  if(window.BB)BB.pageEdit("shots");const was=x.file;REEL.shots[i]=STUDIO.gapOf(x);sel=i;storeReel();load();render();
  toastLite(`Shot ${i+1} is empty now: ${x.dur.toFixed(2)} s of black, with the music playing on. ${was} stays in Your clips; drag a clip onto the empty shot to fill it. Ctrl+Z undoes it.`)}
 // a small menu at the pointer (right-click on a shot): items {label, run, icon?, key?, disabled?, title?}. Escape,
-// a click elsewhere, a scroll or leaving the window close it; while it is open no key reaches the page
+// a click elsewhere, a scroll or leaving the window close it; while it is open no key reaches the page, except
+// Ctrl/Cmd combinations (Ctrl+S, Ctrl+Z, Ctrl+Y), which close it and then act as usual
 function sbMenu(e,items){e.preventDefault();e.stopPropagation();sbMenuClose();const m=document.createElement("div");m.id="sbMenu";m.setAttribute("role","menu");
  m.innerHTML=items.map((it,k)=>`<button role="menuitem" data-k="${k}"${it.disabled?" disabled":""}${it.title?` title="${SBQ(it.title)}"`:""}>${it.icon||""}${it.label}${it.key?`<kbd>${it.key}</kbd>`:""}</button>`).join("");
- document.body.appendChild(m);const r=m.getBoundingClientRect();m.style.left=Math.max(4,Math.min(e.clientX,innerWidth-r.width-8))+"px";m.style.top=Math.max(4,Math.min(e.clientY,innerHeight-r.height-8))+"px";
+ m.style.left=m.style.top="0";document.body.appendChild(m);const r=m.getBoundingClientRect(),de=document.documentElement;   // clientWidth/Height: the window less its scrollbars
+ m.style.left=Math.max(4,Math.min(e.clientX,de.clientWidth-r.width-8))+"px";m.style.top=Math.max(4,Math.min(e.clientY,de.clientHeight-r.height-8))+"px";
  m.querySelectorAll("button").forEach(b=>b.onclick=ev=>{ev.stopPropagation();const it=items[+b.dataset.k];sbMenuClose();if(!it.disabled)it.run()});
  const f=m.querySelector("button:not([disabled])");if(f)f.focus();
  setTimeout(()=>{if(!m.isConnected)return;addEventListener("pointerdown",sbMenuAway,true);addEventListener("keydown",sbMenuKey,true);addEventListener("blur",sbMenuClose);addEventListener("scroll",sbMenuClose,true);addEventListener("resize",sbMenuClose)},0)}
 function sbMenuAway(e){const m=document.getElementById("sbMenu");if(m&&!m.contains(e.target))sbMenuClose()}
-function sbMenuKey(e){const m=document.getElementById("sbMenu");if(!m)return;e.stopPropagation();   // Space, Delete or arrows must not reach the page under it
+function sbMenuKey(e){const m=document.getElementById("sbMenu");if(!m)return;
+ if((e.ctrlKey||e.metaKey)&&!/^(Control|Meta|Shift|Alt)$/.test(e.key)){sbMenuClose();return}   // Ctrl+S, Ctrl+Z, Ctrl+Y: close the menu and let the page act as usual
+ e.stopPropagation();   // Space, Delete or arrows must not reach the page under it
  if(e.key==="Escape"){e.preventDefault();sbMenuClose();return}
  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();const bs=[...m.querySelectorAll("button:not([disabled])")];if(!bs.length)return;const k=bs.indexOf(document.activeElement);bs[(k+(e.key==="ArrowDown"?1:bs.length-1))%bs.length].focus();return}
  if(e.key==="Tab")e.preventDefault()}
@@ -514,7 +518,7 @@ document.getElementById("bmark").onclick=()=>markStart();
 document.getElementById("bstop").onclick=()=>stopAll();
 document.getElementById("bloop").onclick=e=>{loop=!loop;e.target.textContent="Loop: "+(loop?"on":"off");e.target.classList.toggle("on",loop)};
 function markStart(){const t=playing?pos():cursor;setStart(t)}
-document.addEventListener("keydown",e=>{if(window.BB&&BB.active())return;const tg=e.target;if(tg&&tg.closest&&(/^(INPUT|SELECT|TEXTAREA)$/.test(tg.tagName)||tg.isContentEditable||tg.closest("#studioPop,#studioConflict")))return;const k=e.key;
+document.addEventListener("keydown",e=>{if(window.BB&&BB.active())return;const tg=e.target;if(tg&&tg.closest&&(/^(INPUT|SELECT|TEXTAREA)$/.test(tg.tagName)||tg.isContentEditable||tg.closest("#studioPop,#studioConflict")))return;if(document.getElementById("studioWatch"))return;const k=e.key;   // nothing edits the page behind the Watch reel player
  if((e.ctrlKey||e.metaKey)&&window.BB&&/^[zy]$/i.test(k)){e.preventDefault();(/y/i.test(k)||e.shiftKey)?BB.redo():BB.undo();return}   // the board's undo stack: Reel strip edits are on it too
  if((k=="Delete"||k=="Backspace")&&sel!==null&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();deleteShot(sel);return}
  if(k==" "){e.preventDefault();playing?stopAll():playFrom(S.start,"listen",selEnd())}

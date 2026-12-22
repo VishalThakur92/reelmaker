@@ -863,7 +863,7 @@
       s.onmouseenter = () => { if (SB.playing) return; const P = M.P, a = M.s0 + P[k], b = M.s0 + P[k + 1], wa = where(a), wb = where(b);
         say(`Shot ${k + 1} · ${nameOf(M.R.shots[k])} · bar ${wa.bar} beat ${wa.beat.toFixed(1)} → bar ${wb.bar} beat ${wb.beat.toFixed(1)} · ${(b - a).toFixed(2)} s`); hoverPlay(k); };
       s.onmouseleave = () => { hoverPlay(null); say(""); };
-      s.onclick = () => { SB.selectShot(k); };
+      s.onclick = () => { if (selCut != null) { selCut = null; renderMarks(hoverPrev); } SB.selectShot(k); };   // the last click decides what Delete does: this shot, not a cut picked before it
       s.oncontextmenu = e => { tip(); SB.shotMenu(e, k); };   // Delete from reel (the shot becomes an empty slot)
     });
   }
@@ -1107,6 +1107,7 @@
   function onKey(e) {
     if (!active || $("bbPop")) return;
     const tg = e.target; if (tg && tg.closest && (/^(INPUT|SELECT|TEXTAREA)$/.test(tg.tagName) || tg.isContentEditable || tg.closest("#studioPop,#studioConflict"))) return;
+    if ($("studioWatch")) return;   // the Watch reel player covers the page: no key edits what cannot be seen
     const k = e.key, ctrl = e.ctrlKey || e.metaKey;
     if (ctrl && (k === "z" || k === "Z") && !e.shiftKey) { e.preventDefault(); restore(undo, redo); return; }
     if (ctrl && (k === "y" || k === "Y" || ((k === "z" || k === "Z") && e.shiftKey))) { e.preventDefault(); restore(redo, undo); return; }
